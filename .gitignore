@@ -62,7 +62,11 @@ venv.bak/
 # pytest
 .pytest_cache
 
+# Agent metadata
+.agent/
+
 # IntelliHire — runtime artifacts (never commit these)
 backend/uploads/
 test_results.json
 backend.log
+
