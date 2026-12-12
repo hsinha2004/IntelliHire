@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   backend:
     build:
@@ -13,12 +11,12 @@ services:
       - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - ADZUNA_APP_ID=${ADZUNA_APP_ID:-}
       - ADZUNA_APP_KEY=${ADZUNA_APP_KEY:-}
-    depends_on:
-      - mongodb
     restart: always
 
+  # Local database, off by default (production uses MONGO_URI). Start it with: docker compose --profile local-db up
   mongodb:
     image: mongo:latest
+    profiles: ["local-db"]
     volumes:
       - mongo_data:/data/db
     restart: always
