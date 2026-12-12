@@ -55,7 +55,7 @@ intellihire/
 │   │   ├── pages/           # Dashboard views (Recruiter, Candidate)
 │   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
 │   └── package.json
-├── docker-compose.yml       # Backend + MongoDB + nginx frontend
+├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
 └── README.md
 ```
 
@@ -99,7 +99,7 @@ cd app
 npm run build
 ```
 
-Or run the whole stack with Docker: `docker compose up --build` (frontend on port 80).
+Or run the whole stack with Docker: `docker compose --profile local-db up --build` (frontend on port 80). In production, set `DOMAIN` in `.env` and put a Let's Encrypt certificate in `/etc/letsencrypt`; the frontend then serves HTTPS and redirects HTTP to it.
 
 ## NLP Pipeline & Logic
 
