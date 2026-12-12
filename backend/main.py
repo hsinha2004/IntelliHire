@@ -3,12 +3,12 @@ IntelliHire - Career Intelligence System
 Backend API with FastAPI (MongoDB Migration)
 """
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Form, APIRouter
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form, APIRouter, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse
 from datetime import datetime
-from typing import List, Dict, Optional, Any
-from pydantic import BaseModel
+from typing import List, Dict, Optional, Any, Literal
+from pydantic import BaseModel, Field, ValidationError
 import pdfplumber
 import easyocr
 import fitz  # PyMuPDF — pure-Python PDF renderer, no system binary needed
@@ -17,14 +17,16 @@ import io
 import re
 import numpy as np
 from sentence_transformers import SentenceTransformer, util
-import networkx as nx
+from groq import Groq
 import json
 import os
 from dotenv import load_dotenv
 import httpx
 import asyncio
-from cachetools import cached, TTLCache
 import hashlib
+import hmac
+import secrets
+import time
 from functools import lru_cache
 
 # Configurable threshold for BERT semantic skill matching.
@@ -37,10 +39,6 @@ from collections import Counter
 import uuid
 from pymongo import MongoClient
 from bson import ObjectId
-
-# Create explicit caches so we can invalidate them
-jobs_cache = TTLCache(maxsize=100, ttl=300)
-candidates_cache = TTLCache(maxsize=100, ttl=60)
 
 # Create FastAPI app
 app = FastAPI(title="IntelliHire API", version="1.0.0")
@@ -65,12 +63,12 @@ db = client.get_database("intellihire")
 users_collection = db["users"]
 resumes_collection = db["resumes"]
 jobs_collection = db["jobs"]
-matches_collection = db["matches"]
 ai_feedback_cache = db["ai_feedback_cache"]
 
 # Ensure upload directory exists
 UPLOAD_DIR = "./uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 # Helper function to parse MongoDB ObjectId
 def parse_mongo_id(doc):
@@ -82,27 +80,97 @@ def parse_mongo_id(doc):
             doc[key] = str(value)
     return doc
 
+def oid(id_str: str) -> ObjectId:
+    if not ObjectId.is_valid(id_str):
+        raise HTTPException(status_code=400, detail="Invalid ID format")
+    return ObjectId(id_str)
+
+def read_pdf_upload(file: UploadFile) -> bytes:
+    """Returns the upload's bytes, or None if it is not a PDF. Raises 413 past the size limit."""
+    if not (file.filename or "").lower().endswith(".pdf"):
+        return None
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"{file.filename} is larger than 10 MB")
+    return content
+
+# ============== AUTH ==============
+
+# shortcut: a random per-process key logs everyone out on restart and breaks multiple workers; set SECRET_KEY in production.
+SECRET_KEY = (os.getenv("SECRET_KEY") or secrets.token_hex(32)).encode()
+TOKEN_TTL_SECONDS = 7 * 24 * 3600
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    return salt.hex() + "$" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+def verify_password(password: str, stored: str) -> bool:
+    salt_hex, _, digest = stored.partition("$")
+    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1).hex()
+    return secrets.compare_digest(candidate, digest)
+
+def make_token(user_id: str) -> str:
+    payload = f"{user_id}.{int(time.time()) + TOKEN_TTL_SECONDS}"
+    return payload + "." + hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()
+
+def read_token(token: str) -> Optional[str]:
+    """Returns the user id of a valid, unexpired token, else None."""
+    payload, _, sig = token.rpartition(".")
+    user_id, _, expires = payload.partition(".")
+    expected = hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected) or not expires.isdigit() or int(expires) < time.time():
+        return None
+    return user_id
+
+def current_user(authorization: Optional[str] = Header(None)) -> dict:
+    user_id = read_token((authorization or "").removeprefix("Bearer "))
+    user = users_collection.find_one({"_id": ObjectId(user_id)}) if user_id and ObjectId.is_valid(user_id) else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return parse_mongo_id(user)
+
+def current_recruiter(user: dict = Depends(current_user)) -> dict:
+    if user.get("role") != "recruiter":
+        raise HTTPException(status_code=403, detail="Recruiters only")
+    return user
+
+def own_resume(resume_id: str, user: dict) -> dict:
+    resume = resumes_collection.find_one({"_id": oid(resume_id), "user_id": user["id"]})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return resume
+
+def own_job(job_id: str, user: dict) -> dict:
+    job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+def remove_resumes(query: dict):
+    """Delete resumes plus their PDF files and cached AI feedback."""
+    for r in resumes_collection.find(query, {"file_path": 1}):
+        if r.get("file_path") and os.path.exists(r["file_path"]):
+            os.remove(r["file_path"])
+        ai_feedback_cache.delete_many({"resume_id": str(r["_id"])})
+    resumes_collection.delete_many(query)
+
 # ============== PYDANTIC MODELS ==============
 
 class UserCreate(BaseModel):
-    email: str
-    name: str
-    role: str = "user"
-
-class UserLogin(BaseModel):
-    email: str
-    password: Optional[str] = None
-    name: Optional[str] = None
-    role: Optional[str] = None
+    email: str = Field(min_length=3, max_length=254)
+    name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=6, max_length=128)
+    role: Literal["candidate", "recruiter"]
 
 class UserResponse(BaseModel):
     id: str
     email: str
     name: str
     role: str
-    
-    class Config:
-        from_attributes = True
+
+class AuthResponse(BaseModel):
+    access_token: str
+    user: UserResponse
 
 class JobCreate(BaseModel):
     title: str
@@ -119,29 +187,6 @@ class JobUpdate(BaseModel):
     location: Optional[str] = None
     job_type: Optional[str] = None
     experience_required: Optional[str] = None
-
-class JobResponse(BaseModel):
-    id: str
-    title: str
-    company: str
-    description: str
-    required_skills: List[str]
-    
-    class Config:
-        from_attributes = True
-
-class SkillAnalysis(BaseModel):
-    skills: List[str]
-    skill_strength: Dict[str, float]
-    skill_gaps: List[str]
-    learning_path: List[str]
-
-class MatchResponse(BaseModel):
-    resume_id: str
-    job_id: str
-    similarity_score: float
-    matched_skills: List[str]
-    missing_skills: List[str]
 
 class ResumeFeedbackRequest(BaseModel):
     job_id: Optional[str] = None
@@ -247,29 +292,13 @@ class NLPPipeline:
             return self.skill_embeddings[skill]
         return NLPPipeline._get_skill_embedding_cached(skill)
 
-    # ------------------------------------------------------------------
-    # Semantic skill matcher
-    # ------------------------------------------------------------------
-    def find_semantic_skill_matches(self, candidate_skill: str,
-                                    threshold: float = SEMANTIC_SIMILARITY_THRESHOLD) -> List[Dict]:
-        """Given a skill string, find all semantically similar skills in
-        ALL_SKILLS using BERT cosine similarity.
-
-        threshold controls match sensitivity:
-          - MySQL  ↔ SQL            → ~0.82 → MATCH ✅
-          - MySQL  ↔ React          → ~0.21 → NO MATCH ✅
-          - TensorFlow ↔ Deep Learning → ~0.79 → MATCH ✅
-          - Python ↔ JavaScript     → ~0.45 → NO MATCH ✅
-
-        Returns list of {"skill": str, "similarity": float}.
-        """
-        cand_emb = self.get_skill_embedding(candidate_skill)
-        matched = []
-        for skill, skill_emb in self.skill_embeddings.items():
-            sim = util.cos_sim(cand_emb, skill_emb).item()
-            if sim >= threshold:
-                matched.append({"skill": skill, "similarity": round(sim, 4)})
-        return matched
+    @staticmethod
+    @lru_cache(maxsize=1024)
+    def _embed_text_cached(text: str):
+        """Mean of ~200-word chunk embeddings: MiniLM silently drops everything past 256 tokens."""
+        words = text.split()
+        chunks = [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
+        return nlp_pipeline.model.encode(chunks, convert_to_tensor=True).mean(dim=0)
 
     # ------------------------------------------------------------------
     # Semantic skill match ratio (replaces exact-only matching)
@@ -540,17 +569,6 @@ class NLPPipeline:
 
         return strength_scores
 
-    def analyze_skill_gaps(self, user_skills: List[str], target_skills: List[str]) -> List[str]:
-        """Identify skill gaps between user skills and target skills"""
-        user_skills_lower = set(s.lower() for s in user_skills)
-        gaps = []
-
-        for skill in target_skills:
-            if skill.lower() not in user_skills_lower:
-                gaps.append(skill)
-
-        return gaps
-
     def generate_learning_path(self, skill_gaps: List[str], current_skills: List[str]) -> List[str]:
         """Generate personalized learning path based on skill gaps"""
         learning_path = []
@@ -575,9 +593,7 @@ class NLPPipeline:
     def calculate_similarity(self, text1: str, text2: str) -> float:
         """Calculate semantic similarity using BERT embeddings"""
         try:
-            embeddings1 = self.model.encode(text1, convert_to_tensor=True)
-            embeddings2 = self.model.encode(text2, convert_to_tensor=True)
-            similarity = util.cos_sim(embeddings1, embeddings2).item()
+            similarity = util.cos_sim(self._embed_text_cached(text1), self._embed_text_cached(text2)).item()
             return float(similarity)
         except Exception as e:
             print(f"Similarity error: {e}")
@@ -633,9 +649,10 @@ class NLPPipeline:
         full_resume_lower = resume_text.lower()
         full_job_lower = (job_title + " " + job_description).lower()
         for level, keywords in seniority_levels.items():
-            if any(r'\b' + kw + r'\b' in full_resume_lower for kw in keywords):
+            pattern = r'\b(' + '|'.join(keywords) + r')\b'
+            if re.search(pattern, full_resume_lower):
                 resume_seniority = level
-            if any(r'\b' + kw + r'\b' in full_job_lower for kw in keywords):
+            if re.search(pattern, full_job_lower):
                 job_seniority = level
         seniority_bonus = 0.0
         if resume_seniority and job_seniority and resume_seniority == job_seniority:
@@ -657,22 +674,6 @@ class NLPPipeline:
             "missing_skills": missing_skills,
             "match_details": match_details
         }
-
-    def build_skill_graph(self, skills: List[str]) -> nx.DiGraph:
-        """Build skill dependency graph"""
-        G = nx.DiGraph()
-
-        for skill in skills:
-            G.add_node(skill)
-
-        for skill in skills:
-            skill_lower = skill.lower()
-            if skill_lower in SKILL_DEPENDENCIES:
-                for dep in SKILL_DEPENDENCIES[skill_lower]:
-                    if dep in skills:
-                        G.add_edge(dep, skill)
-
-        return G
 
     def get_skill_recommendations(self, current_skills: List[str], num_recommendations: int = 5) -> List[str]:
         """Get highly specific technical recommendations based on the user's primary programming domains"""
@@ -787,84 +788,59 @@ def read_root():
 
 # ============== AUTH ENDPOINTS ==============
 
-@router.post("/auth/register", response_model=UserResponse)
+@router.post("/auth/register", response_model=AuthResponse)
 def register_user(user: UserCreate):
     """Register a new user"""
-    existing = users_collection.find_one({"email": user.email})
-    if existing:
+    if users_collection.find_one({"email": user.email}):
         raise HTTPException(status_code=400, detail="Email already registered")
 
-    user_dict = user.dict()
+    user_dict = user.model_dump(exclude={"password"})
+    user_dict["password_hash"] = hash_password(user.password)
     user_dict["created_at"] = datetime.utcnow()
     result = users_collection.insert_one(user_dict)
-    
-    new_user = users_collection.find_one({"_id": result.inserted_id})
-    return parse_mongo_id(new_user)
+
+    new_user = parse_mongo_id(users_collection.find_one({"_id": result.inserted_id}))
+    return {"access_token": make_token(new_user["id"]), "user": new_user}
 
 
-@router.post("/auth/login", response_model=UserResponse)
-def login_user(
-    username: str = Form(...),
-    password: str = Form(...)
-):
-    """
-    Login endpoint - accepts OAuth2-style form data.
-    Frontend sends: username=<email>&password=<password>
-    as application/x-www-form-urlencoded
-    """
+@router.post("/auth/login", response_model=AuthResponse)
+def login_user(username: str = Form(...), password: str = Form(...)):
+    """OAuth2-style form login: username=<email>&password=<password>"""
     user = users_collection.find_one({"email": username})
     if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="User not found. Please register first."
-        )
-    return parse_mongo_id(user)
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    if not user.get("password_hash"):
+        # shortcut: accounts made before passwords existed claim theirs on first login; drop this once every old account has logged in.
+        if len(password) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+        users_collection.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(password)}})
+    elif not verify_password(password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    user = parse_mongo_id(user)
+    return {"access_token": make_token(user["id"]), "user": user}
 
 
 # ============== USER ENDPOINTS ==============
 
-@router.post("/users/", response_model=UserResponse)
-def create_user(user: UserCreate):
-    existing = users_collection.find_one({"email": user.email})
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
-
-    user_dict = user.dict()
-    user_dict["created_at"] = datetime.utcnow()
-    result = users_collection.insert_one(user_dict)
-    
-    new_user = users_collection.find_one({"_id": result.inserted_id})
-    return parse_mongo_id(new_user)
-
-
 @router.get("/users/{user_id}", response_model=UserResponse)
-def get_user(user_id: str):
-    user = users_collection.find_one({"_id": ObjectId(user_id)})
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    return parse_mongo_id(user)
+def get_user(user_id: str, user: dict = Depends(current_user)):
+    if user_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return user
 
 
 # ============== RESUME ENDPOINTS ==============
 
 @router.post("/upload-resume/")
-async def upload_resume(
-    file: UploadFile = File(...),
-    user_id: str = Form(...)
-):
+def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_user)):
     """Upload and analyze resume"""
-    if not file.filename.endswith('.pdf'):
+    content = read_pdf_upload(file)
+    if content is None:
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
-    user = users_collection.find_one({"_id": ObjectId(user_id)})
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    file_id = str(uuid.uuid4())
-    file_path = os.path.join(UPLOAD_DIR, f"{file_id}_{file.filename}")
-
+    # Never put the client's filename in the path: it can contain "../".
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")
     with open(file_path, "wb") as buffer:
-        content = await file.read()
         buffer.write(content)
 
     raw_text = nlp_pipeline.extract_text_from_pdf(file_path)
@@ -876,14 +852,8 @@ async def upload_resume(
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
     learning_path = nlp_pipeline.generate_learning_path(recommendations, skills)
 
-    skill_graph = nlp_pipeline.build_skill_graph(skills)
-    graph_data = {
-        "nodes": list(skill_graph.nodes()),
-        "edges": [(u, v) for u, v in skill_graph.edges()]
-    }
-
     resume_doc = {
-        "user_id": user_id,
+        "user_id": user["id"],
         "filename": file.filename,
         "file_path": file_path,
         "extracted_text": raw_text[:10000],
@@ -902,18 +872,14 @@ async def upload_resume(
         "skills": skills,
         "skill_strength": skill_strength,
         "skill_gaps": recommendations,
-        "learning_path": learning_path,
-        "skill_graph": graph_data
+        "learning_path": learning_path
     }
 
 
 @router.get("/resumes/{resume_id}")
-def get_resume(resume_id: str):
+def get_resume(resume_id: str, user: dict = Depends(current_user)):
     """Get resume analysis"""
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
-
+    resume = own_resume(resume_id, user)
     return {
         "resume_id": str(resume["_id"]),
         "user_id": resume["user_id"],
@@ -929,8 +895,10 @@ def get_resume(resume_id: str):
 
 
 @router.get("/users/{user_id}/resumes")
-def get_user_resumes(user_id: str):
+def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
     """Get all resumes for a user"""
+    if user_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
     resumes = list(resumes_collection.find({"user_id": user_id}))
     return [
         {
@@ -946,71 +914,45 @@ def get_user_resumes(user_id: str):
     ]
 
 @router.post("/resumes/{resume_id}/apply/{job_id}")
-def apply_to_job(resume_id: str, job_id: str):
+def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Apply to a job using a resume"""
-    if not ObjectId.is_valid(resume_id) or not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid ID format")
-    
-    result = resumes_collection.update_one(
-        {"_id": ObjectId(resume_id)},
+    own_resume(resume_id, user)
+    if not jobs_collection.find_one({"_id": oid(job_id)}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Job not found")
+    resumes_collection.update_one(
+        {"_id": oid(resume_id)},
         {
             "$addToSet": {"applied_jobs": job_id},
             "$set": {f"application_status.{job_id}": "pending"}
         }
     )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
-    candidates_cache.clear()
-    jobs_cache.clear()
-        
     return {"message": "Successfully applied to job", "applied": True}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")
-def withdraw_from_job(resume_id: str, job_id: str):
+def withdraw_from_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Withdraw application from a job"""
-    if not ObjectId.is_valid(resume_id) or not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid ID format")
-    
-    result = resumes_collection.update_one(
-        {"_id": ObjectId(resume_id)},
-        {"$pull": {"applied_jobs": job_id}}
-    )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
-    candidates_cache.clear()
-    jobs_cache.clear()
-        
+    own_resume(resume_id, user)
+    resumes_collection.update_one({"_id": oid(resume_id)}, {"$pull": {"applied_jobs": job_id}})
     return {"message": "Successfully withdrawn from job", "applied": False}
 
 @router.delete("/resumes/{resume_id}")
-def delete_resume(resume_id: str):
-    """Delete a resume by ID"""
-    try:
-        if not ObjectId.is_valid(resume_id):
-            raise HTTPException(status_code=400, detail="Invalid resume ID format")
-            
-        result = resumes_collection.delete_one({"_id": ObjectId(resume_id)})
-        if result.deleted_count == 0:
-            raise HTTPException(status_code=404, detail="Resume not found")
-            
-        candidates_cache.clear()
-        jobs_cache.clear()
-            
-        return {"message": "Resume deleted successfully"}
-    except Exception as e:
-        if isinstance(e, HTTPException):
-            raise e
-        raise HTTPException(status_code=500, detail=str(e))
+def delete_resume(resume_id: str, user: dict = Depends(current_user)):
+    """Delete a resume, its PDF and its cached AI feedback"""
+    own_resume(resume_id, user)
+    remove_resumes({"_id": oid(resume_id)})
+    return {"message": "Resume deleted successfully"}
 
 @router.get("/resumes/{resume_id}/pdf")
-def get_resume_pdf(resume_id: str):
-    """Serve the raw PDF file for viewing"""
-    if not ObjectId.is_valid(resume_id):
-        raise HTTPException(status_code=400, detail="Invalid resume ID format")
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
+def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
+    """Serve the raw PDF to its owner, or to a recruiter whose job it applied to or was uploaded for"""
+    resume = resumes_collection.find_one({"_id": oid(resume_id)})
     if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    job_ids = [ObjectId(j) for j in resume.get("applied_jobs", []) + [resume.get("job_id")] if j and ObjectId.is_valid(j)]
+    allowed = resume["user_id"] == user["id"] or jobs_collection.count_documents(
+        {"_id": {"$in": job_ids}, "recruiter_id": user["id"]}, limit=1
+    )
+    if not allowed:
         raise HTTPException(status_code=404, detail="Resume not found")
     file_path = resume.get("file_path")
     if not file_path or not os.path.exists(file_path):
@@ -1018,95 +960,64 @@ def get_resume_pdf(resume_id: str):
     return FileResponse(file_path, media_type="application/pdf", filename=resume.get("filename", "resume.pdf"))
 
 @router.post("/resumes/{resume_id}/feedback", response_model=ResumeFeedbackResponse)
-async def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest):
-    # Load resume
-    if not ObjectId.is_valid(resume_id):
-        raise HTTPException(status_code=400, detail="Invalid resume ID format")
-        
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
-
+def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict = Depends(current_user)):
+    resume = own_resume(resume_id, user)
     resume_text = resume.get("extracted_text")
     if not resume_text:
         raise HTTPException(status_code=422, detail="Resume has no extracted text")
 
-    # Load job description from DB
     job_description = body.job_description
-    if not job_description and body.job_id:
-        if ObjectId.is_valid(body.job_id):
-            job = jobs_collection.find_one({"_id": ObjectId(body.job_id)})
-            if job:
-                job_description = job.get("description")
+    if not job_description and body.job_id and ObjectId.is_valid(body.job_id):
+        job = jobs_collection.find_one({"_id": ObjectId(body.job_id)})
+        if job:
+            job_description = job.get("description")
 
-    # Check Groq Cache
-    import hashlib
-    import json
-    
-    print(f"\n--- FEEDBACK DEBUG ---")
-    print(f"body.job_id: {body.job_id}")
-    print(f"body.job_description: {bool(body.job_description)}")
-    print(f"job_description length: {len(job_description) if job_description else 0}")
-    
     # v2: added precise scoring instructions to the prompt
-    prompt_str = f"v2|resume:{resume_text}|job:{job_description}"
-    prompt_hash = hashlib.sha256(prompt_str.encode('utf-8')).hexdigest()
-    print(f"prompt_hash: {prompt_hash}")
-    print(f"----------------------\n")
-    
+    prompt_hash = hashlib.sha256(f"v2|resume:{resume_text}|job:{job_description}".encode('utf-8')).hexdigest()
     cached_feedback = ai_feedback_cache.find_one({"_id": prompt_hash})
     if cached_feedback:
-        print(f"CACHE HIT: Returning Groq feedback from MongoDB for {resume_id}")
-        return ResumeFeedbackResponse(**cached_feedback["data"])
+        try:
+            return ResumeFeedbackResponse(**cached_feedback["data"])
+        except ValidationError:
+            ai_feedback_cache.delete_one({"_id": prompt_hash})  # bad entry: regenerate below
 
-    # Call Groq
-    from groq import Groq
-    import os
-    
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="GROQ_API_KEY is not set")
-        
-    client = Groq(api_key=api_key)
+
     try:
-        completion = client.chat.completions.create(
+        completion = Groq(api_key=api_key).chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[{"role": "user", "content": build_feedback_prompt(resume_text, job_description)}],
             temperature=0.2,
             response_format={"type": "json_object"}
         )
-        
-        raw = completion.choices[0].message.content.strip()
-
-        # Try to parse the JSON
-        data = json.loads(raw)
-        
-        # Save to Cache
-        ai_feedback_cache.insert_one({
-            "_id": prompt_hash,
-            "data": data,
-            "resume_id": resume_id,
-            "created_at": datetime.utcnow()
-        })
-        
-        return ResumeFeedbackResponse(**data)
-    except json.JSONDecodeError as e:
-        print(f"JSON Parsing Error: {e}, Raw text: {raw}")
-        raise HTTPException(status_code=500, detail="Failed to parse AI response as JSON")
+        feedback = ResumeFeedbackResponse(**json.loads(completion.choices[0].message.content.strip()))
+    except (json.JSONDecodeError, ValidationError) as e:
+        print(f"AI feedback was malformed: {e}")
+        raise HTTPException(status_code=502, detail="AI returned malformed feedback, please try again")
     except Exception as e:
         print(f"AI Feedback Error: {e}")
-        raise HTTPException(status_code=500, detail=f"Error generating feedback: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Error generating feedback: {str(e)}")
+
+    # Cache only after validation, so a bad response is never served again.
+    ai_feedback_cache.replace_one(
+        {"_id": prompt_hash},
+        {"data": feedback.model_dump(), "resume_id": resume_id, "created_at": datetime.utcnow()},
+        upsert=True
+    )
+    return feedback
 
 # ============== JOB ENDPOINTS ==============
 
 @router.post("/jobs/")
-def create_job(job: JobCreate, recruiter_id: str):
+def create_job(job: JobCreate, user: dict = Depends(current_recruiter)):
     """Create a new job posting"""
     processed_text = nlp_pipeline.preprocess_text(job.description)
     required_skills = nlp_pipeline.extract_skills(processed_text)
 
     job_doc = {
-        "recruiter_id": recruiter_id,
+        "recruiter_id": user["id"],
         "title": job.title,
         "company": job.company,
         "description": job.description,
@@ -1117,7 +1028,6 @@ def create_job(job: JobCreate, recruiter_id: str):
         "created_at": datetime.utcnow()
     }
     result = jobs_collection.insert_one(job_doc)
-    jobs_cache.clear()
 
     return {
         "job_id": str(result.inserted_id),
@@ -1128,47 +1038,41 @@ def create_job(job: JobCreate, recruiter_id: str):
 
 
 @router.get("/jobs/")
-@cached(cache=jobs_cache)
-def get_jobs(recruiter_id: Optional[str] = None):
-    """Get all jobs, optionally filtered by recruiter"""
-    query = {}
-    if recruiter_id:
-        query["recruiter_id"] = recruiter_id
-    jobs = list(jobs_collection.find(query))
-    response = []
-    for j in jobs:
-        job_id_str = str(j["_id"])
-        candidates_count = resumes_collection.count_documents({
-            "$and": [
-                {
-                    "$or": [
-                        {"applied_jobs": job_id_str},
-                        {"job_id": job_id_str}
-                    ]
-                },
-                {
-                    f"application_status.{job_id_str}": {"$ne": "rejected"}
-                }
-            ]
-        })
-        response.append({
-            "job_id": job_id_str,
+def get_jobs(user: dict = Depends(current_recruiter)):
+    """The current recruiter's jobs, each with its count of non-rejected candidates"""
+    jobs = list(jobs_collection.find({"recruiter_id": user["id"]}))
+    job_ids = {str(j["_id"]) for j in jobs}
+
+    counts = Counter()
+    for r in resumes_collection.find(
+        {"$or": [{"applied_jobs": {"$in": list(job_ids)}}, {"job_id": {"$in": list(job_ids)}}]},
+        {"applied_jobs": 1, "job_id": 1, "application_status": 1}
+    ):
+        status = r.get("application_status", {})
+        for jid in (set(r.get("applied_jobs", [])) | {r.get("job_id")}) & job_ids:
+            if status.get(jid) != "rejected":
+                counts[jid] += 1
+
+    return [
+        {
+            "job_id": str(j["_id"]),
             "title": j["title"],
             "company": j["company"],
-            "description": j.get("description", "")[:200] + "...",
+            "description": j.get("description", ""),
             "location": j.get("location"),
             "job_type": j.get("job_type"),
             "experience_required": j.get("experience_required"),
             "required_skills": j.get("required_skills", []),
-            "candidates_count": candidates_count
-        })
-    return response
+            "candidates_count": counts[str(j["_id"])]
+        }
+        for j in jobs
+    ]
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str):
+def get_job(job_id: str, user: dict = Depends(current_user)):
     """Get job details"""
-    job = jobs_collection.find_one({"_id": ObjectId(job_id)})
+    job = jobs_collection.find_one({"_id": oid(job_id)})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -1185,131 +1089,54 @@ def get_job(job_id: str):
 
 
 @router.put("/jobs/{job_id}")
-def update_job(job_id: str, job_update: JobUpdate):
+def update_job(job_id: str, job_update: JobUpdate, user: dict = Depends(current_recruiter)):
     """Update an existing job posting"""
-    if not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid job ID")
-        
-    existing_job = jobs_collection.find_one({"_id": ObjectId(job_id)})
-    if not existing_job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    own_job(job_id, user)
+    update_data = {k: v for k, v in job_update.model_dump().items() if v is not None}
 
-    update_data = {k: v for k, v in job_update.dict().items() if v is not None}
-    
     if "description" in update_data:
         processed_text = nlp_pipeline.preprocess_text(update_data["description"])
         update_data["required_skills"] = nlp_pipeline.extract_skills(processed_text)
-        
+
     if update_data:
-        jobs_collection.update_one(
-            {"_id": ObjectId(job_id)},
-            {"$set": update_data}
-        )
-        jobs_cache.clear()
-        
-    updated_job = jobs_collection.find_one({"_id": ObjectId(job_id)})
-    
-    # Optional: We are not explicitly deleting matches associated with this job
-    # to maintain history, or we could delete them here.
-    
-    return parse_mongo_id(updated_job)
+        jobs_collection.update_one({"_id": oid(job_id)}, {"$set": update_data})
+
+    return parse_mongo_id(jobs_collection.find_one({"_id": oid(job_id)}))
 
 
 @router.delete("/jobs/{job_id}")
-def delete_job(job_id: str):
-    """Delete a job posting"""
-    if not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid job ID")
-        
-    result = jobs_collection.delete_one({"_id": ObjectId(job_id)})
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Job not found")
-        
-    # Also clean up any matches associated with this job
-    matches_collection.delete_many({"job_id": job_id})
-    
-    # Clean up applied_jobs references in resumes
+def delete_job(job_id: str, user: dict = Depends(current_recruiter)):
+    """Delete a job, the resumes uploaded for it, and candidates' applications to it"""
+    own_job(job_id, user)
+    jobs_collection.delete_one({"_id": oid(job_id)})
+    remove_resumes({"job_id": job_id, "user_id": "recruiter_upload"})
     resumes_collection.update_many(
         {"applied_jobs": job_id},
-        {"$pull": {"applied_jobs": job_id}}
+        {"$pull": {"applied_jobs": job_id}, "$unset": {f"application_status.{job_id}": ""}}
     )
-    
-    jobs_cache.clear()
-    candidates_cache.clear()
-        
     return {"message": "Job deleted successfully"}
 
 
-# ============== MATCHING ENDPOINTS ==============
-
-@router.post("/match/{resume_id}/{job_id}")
-def match_resume_to_job_endpoint(resume_id: str, job_id: str):
-    """Match a resume to a job"""
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
-    job = jobs_collection.find_one({"_id": ObjectId(job_id)})
-
-    if not resume or not job:
-        raise HTTPException(status_code=404, detail="Resume or job not found")
-
-    match_result = nlp_pipeline.match_resume_to_job(
-        resume.get("extracted_text", ""),
-        job.get("description", ""),
-        resume.get("skills", []),
-        job.get("required_skills", []),
-        job.get("title", "")
-    )
-
-    match_doc = {
-        "resume_id": resume_id,
-        "job_id": job_id,
-        "similarity_score": match_result["similarity_score"],
-        "matched_skills": match_result["matched_skills"],
-        "missing_skills": match_result["missing_skills"],
-        "created_at": datetime.utcnow()
-    }
-    result = matches_collection.insert_one(match_doc)
-
-    return {
-        "match_id": str(result.inserted_id),
-        "resume_id": resume_id,
-        "job_id": job_id,
-        "similarity_score": match_result["similarity_score"],
-        "text_similarity": match_result["text_similarity"],
-        "skill_match_ratio": match_result["skill_match_ratio"],
-        "matched_skills": match_result["matched_skills"],
-        "missing_skills": match_result["missing_skills"],
-        "match_details": match_result.get("match_details", [])
-    }
-
-
 @router.post("/jobs/{job_id}/upload-candidates")
-async def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)):
-    """Upload multiple resumes directly attached to a specific job opening as a recruiter"""
-    if not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid job ID")
-        
-    job = jobs_collection.find_one({"_id": ObjectId(job_id)})
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
+def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...), user: dict = Depends(current_recruiter)):
+    """Upload multiple resumes directly attached to one of the recruiter's jobs"""
+    own_job(job_id, user)
     uploaded = []
-    
-    for file in files:
-        if not file.filename.endswith('.pdf'):
-            continue
-            
-        file_id = str(uuid.uuid4())
-        file_path = os.path.join(UPLOAD_DIR, f"{file_id}_{file.filename}")
 
+    for file in files:
+        content = read_pdf_upload(file)
+        if content is None:
+            continue
+
+        file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")
         with open(file_path, "wb") as buffer:
-            content = await file.read()
             buffer.write(content)
 
         raw_text = nlp_pipeline.extract_text_from_pdf(file_path)
         processed_text = nlp_pipeline.preprocess_text(raw_text)
         skills = nlp_pipeline.extract_skills(processed_text)
-        
-        resume_doc = {
+
+        res = resumes_collection.insert_one({
             "user_id": "recruiter_upload",
             "job_id": job_id,
             "filename": file.filename,
@@ -1318,27 +1145,18 @@ async def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = Fil
             "skills": skills,
             "shared_with_recruiters": True,
             "created_at": datetime.utcnow()
-        }
-        res = resumes_collection.insert_one(resume_doc)
+        })
         uploaded.append(str(res.inserted_id))
-        
+
     return {"message": f"Successfully uploaded {len(uploaded)} candidates", "inserted_ids": uploaded}
 
 @router.get("/jobs/{job_id}/candidates")
-@cached(cache=candidates_cache)
-def get_matching_candidates(job_id: str, min_score: float = 0.0):
-    """Get matching candidates for a job"""
-    job = jobs_collection.find_one({"_id": ObjectId(job_id)})
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = Depends(current_recruiter)):
+    """Get matching candidates for one of the recruiter's jobs"""
+    job = own_job(job_id, user)
 
-    # Only fetch candidates who applied, or those directly uploaded by recruiter for this job
-    resumes = list(resumes_collection.find({
-        "$or": [
-            {"applied_jobs": job_id},
-            {"job_id": job_id}
-        ]
-    }))
+    # Only candidates who applied, or those uploaded by the recruiter for this job
+    resumes = list(resumes_collection.find({"$or": [{"applied_jobs": job_id}, {"job_id": job_id}]}))
     matches = []
 
     for resume in resumes:
@@ -1372,38 +1190,28 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0):
     }
 
 class StatusUpdateRequest(BaseModel):
-    status: str
+    status: Literal["pending", "shortlisted", "accepted", "rejected"]
 
 @router.put("/jobs/{job_id}/candidates/{resume_id}/status")
-def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRequest):
+def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRequest, user: dict = Depends(current_recruiter)):
     """Update candidate pipeline status"""
-    if not ObjectId.is_valid(resume_id) or not ObjectId.is_valid(job_id):
-        raise HTTPException(status_code=400, detail="Invalid ID format")
-        
-    valid_statuses = ["pending", "shortlisted", "accepted", "rejected"]
-    if request.status not in valid_statuses:
-        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of {valid_statuses}")
-        
+    own_job(job_id, user)
     result = resumes_collection.update_one(
-        {"_id": ObjectId(resume_id)},
+        {"_id": oid(resume_id), "$or": [{"applied_jobs": job_id}, {"job_id": job_id}]},
         {"$set": {f"application_status.{job_id}": request.status}}
     )
-    
     if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
-    candidates_cache.clear()
-    
+        raise HTTPException(status_code=404, detail="Candidate not found for this job")
+
     return {"message": "Status updated successfully", "status": request.status}
 
 
 @router.get("/resumes/{resume_id}/recommendations")
-def get_job_recommendations(resume_id: str):
+def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     """Get job recommendations for a resume"""
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
+    resume = own_resume(resume_id, user)
 
+    # shortcut: scores every job on each call; add a prefilter on required_skills when jobs reach the thousands.
     jobs = list(jobs_collection.find())
     recommendations = []
 
@@ -1433,31 +1241,11 @@ def get_job_recommendations(resume_id: str):
     }
 
 
-# ============== ANALYTICS ENDPOINTS ==============
-
-@router.get("/analytics/skills")
-@cached(cache=TTLCache(maxsize=1, ttl=300))
-def get_skill_analytics():
-    """Get overall skill analytics"""
-    all_resumes = list(resumes_collection.find())
-
-    all_skills = []
-    for resume in all_resumes:
-        if resume.get("skills"):
-            all_skills.extend(resume["skills"])
-
-    skill_counts = Counter(all_skills)
-
-    return {
-        "total_resumes": len(all_resumes),
-        "unique_skills": len(skill_counts),
-        "top_skills": skill_counts.most_common(20)
-    }
-
-
 @router.get("/users/{user_id}/skill-profile")
-def get_user_skill_profile(user_id: str):
+def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
     """Get comprehensive skill profile for a user"""
+    if user_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
     resumes = list(resumes_collection.find({"user_id": user_id}))
 
     if not resumes:
@@ -1481,8 +1269,6 @@ def get_user_skill_profile(user_id: str):
                 if skill not in all_strengths or strength > all_strengths[skill]:
                     all_strengths[skill] = strength
 
-    
-    # Avoid exception if no created_at
     latest_resume = max(resumes, key=lambda r: r.get("created_at", datetime.min))
 
     return {
@@ -1498,8 +1284,6 @@ def get_user_skill_profile(user_id: str):
 
 
 # ============== LIVE JOBS ENDPOINTS ==============
-
-import re
 
 def clean_html(raw_html: str) -> str:
     """Removes HTML tags from description strings"""
@@ -1522,8 +1306,8 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
     search_skills = skills[:5]
     query_string = " ".join(search_skills) if search_skills else "developer"
 
-    adzuna_app_id = "866a3ecb"
-    adzuna_app_key = "c4cba7b77a6a45f2101e8ecddc40015f"
+    adzuna_app_id = os.getenv("ADZUNA_APP_ID")
+    adzuna_app_key = os.getenv("ADZUNA_APP_KEY")
     adzuna_url = f"https://api.adzuna.com/v1/api/jobs/{location}/search/1"
     adzuna_params = {
         "app_id": adzuna_app_id,
@@ -1545,6 +1329,8 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
     results = []
 
     async def fetch_adzuna(client):
+        if not (adzuna_app_id and adzuna_app_key):
+            return  # Adzuna is optional: skip it when the keys are not configured
         try:
             resp = await client.get(adzuna_url, params=adzuna_params, timeout=10)
             if resp.status_code == 200:
@@ -1552,7 +1338,7 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
                 for item in data:
                     title = item.get("title", "")
                     if not is_fresher_role(title): continue
-                    
+
                     salary_min = item.get("salary_min", "")
                     salary_max = item.get("salary_max", "")
                     salary = f"${salary_min} - ${salary_max}" if salary_min and salary_max else str(salary_min or salary_max or "")
@@ -1661,84 +1447,71 @@ def rank_live_jobs(jobs: List[dict], resume_text: str, resume_skills: List[str])
         desc = job.get("description", "")
         title = job.get("title", "")
         full_text = title + " " + desc
-        
+
         similarity = nlp_pipeline.calculate_similarity(resume_text, desc)
-        
+
         job_skills = nlp_pipeline.extract_skills(full_text)
         if len(job_skills) > 0:
             overlap_ratio = len(set(resume_skills) & set(job_skills)) / max(len(job_skills), 1)
         else:
             overlap_ratio = 0.0
-            
+
         final_score = (similarity * 0.6) + (overlap_ratio * 0.4)
         score_val = round(final_score * 100, 1)
-        
+
         job["match_score"] = score_val
         job["similarity_score"] = score_val  # Required for unified getMatchScore
         job["matched_skills"] = list(set(resume_skills) & set(job_skills))
         job["missing_skills"] = list(set(job_skills) - set(resume_skills))
-        
+
     jobs.sort(key=lambda x: x.get("match_score", 0), reverse=True)
     return jobs
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
-async def get_live_job_matches(resume_id: str, location: str = "in", limit: int = 20):
-    resume = resumes_collection.find_one({"_id": ObjectId(resume_id)})
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
-        
+async def get_live_job_matches(resume_id: str, location: str = "in", limit: int = 20, user: dict = Depends(current_user)):
+    resume = own_resume(resume_id, user)
     skills = resume.get("skills", [])
     resume_text = resume.get("extracted_text", "")
-    
+
     cache = resume.get("live_job_cache")
-    if cache and "cached_at" in cache:
-        time_diff = datetime.utcnow() - cache["cached_at"]
-        if time_diff.total_seconds() < 7200:
+    if cache and cache.get("location") == location and "cached_at" in cache:
+        if (datetime.utcnow() - cache["cached_at"]).total_seconds() < 7200:
             jobs = cache.get("jobs", [])
-            sources = list(set(j.get("source") for j in jobs))
             return {
                 "resume_id": resume_id,
                 "total_found": len(jobs),
                 "jobs": jobs[:limit],
-                "sources_used": sources,
+                "sources_used": list(set(j.get("source") for j in jobs)),
                 "cached": True
             }
 
     raw_jobs = await fetch_live_jobs(skills, location)
-    ranked_jobs = rank_live_jobs(raw_jobs, resume_text, skills)
-    
+    # Ranking runs the embedding model: keep it off the event loop.
+    ranked_jobs = await asyncio.to_thread(rank_live_jobs, raw_jobs, resume_text, skills)
+
     resumes_collection.update_one(
-        {"_id": ObjectId(resume_id)},
-        {"$set": {
-            "live_job_cache": {
-                "jobs": ranked_jobs,
-                "cached_at": datetime.utcnow()
-            }
-        }}
+        {"_id": resume["_id"]},
+        {"$set": {"live_job_cache": {"jobs": ranked_jobs, "location": location, "cached_at": datetime.utcnow()}}}
     )
-    
-    sources = list(set(j.get("source") for j in ranked_jobs))
+
     return {
         "resume_id": resume_id,
         "total_found": len(ranked_jobs),
         "jobs": ranked_jobs[:limit],
-        "sources_used": sources,
+        "sources_used": list(set(j.get("source") for j in ranked_jobs)),
         "cached": False
     }
 
 
 @router.get("/live-jobs/search")
-async def search_live_jobs(query: str, location: str = "in", limit: int = 20):
-    skills = query.split()
-    raw_jobs = await fetch_live_jobs(skills, location)
-    
-    sources = list(set(j.get("source") for j in raw_jobs))
+async def search_live_jobs(query: str, location: str = "in", limit: int = 20, user: dict = Depends(current_user)):
+    raw_jobs = await fetch_live_jobs(query.split(), location)
     return {
         "query": query,
         "total_found": len(raw_jobs),
         "jobs": raw_jobs[:limit],
-        "sources_used": sources
+        "sources_used": list(set(j.get("source") for j in raw_jobs))
     }
 
 

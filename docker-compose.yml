@@ -10,14 +10,15 @@ services:
     environment:
       - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
       - GROQ_API_KEY=${GROQ_API_KEY}
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
+      - ADZUNA_APP_ID=${ADZUNA_APP_ID:-}
+      - ADZUNA_APP_KEY=${ADZUNA_APP_KEY:-}
     depends_on:
       - mongodb
     restart: always
 
   mongodb:
     image: mongo:latest
-    ports:
-      - "27017:27017"
     volumes:
       - mongo_data:/data/db
     restart: always

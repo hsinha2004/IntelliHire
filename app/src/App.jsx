@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, lazy, Suspense } from "react";
 import {
   BrowserRouter as Router,
   Routes,
@@ -11,8 +11,9 @@ import Navbar from "./components/Navbar";
 import LandingPage from "./pages/LandingPage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
-import CandidateDashboard from "./pages/CandidateDashboard";
-import RecruiterDashboard from "./pages/RecruiterDashboard";
+// Dashboards load on demand so the landing and auth pages ship without them.
+const CandidateDashboard = lazy(() => import("./pages/CandidateDashboard"));
+const RecruiterDashboard = lazy(() => import("./pages/RecruiterDashboard"));
 
 // Protected Route Component
 const ProtectedRoute = ({ children, allowedRole }) => {
@@ -71,6 +72,7 @@ function AnimatedRoutes() {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.3 }}
       >
+        <Suspense fallback={null}>
         <Routes location={location}>
           {/* Public Routes */}
           <Route path="/" element={<LandingPage />} />
@@ -98,6 +100,7 @@ function AnimatedRoutes() {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </motion.div>
     </AnimatePresence>
   );

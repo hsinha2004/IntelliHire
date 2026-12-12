@@ -18,6 +18,9 @@ export function MatchRing({ percentage, size = 52 }) {
       : percentage >= 40
       ? "#9b8ec4"
       : "rgba(0,0,0,0.2)";
+  // Same hue steps, darkened so the number inside the ring meets 4.5:1.
+  const textColor =
+    percentage >= 80 ? "#B83E17" : percentage >= 60 ? "#9a5a3a" : percentage >= 40 ? "#6f62a0" : "rgba(0,0,0,0.6)";
 
   return (
     <div ref={ref} style={{ position: "relative", flexShrink: 0 }}>
@@ -66,7 +69,7 @@ export function MatchRing({ percentage, size = 52 }) {
           dominantBaseline="central"
           fontSize={size * 0.22}
           fontWeight={700}
-          fill={color}
+          fill={textColor}
           fontFamily="Inter, system-ui, sans-serif"
         >
           {Math.round(percentage)}%

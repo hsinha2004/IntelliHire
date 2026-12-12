@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Upload,
@@ -22,7 +22,7 @@ import {
   ExternalLink,
   Trash2,
 } from "lucide-react";
-import { motion, AnimatePresence, LayoutGroup, useInView } from "framer-motion";
+import { motion, AnimatePresence, LayoutGroup } from "framer-motion";
 import {
   cardHover,
   cardHoverSubtle,
@@ -34,73 +34,22 @@ import {
 import { resumeAPI, jobsAPI, getLiveJobs } from "../services/api";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { FloatingHint } from "../components/FloatingHint";
+import { Notice } from "../components/Notice";
 import { ProgressStepper } from "../components/ProgressStepper";
 import { MatchRing } from "../components/MatchRing";
 import { SkillGapChart } from "../components/SkillGapChart";
 
-/* ── Animated Skill Bar ─────────────────────────────────────── */
-function AnimatedSkillBar({ percentage, color = "#E8521A", delay = 0 }) {
-  const ref = useRef(null);
-  const inView = useInView(ref, { once: true, margin: "-20px" });
-  return (
-    <div
-      ref={ref}
-      style={{
-        width: "100%", height: "6px",
-        background: "rgba(0,0,0,0.08)",
-        borderRadius: "3px", overflow: "hidden",
-      }}
-    >
-      <motion.div
-        initial={{ width: 0 }}
-        animate={inView ? { width: `${percentage}%` } : { width: 0 }}
-        transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1], delay }}
-        style={{
-          height: "100%",
-          background: `linear-gradient(90deg, ${color}, ${color === "#E8521A" ? "#9b8ec4" : "#E8521A"})`,
-          borderRadius: "3px", position: "relative", overflow: "hidden",
-        }}
-      >
-        <motion.div
-          initial={{ x: "-100%" }}
-          animate={inView ? { x: "200%" } : { x: "-100%" }}
-          transition={{ duration: 0.6, delay: delay + 0.9, ease: "easeInOut" }}
-          style={{
-            position: "absolute", top: 0, left: 0,
-            width: "50%", height: "100%",
-            background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.4), transparent)",
-          }}
-        />
-      </motion.div>
-    </div>
-  );
-}
-
-/* ── Count Up Number ────────────────────────────────────────── */
-function CountUp({ to, duration = 1.2, delay = 0 }) {
-  const ref = useRef(null);
-  const inView = useInView(ref, { once: true });
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    if (!inView) return;
-    let start = 0;
-    const startTime = Date.now() + delay * 1000;
-    const step = () => {
-      const now = Date.now();
-      if (now < startTime) { requestAnimationFrame(step); return; }
-      const elapsed = (now - startTime) / (duration * 1000);
-      const progress = Math.min(elapsed, 1);
-      const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
-      setCount(Math.round(eased * to));
-      if (progress < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }, [inView, to, duration, delay]);
-  return <span ref={ref}>{count}</span>;
-}
+// Lets a clickable card work with Enter/Space like a button, ignoring keys from buttons inside it.
+const onActivateKey = (fn) => (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+    e.preventDefault();
+    fn();
+  }
+};
 
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
@@ -114,7 +63,6 @@ const CandidateDashboard = () => {
   const [liveJobs, setLiveJobs] = useState([]);
   const [isFetchingLiveJobs, setIsFetchingLiveJobs] = useState(false);
   const [liveJobsLocation, setLiveJobsLocation] = useState("in");
-  const [liveJobsSort, setLiveJobsSort] = useState("match");
   const [liveJobsCached, setLiveJobsCached] = useState(false);
   const [liveJobsSources, setLiveJobsSources] = useState([]);
   const [hasSearchedLiveJobs, setHasSearchedLiveJobs] = useState(false);
@@ -239,7 +187,7 @@ const CandidateDashboard = () => {
       fetchDashboardData();
     } catch (error) {
       console.error("Error deleting resume:", error);
-      alert(error.response?.data?.detail || "Failed to delete resume");
+      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't delete the resume. Check your connection and try again." });
     } finally {
       setIsDeleting(null);
     }
@@ -249,7 +197,7 @@ const CandidateDashboard = () => {
     const file = event.target.files?.[0];
     if (!file || !user) return;
 
-    if (!file.name.endsWith(".pdf")) {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
       setUploadError("Please upload a PDF file");
       return;
     }
@@ -258,7 +206,7 @@ const CandidateDashboard = () => {
     setUploadError(null);
 
     try {
-      const response = await resumeAPI.upload(file, user.id);
+      const response = await resumeAPI.upload(file);
       setAnalysis(response.data);
 
       // Fetch job recommendations
@@ -294,7 +242,7 @@ const CandidateDashboard = () => {
       ));
     } catch (error) {
       console.error("Error applying to job:", error);
-      alert("Failed to apply. Please try again.");
+      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't submit your application. Try again in a moment." });
     }
   };
 
@@ -311,7 +259,7 @@ const CandidateDashboard = () => {
       ));
     } catch (error) {
       console.error("Error withdrawing from job:", error);
-      alert("Failed to withdraw. Please try again.");
+      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't withdraw your application. Try again in a moment." });
     }
   };
 
@@ -373,7 +321,7 @@ const CandidateDashboard = () => {
           <button
             className="btn btn-secondary btn-sm"
             onClick={() => setShowSimulation(!showSimulation)}
-            style={{ padding: '0.4rem 0.8rem', background: "rgba(232, 82, 26, 0.08)", color: "var(--primary)", border: "1px solid rgba(232, 82, 26, 0.2)" }}
+            style={{ padding: '0.4rem 0.8rem', background: "rgba(232, 82, 26, 0.08)", color: "var(--primary-ink)", border: "1px solid rgba(232, 82, 26, 0.2)" }}
           >
             {showSimulation ? "Hide" : "Show"} Simulation
           </button>
@@ -445,7 +393,7 @@ const CandidateDashboard = () => {
                   cursor: tab.disabled ? "not-allowed" : "pointer",
                   fontSize: "0.875rem",
                   fontWeight: activeTab === tab.id ? 600 : 500,
-                  color: tab.disabled ? "rgba(0,0,0,0.25)" : activeTab === tab.id ? "#E8521A" : "rgba(0,0,0,0.5)",
+                  color: tab.disabled ? "rgba(0,0,0,0.38)" : activeTab === tab.id ? "var(--primary-ink)" : "rgba(0,0,0,0.62)",
                   transition: "color 0.2s ease",
                   display: "flex", alignItems: "center", gap: "6px",
                   marginRight: "var(--space-lg)", whiteSpace: "nowrap",
@@ -500,17 +448,17 @@ const CandidateDashboard = () => {
             {/* Stats Row */}
             <motion.div className="stats-row" variants={staggerContainer(0.1, 0.10)} initial="hidden" whileInView="show" viewport={viewport}>
               <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <h3>{skillProfile?.total_resumes || 0}</h3>
+                <div className="stat-value">{skillProfile?.total_resumes || 0}</div>
                 <p>Resumes Uploaded</p>
               </motion.div>
               <div className="stat-divider"></div>
               <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <h3>{skillProfile?.all_skills?.length || 0}</h3>
+                <div className="stat-value">{skillProfile?.all_skills?.length || 0}</div>
                 <p>Skills Identified</p>
               </motion.div>
               <div className="stat-divider"></div>
               <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <h3>
+                <div className="stat-value">
                   {skillProfile?.all_skills?.length > 0
                     ? Math.round(
                         Object.values(skillProfile.skill_strengths || {}).reduce(
@@ -520,12 +468,12 @@ const CandidateDashboard = () => {
                       )
                     : 0}
                 %
-                </h3>
+                </div>
                 <p>Avg. Skill Strength</p>
               </motion.div>
               <div className="stat-divider"></div>
               <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <h3>{recommendations.length}</h3>
+                <div className="stat-value">{recommendations.length}</div>
                 <p>Job Matches</p>
               </motion.div>
             </motion.div>
@@ -536,11 +484,13 @@ const CandidateDashboard = () => {
               <motion.div className="actions-grid" variants={staggerContainer(0.1, 0.10)} initial="hidden" whileInView="show" viewport={viewport}>
                 <motion.div
                   className="action-card"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setActiveTab("upload")}
+                  onKeyDown={onActivateKey(() => setActiveTab("upload"))}
                   variants={staggerItem}
                   whileHover={cardHover}
                   whileTap={{ scale: 0.98 }}
-                  style={{ willChange: "transform" }}
                 >
                   <div className="action-icon">
                     <Upload size={28} />
@@ -550,8 +500,12 @@ const CandidateDashboard = () => {
                 </motion.div>
                 <motion.div
                   className="action-card"
+                  role="button"
+                  tabIndex={0}
+                  aria-disabled={!analysis}
                   onClick={() => analysis && setActiveTab("skills")}
-                  style={{ opacity: analysis ? 1 : 0.5, willChange: "transform" }}
+                  onKeyDown={onActivateKey(() => analysis && setActiveTab("skills"))}
+                  style={{ opacity: analysis ? 1 : 0.5 }}
                   variants={staggerItem}
                   whileHover={analysis ? cardHover : undefined}
                   whileTap={analysis ? { scale: 0.98 } : undefined}
@@ -564,10 +518,14 @@ const CandidateDashboard = () => {
                 </motion.div>
                 <motion.div
                   className="action-card"
+                  role="button"
+                  tabIndex={0}
+                  aria-disabled={recommendations.length === 0}
+                  onKeyDown={onActivateKey(() => recommendations.length > 0 && setActiveTab("jobs"))}
                   onClick={() =>
                     recommendations.length > 0 && setActiveTab("jobs")
                   }
-                  style={{ opacity: recommendations.length > 0 ? 1 : 0.5, willChange: "transform" }}
+                  style={{ opacity: recommendations.length > 0 ? 1 : 0.5 }}
                   variants={staggerItem}
                   whileHover={recommendations.length > 0 ? cardHover : undefined}
                   whileTap={recommendations.length > 0 ? { scale: 0.98 } : undefined}
@@ -635,7 +593,7 @@ const CandidateDashboard = () => {
                     {[...resumesList].reverse().map((r, idx) => (
                       <div key={r.resume_id || idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "1.25rem", background: "var(--bg-card)", border: "1px solid var(--border-primary)", borderRadius: "var(--radius-lg)", transition: "transform 0.2s", boxShadow: "0 2px 4px rgba(0,0,0,0.05)" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
-                          <div style={{ padding: "0.75rem", background: "rgba(59, 130, 246, 0.1)", color: "var(--primary)", borderRadius: "var(--radius-md)" }}>
+                          <div style={{ padding: "0.75rem", background: "rgba(59, 130, 246, 0.1)", color: "var(--primary-ink)", borderRadius: "var(--radius-md)" }}>
                             <FileText size={24} />
                           </div>
                           <div>
@@ -668,7 +626,7 @@ const CandidateDashboard = () => {
                 </div>
               )}
             </div>
-            <FloatingHint message="Upload your resume to get started" icon="📄" storageKey="upload_resume_hint" delay={1500} position="bottom-right" />
+            <FloatingHint message="Upload your resume to get started" storageKey="upload_resume_hint" delay={1500} position="bottom-right" />
           </motion.div>
         )}
 
@@ -709,7 +667,7 @@ const CandidateDashboard = () => {
                               }}
                             >
                               {skill}
-                              <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 600 }}>{strength}%</span>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--primary-ink)', fontWeight: 600 }}>{strength}%</span>
                             </span>
                           );
                         })}
@@ -753,7 +711,7 @@ const CandidateDashboard = () => {
                         padding: '0.75rem 0',
                         borderRadius: '0',
                         border: 'none',
-                        transition: 'all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+                        transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
                       }}
                       onMouseOver={(e) => {
                         e.currentTarget.style.background = 'rgba(255,255,255,0.02)';
@@ -930,7 +888,7 @@ const CandidateDashboard = () => {
                       padding: '0.75rem 0 0.75rem 1.5rem',
                       borderRadius: '0',
                       border: 'none',
-                      transition: 'all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+                      transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
                     }}
                     onMouseOver={(e) => {
                       e.currentTarget.style.transform = 'translateX(8px)';
@@ -982,7 +940,7 @@ const CandidateDashboard = () => {
                 </div>
               </div>
             </motion.div>
-            <FloatingHint message="These skills were extracted from your resume" icon="✦" storageKey="skills_hint" delay={2000} position="bottom-right" />
+            <FloatingHint message="These skills were extracted from your resume" storageKey="skills_hint" delay={2000} position="bottom-right" />
           </motion.div>
         )}
 
@@ -998,7 +956,7 @@ const CandidateDashboard = () => {
               {recommendations.map((job, index) => {
                 const score = getMatchScore(job);
                 return (
-                  <motion.div key={index} className="job-card" variants={staggerItem} whileHover={cardHover} whileTap={{ scale: 0.98 }} style={{ willChange: "transform", position: "relative" }}>
+                  <motion.div key={index} className="job-card" variants={staggerItem} whileHover={cardHover} whileTap={{ scale: 0.98 }} style={{ position: "relative" }}>
                     <div style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}>
                       <MatchRing percentage={score} size={64} />
                     </div>
@@ -1079,7 +1037,7 @@ const CandidateDashboard = () => {
                       ) : (
                         <button 
                           onClick={() => handleApplyToJob(job.job_id)}
-                          style={{ padding: "0.5rem 1.5rem", background: "var(--primary)", color: "white", border: "none", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s", fontWeight: 600, boxShadow: "0 4px 15px rgba(139, 92, 246, 0.3)" }}
+                          style={{ padding: "0.5rem 1.5rem", background: "var(--primary-ink)", color: "white", border: "none", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s", fontWeight: 600, boxShadow: "0 4px 15px rgba(139, 92, 246, 0.3)" }}
                         >
                           <Briefcase size={16} /> Apply Now
                         </button>
@@ -1122,30 +1080,17 @@ const CandidateDashboard = () => {
                   <button 
                     onClick={fetchLiveJobs}
                     disabled={isFetchingLiveJobs}
-                    style={{ padding: '0.5rem 1rem', background: 'var(--primary)', color: 'white', border: 'none', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: isFetchingLiveJobs ? 'not-allowed' : 'pointer' }}
+                    style={{ padding: '0.5rem 1rem', background: 'var(--primary-ink)', color: 'white', border: 'none', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: isFetchingLiveJobs ? 'not-allowed' : 'pointer' }}
                   >
                     {isFetchingLiveJobs ? <RefreshCw size={18} className="animate-spin" /> : <Globe size={18} />}
                     Fetch Live Jobs
                   </button>
                   
-                  {liveJobs.length > 0 && (
-                    <div className="filter-group" style={{ marginLeft: 'auto' }}>
-                      <label style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', color: 'var(--text-secondary)' }}>Sort by</label>
-                      <select
-                        value={liveJobsSort}
-                        onChange={(e) => setLiveJobsSort(e.target.value)}
-                        style={{ padding: '0.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-primary)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
-                      >
-                        <option value="match">Best match</option>
-                        <option value="salary">Salary</option>
-                      </select>
-                    </div>
-                  )}
                 </div>
 
                 {isFetchingLiveJobs && (
                   <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-secondary)' }}>
-                    <RefreshCw size={48} className="animate-spin" style={{ margin: '0 auto 1rem', color: 'var(--primary)' }} />
+                    <RefreshCw size={48} className="animate-spin" style={{ margin: '0 auto 1rem', color: 'var(--primary-ink)' }} />
                     <p>Searching Adzuna, Remotive, Himalayas & more...</p>
                   </div>
                 )}
@@ -1183,12 +1128,7 @@ const CandidateDashboard = () => {
                     </div>
 
                     <motion.div className="live-jobs-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', gap: '1.5rem' }} variants={staggerContainer(0.08, 0.08)} initial="hidden" whileInView="show" viewport={viewport}>
-                      {[...liveJobs]
-                        .sort((a, b) => {
-                          if (liveJobsSort === 'match') return (getMatchScore(b) || 0) - (getMatchScore(a) || 0);
-                          return b.salary.localeCompare(a.salary); 
-                        })
-                        .map((job, idx) => (
+                      {liveJobs.map((job, idx) => (  /* the backend returns these sorted by match */
                         <motion.div key={idx} className="job-card" style={{ display: 'flex', flexDirection: 'column', position: 'relative' }} variants={staggerItem} whileHover={cardHover} whileTap={{ scale: 0.98 }}>
                           <div style={{ position: 'absolute', top: 16, right: 16, zIndex: 2 }}>
                             <MatchRing percentage={getMatchScore(job) || 0} size={52} />
@@ -1232,7 +1172,7 @@ const CandidateDashboard = () => {
                               target="_blank" 
                               rel="noreferrer"
                               style={{ padding: '0.5rem 1rem', background: 'var(--bg-tertiary)', color: 'var(--text-primary)', borderRadius: 'var(--radius-md)', fontSize: '0.875rem', fontWeight: 500, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem', transition: 'all 0.2s' }}
-                              onMouseOver={e => Object.assign(e.currentTarget.style, { background: 'var(--primary)', color: 'white' })}
+                              onMouseOver={e => Object.assign(e.currentTarget.style, { background: 'var(--primary-ink)', color: 'white' })}
                               onMouseOut={e => Object.assign(e.currentTarget.style, { background: 'var(--bg-tertiary)', color: 'var(--text-primary)' })}
                             >
                               Apply Now <ExternalLink size={14} />
@@ -1256,7 +1196,7 @@ const CandidateDashboard = () => {
               jobs={recommendations || []}
               onTabChange={setActiveTab}
             />
-            <FloatingHint message="Select a job to get tailored feedback" icon="🎯" storageKey="ai_feedback_hint" delay={1200} position="bottom-right" />
+            <FloatingHint message="Select a job to get tailored feedback" storageKey="ai_feedback_hint" delay={1200} position="bottom-right" />
           </motion.div>
         )}
         </AnimatePresence>
@@ -1360,7 +1300,8 @@ const CandidateDashboard = () => {
           flex: 1;
         }
 
-        .stat-item h3 {
+        .stat-item .stat-value {
+          line-height: 1.2;
           font-size: 2.5rem;
           font-weight: 800;
           color: var(--text-primary);
@@ -1415,7 +1356,7 @@ const CandidateDashboard = () => {
         }
 
         .action-icon {
-          color: var(--primary);
+          color: var(--primary-ink);
           margin-bottom: var(--space-md);
         }
 
@@ -1465,7 +1406,7 @@ const CandidateDashboard = () => {
           display: flex;
           align-items: center;
           justify-content: center;
-          color: var(--primary);
+          color: var(--primary-ink);
           margin: 0 auto var(--space-lg);
         }
 
@@ -1535,7 +1476,7 @@ const CandidateDashboard = () => {
         }
 
         .card-header svg {
-          color: var(--primary);
+          color: var(--primary-ink);
         }
 
         .card-header h3 {
@@ -1573,7 +1514,7 @@ const CandidateDashboard = () => {
         .skill-score {
           font-size: 0.875rem;
           font-weight: 600;
-          color: var(--primary-light);
+          color: var(--primary-ink);
         }
 
         .learning-path {
@@ -1749,7 +1690,7 @@ const CandidateDashboard = () => {
         }
 
         .score-label {
-          font-size: 0.625rem;
+          font-size: 0.6875rem;
           text-transform: uppercase;
           letter-spacing: 0.05em;
           color: var(--text-muted);
@@ -1843,6 +1784,7 @@ const CandidateDashboard = () => {
           }
         }
       `}</style>
+      <Notice notice={notice} onClose={() => setNotice(null)} />
     </div>
   );
 };

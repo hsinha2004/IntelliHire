@@ -85,7 +85,7 @@ export function ProgressStepper({
         }}
       >
         <div>
-          <h3
+          <h2
             style={{
               margin: 0,
               fontSize: 15,
@@ -95,12 +95,12 @@ export function ProgressStepper({
             }}
           >
             Your Progress
-          </h3>
+          </h2>
           <p
             style={{
               margin: "2px 0 0",
               fontSize: 13,
-              color: "rgba(0,0,0,0.45)",
+              color: "rgba(0,0,0,0.6)",
             }}
           >
             {completedCount} of {steps.length} steps completed
@@ -123,7 +123,7 @@ export function ProgressStepper({
                 ? "rgba(232,82,26,0.25)"
                 : "rgba(155,142,196,0.25)"
             }`,
-            color: completedCount === steps.length ? "#E8521A" : "#9b8ec4",
+            color: completedCount === steps.length ? "var(--primary-ink)" : "var(--lilac-dark)",
             fontSize: 12,
             fontWeight: 700,
           }}
@@ -246,10 +246,10 @@ export function ProgressStepper({
                   fontSize: 12,
                   fontWeight: 600,
                   color: step.completed
-                    ? "#E8521A"
+                    ? "var(--primary-ink)"
                     : step.active
                     ? "rgba(0,0,0,0.85)"
-                    : "rgba(0,0,0,0.4)",
+                    : "rgba(0,0,0,0.6)",
                   letterSpacing: "-0.01em",
                   transition: "color 0.2s ease",
                 }}
@@ -260,7 +260,7 @@ export function ProgressStepper({
                 style={{
                   margin: "2px 0 0",
                   fontSize: 11,
-                  color: "rgba(0,0,0,0.35)",
+                  color: "rgba(0,0,0,0.6)",
                   lineHeight: 1.3,
                 }}
               >

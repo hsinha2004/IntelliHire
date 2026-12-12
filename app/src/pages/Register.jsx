@@ -62,10 +62,8 @@ const Register = () => {
         role: formData.role,
       });
 
-      // Save user data (backend returns user directly)
-      const user = response.data;
-      localStorage.setItem("token", "mock_token_" + user.id);
-      localStorage.setItem("user", JSON.stringify(user));
+      localStorage.setItem("token", response.data.access_token);
+      localStorage.setItem("user", JSON.stringify(response.data.user));
 
       // Redirect based on role
       if (formData.role === "candidate") {
@@ -205,6 +203,7 @@ const Register = () => {
                       type="button"
                       className="password-toggle"
                       onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                       disabled={isLoading}
                     >
                       {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -232,6 +231,7 @@ const Register = () => {
                       type="button"
                       className="password-toggle"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                       disabled={isLoading}
                     >
                       {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -449,7 +449,7 @@ const Register = () => {
         }
 
         .form-link {
-          color: var(--primary);
+          color: var(--primary-ink);
           font-weight: 600;
         }
 

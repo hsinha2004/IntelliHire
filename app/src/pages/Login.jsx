@@ -114,6 +114,7 @@ const Login = () => {
                     type="button"
                     className="password-toggle"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                     disabled={isLoading}
                   >
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -275,7 +276,7 @@ const Login = () => {
         }
 
         .forgot-password {
-          color: var(--primary);
+          color: var(--primary-ink);
           font-weight: 500;
         }
 
@@ -300,7 +301,7 @@ const Login = () => {
         }
 
         .form-link {
-          color: var(--primary);
+          color: var(--primary-ink);
           font-weight: 600;
         }
 
