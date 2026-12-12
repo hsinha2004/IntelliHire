@@ -36,7 +36,7 @@ function SkillGapRow({ skill, yourLevel, requiredLevel, index }) {
             style={{
               fontSize: 11,
               fontWeight: 600,
-              color: "#E8521A",
+              color: "var(--primary-ink)",
               background: "rgba(232,82,26,0.08)",
               border: "1px solid rgba(232,82,26,0.2)",
               padding: "2px 8px",
@@ -57,10 +57,10 @@ function SkillGapRow({ skill, yourLevel, requiredLevel, index }) {
             marginBottom: 3,
           }}
         >
-          <span style={{ fontSize: 11, color: "rgba(0,0,0,0.4)" }}>
+          <span style={{ fontSize: 11, color: "rgba(0,0,0,0.6)" }}>
             Your level
           </span>
-          <span style={{ fontSize: 11, fontWeight: 600, color: "#9b8ec4" }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--lilac-dark)" }}>
             {yourLevel}%
           </span>
         </div>
@@ -98,10 +98,10 @@ function SkillGapRow({ skill, yourLevel, requiredLevel, index }) {
             marginBottom: 3,
           }}
         >
-          <span style={{ fontSize: 11, color: "rgba(0,0,0,0.4)" }}>
+          <span style={{ fontSize: 11, color: "rgba(0,0,0,0.6)" }}>
             Required
           </span>
-          <span style={{ fontSize: 11, fontWeight: 600, color: "#E8521A" }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--primary-ink)" }}>
             {requiredLevel}%
           </span>
         </div>

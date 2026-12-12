@@ -8,10 +8,7 @@ import {
 } from "framer-motion";
 import {
   springs,
-  easing,
   viewport,
-  fadeUp,
-  fadeIn,
   staggerContainer,
   staggerItem,
   cardHover,
@@ -20,40 +17,33 @@ import {
   scalePop
 } from "../lib/motion";
 import { FloatingHint } from "../components/FloatingHint";
+import { Notice } from "../components/Notice";
 import {
   Briefcase,
   Plus,
   Users,
-  BarChart3,
-  TrendingUp,
-  CheckCircle2,
-  AlertCircle,
-  Brain,
-  Zap,
-  Sparkles,
   MapPin,
   Clock,
   Building2,
   ChevronRight,
-  Filter,
-  Search,
   X,
   Edit,
   Trash2,
   Award,
-  Cpu,
-  Activity,
-  ArrowUpRight,
   Upload,
-  ArrowDownRight,
-  Minus,
   FileText,
-  XCircle,
   ThumbsUp,
-  ThumbsDown,
 } from "lucide-react";
-import { jobsAPI, aiAPI, resumeAPI } from "../services/api";
+import { jobsAPI, resumeAPI } from "../services/api";
 import "../Dashboard.css";
+
+// Lets a clickable card work with Enter/Space like a button, ignoring keys from buttons inside it.
+const onActivateKey = (fn) => (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+    e.preventDefault();
+    fn();
+  }
+};
 
 function useCountUp(to, duration = 1.2, delay = 0, inView) {
   const [count, setCount] = useState(0);
@@ -75,22 +65,16 @@ function useCountUp(to, duration = 1.2, delay = 0, inView) {
   return count;
 }
 
-const AnimatedScore = ({ value, delay }) => {
-  const ref = useRef(null);
-  const inView = useInView(ref, { once: true });
-  const count = useCountUp(value, 1.0, delay, inView);
-  return <span ref={ref}>{count.toFixed(1)}</span>;
-};
-
 const AnimatedStat = ({ value, duration = 1.2, delay = 0 }) => {
   const ref = useRef(null);
   const inView = useInView(ref, { once: true });
   const count = useCountUp(value, duration, delay, inView);
-  return <h3 ref={ref}>{count}</h3>;
+  return <div ref={ref} className="stat-value">{count}</div>;
 };
 
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [candidates, setCandidates] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
@@ -107,8 +91,6 @@ const RecruiterDashboard = () => {
     job_type: "full-time",
     experience_required: "",
   });
-  const [selectedModel, setSelectedModel] = useState("bert");
-  const [modelComparison, setModelComparison] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
 
@@ -121,12 +103,6 @@ const RecruiterDashboard = () => {
     experience_required: "",
   });
 
-  const aiModels = [
-    { id: "bert", name: "BERT", description: "Deep learning model for semantic understanding", icon: Brain },
-    { id: "tfidf", name: "TF-IDF", description: "Traditional statistical approach", icon: Activity },
-    { id: "xgboost", name: "XGBoost", description: "Gradient boosting for ranking", icon: Cpu },
-  ];
-
   useEffect(() => {
     const userData = localStorage.getItem("user");
     if (!userData) {
@@ -135,29 +111,12 @@ const RecruiterDashboard = () => {
     }
     const parsedUser = JSON.parse(userData);
     setUser(parsedUser);
-    fetchJobs(parsedUser.id);
+    fetchJobs();
   }, [navigate]);
 
-  useEffect(() => {
-    if (activeTab === "comparison" && selectedJob) {
-      if (!modelComparison || modelComparison.jobId !== selectedJob.job_id) {
-        setIsLoading(true);
-        aiAPI.compareModels(selectedJob.job_id).then(res => {
-          setModelComparison({ ...res.data, jobId: selectedJob.job_id });
-          setIsLoading(false);
-        }).catch(err => {
-          console.error(err);
-          setIsLoading(false);
-        });
-      }
-    }
-  }, [activeTab, selectedJob, modelComparison]);
-
-  const fetchJobs = async (userId) => {
+  const fetchJobs = async () => {
     try {
-      const currentUserId = userId || user?.id;
-      if (!currentUserId) return;
-      const response = await jobsAPI.getAll(currentUserId);
+      const response = await jobsAPI.getAll();
       setJobs(response.data);
     } catch (error) {
       console.error("Error fetching jobs:", error);
@@ -177,6 +136,12 @@ const RecruiterDashboard = () => {
     }
   };
 
+  const openJob = (job) => {
+    setSelectedJob(job);
+    fetchCandidates(job.job_id);
+    setActiveTab("candidates");
+  };
+
   const handleStatusUpdate = async (resumeId, status) => {
     try {
       await jobsAPI.updateCandidateStatus(selectedJob.job_id, resumeId, status);
@@ -185,7 +150,7 @@ const RecruiterDashboard = () => {
       ));
     } catch (error) {
       console.error("Error updating status:", error);
-      alert("Failed to update status. Please try again.");
+      setNotice({ type: "error", text: "Couldn't update the candidate's status. Try again in a moment." });
     }
   };
   
@@ -202,7 +167,7 @@ const RecruiterDashboard = () => {
     e.preventDefault();
     setIsLoading(true);
     try {
-      await jobsAPI.create(jobForm, user.id);
+      await jobsAPI.create(jobForm);
       setShowCreateJob(false);
       setJobForm({
         title: "",
@@ -272,16 +237,14 @@ const RecruiterDashboard = () => {
     }
   };
 
-  const rankCandidates = async (jobId, model) => {
-    setIsLoading(true);
-    setSelectedModel(model);
+  const viewCv = async (resumeId) => {
+    const tab = window.open("", "_blank");
     try {
-      const response = await aiAPI.rankCandidates(jobId, model);
-      setCandidates(response.data.candidates);
+      const response = await resumeAPI.getPdf(resumeId);
+      tab.location.href = URL.createObjectURL(response.data);
     } catch (error) {
-      console.error("Error ranking candidates:", error);
-    } finally {
-      setIsLoading(false);
+      tab.close();
+      console.error("Error opening CV:", error);
     }
   };
 
@@ -293,26 +256,13 @@ const RecruiterDashboard = () => {
     try {
       await jobsAPI.uploadCandidates(selectedJob.job_id, files);
       await fetchCandidates(selectedJob.job_id);
-      alert(`Successfully uploaded and analyzed ${files.length} candidate(s)!`);
+      setNotice({ type: "success", text: `Uploaded and analysed ${files.length} resume${files.length === 1 ? "" : "s"}.` });
     } catch (error) {
       console.error("Error batch uploading candidates:", error);
-      alert("Failed to upload candidates. Please try again.");
+      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't upload those resumes. Only PDFs under 10 MB are accepted." });
     } finally {
       setIsLoading(false);
       e.target.value = null; // Reset input
-    }
-  };
-
-  const compareModels = async (jobId) => {
-    setIsLoading(true);
-    try {
-      const response = await aiAPI.compareModels(jobId);
-      setModelComparison({ ...response.data, jobId });
-      setActiveTab("comparison");
-    } catch (error) {
-      console.error("Error comparing models:", error);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -361,8 +311,7 @@ const RecruiterDashboard = () => {
           <LayoutGroup>
             {[
               { id: "jobs", label: "Job Postings", disabled: false },
-              { id: "candidates", label: "Candidates", disabled: false },
-              { id: "comparison", label: "Model Comparison", disabled: false }
+              { id: "candidates", label: "Candidates", disabled: false }
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -439,17 +388,12 @@ const RecruiterDashboard = () => {
                 {candidates.length > 0 ? (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <AnimatedStat value={avgMatchScoreNum} delay={0.2} />
-                    <h3 style={{ marginLeft: 2 }}>%</h3>
+                    <div className="stat-value" style={{ marginLeft: 2 }}>%</div>
                   </div>
                 ) : (
-                  <h3>N/A</h3>
+                  <div className="stat-value">N/A</div>
                 )}
                 <p>Avg. Match Score</p>
-              </motion.div>
-              <div className="stat-divider"></div>
-              <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle} style={{ cursor: "default" }}>
-                <AnimatedStat value={3} delay={0.3} />
-                <p>AI Models</p>
               </motion.div>
             </motion.div>
 
@@ -486,6 +430,7 @@ const RecruiterDashboard = () => {
                     <h3>Create New Job Posting</h3>
                     <button
                       className="modal-close"
+                      aria-label="Close"
                       onClick={() => setShowCreateJob(false)}
                     >
                       <X size={20} />
@@ -494,8 +439,9 @@ const RecruiterDashboard = () => {
                   <form onSubmit={handleCreateJob} className="modal-form">
                     <div className="form-row">
                       <div className="form-group">
-                        <label className="form-label">Job Title</label>
+                        <label className="form-label" htmlFor="create-job-job-title">Job Title</label>
                         <input
+                          id="create-job-job-title"
                           type="text"
                           className="form-input"
                           placeholder="e.g., Senior Software Engineer"
@@ -507,8 +453,9 @@ const RecruiterDashboard = () => {
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Company</label>
+                        <label className="form-label" htmlFor="create-job-company">Company</label>
                         <input
+                          id="create-job-company"
                           type="text"
                           className="form-input"
                           placeholder="e.g., Tech Corp"
@@ -521,8 +468,9 @@ const RecruiterDashboard = () => {
                       </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Description</label>
+                      <label className="form-label" htmlFor="create-job-description">Description</label>
                       <textarea
+                          id="create-job-description"
                         className="form-textarea"
                         placeholder="Describe the role, responsibilities, and required skills..."
                         value={jobForm.description}
@@ -534,8 +482,9 @@ const RecruiterDashboard = () => {
                     </div>
                     <div className="form-row">
                       <div className="form-group">
-                        <label className="form-label">Location</label>
+                        <label className="form-label" htmlFor="create-job-location">Location</label>
                         <input
+                          id="create-job-location"
                           type="text"
                           className="form-input"
                           placeholder="e.g., New York, NY"
@@ -546,8 +495,9 @@ const RecruiterDashboard = () => {
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Job Type</label>
+                        <label className="form-label" htmlFor="create-job-job-type">Job Type</label>
                         <select
+                          id="create-job-job-type"
                           className="form-select"
                           value={jobForm.job_type}
                           onChange={(e) =>
@@ -562,8 +512,9 @@ const RecruiterDashboard = () => {
                       </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Experience Required</label>
+                      <label className="form-label" htmlFor="create-job-experience-required">Experience Required</label>
                       <input
+                          id="create-job-experience-required"
                         type="text"
                         className="form-input"
                         placeholder="e.g., 3-5 years"
@@ -630,6 +581,7 @@ const RecruiterDashboard = () => {
                     <h3>Edit Job Posting</h3>
                     <button
                       className="modal-close"
+                      aria-label="Close"
                       onClick={() => setShowEditJob(false)}
                     >
                       <X size={20} />
@@ -638,8 +590,9 @@ const RecruiterDashboard = () => {
                   <form onSubmit={submitEditJob} className="modal-form">
                     <div className="form-row">
                       <div className="form-group">
-                        <label className="form-label">Job Title</label>
+                        <label className="form-label" htmlFor="edit-job-job-title">Job Title</label>
                         <input
+                          id="edit-job-job-title"
                           type="text"
                           className="form-input"
                           placeholder="e.g., Senior Software Engineer"
@@ -651,8 +604,9 @@ const RecruiterDashboard = () => {
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Company</label>
+                        <label className="form-label" htmlFor="edit-job-company">Company</label>
                         <input
+                          id="edit-job-company"
                           type="text"
                           className="form-input"
                           placeholder="e.g., Tech Corp"
@@ -665,8 +619,9 @@ const RecruiterDashboard = () => {
                       </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Description</label>
+                      <label className="form-label" htmlFor="edit-job-description">Description</label>
                       <textarea
+                          id="edit-job-description"
                         className="form-textarea"
                         placeholder="Describe the role, responsibilities, and required skills..."
                         value={editJobForm.description}
@@ -678,8 +633,9 @@ const RecruiterDashboard = () => {
                     </div>
                     <div className="form-row">
                       <div className="form-group">
-                        <label className="form-label">Location</label>
+                        <label className="form-label" htmlFor="edit-job-location">Location</label>
                         <input
+                          id="edit-job-location"
                           type="text"
                           className="form-input"
                           placeholder="e.g., New York, NY"
@@ -690,8 +646,9 @@ const RecruiterDashboard = () => {
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Job Type</label>
+                        <label className="form-label" htmlFor="edit-job-job-type">Job Type</label>
                         <select
+                          id="edit-job-job-type"
                           className="form-select"
                           value={editJobForm.job_type}
                           onChange={(e) =>
@@ -706,8 +663,9 @@ const RecruiterDashboard = () => {
                       </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Experience Required</label>
+                      <label className="form-label" htmlFor="edit-job-experience-required">Experience Required</label>
                       <input
+                          id="edit-job-experience-required"
                         type="text"
                         className="form-input"
                         placeholder="e.g., 3-5 years"
@@ -767,12 +725,11 @@ const RecruiterDashboard = () => {
                   variants={staggerItem}
                   whileHover={cardHover}
                   whileTap={{ scale: 0.98 }}
-                  style={{ willChange: "transform" }}
-                  onClick={() => {
-                    setSelectedJob(job);
-                    fetchCandidates(job.job_id);
-                    setActiveTab("candidates");
-                  }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open candidates for ${job.title}`}
+                  onClick={() => openJob(job)}
+                  onKeyDown={onActivateKey(() => openJob(job))}
                 >
                   <div className="job-card-header">
                     <div className="job-info">
@@ -874,74 +831,8 @@ const RecruiterDashboard = () => {
           >
             {selectedJob ? (
               <>
-            {/* Model Selection */}
-            <div className="model-selection">
-              <h3>Select AI Model for Ranking</h3>
-              <LayoutGroup>
-                <motion.div 
-                  className="model-cards"
-                  variants={staggerContainer(0.1, 0.12)}
-                  initial="hidden"
-                  animate="show"
-                >
-                  {aiModels.map((model) => (
-                    <motion.button
-                      key={model.id}
-                      className={`model-card ${selectedModel === model.id ? "active" : ""}`}
-                      onClick={() => rankCandidates(selectedJob.job_id, model.id)}
-                      disabled={isLoading}
-                      variants={staggerItem}
-                      whileHover={{ 
-                        y: -3, 
-                        boxShadow: "0 8px 24px rgba(155,142,196,0.2)",
-                        borderColor: "rgba(155,142,196,0.4)",
-                        transition: springs.snappy
-                      }}
-                      whileTap={{ scale: 0.97 }}
-                      style={{ cursor: isLoading ? "not-allowed" : "pointer", position: "relative" }}
-                    >
-                      {selectedModel === model.id && (
-                        <motion.div
-                          layoutId="selectedModelIndicator"
-                          style={{
-                            position: "absolute", inset: 0,
-                            borderRadius: "inherit",
-                            border: "2px solid #9b8ec4",
-                            boxShadow: "0 0 20px rgba(155,142,196,0.2)",
-                            pointerEvents: "none"
-                          }}
-                          transition={{ type: "spring", damping: 28, stiffness: 320 }}
-                        />
-                      )}
-                      <div className="model-icon" style={{ position: "relative", zIndex: 1 }}>
-                        <model.icon size={24} />
-                      </div>
-                      <div className="model-info" style={{ position: "relative", zIndex: 1 }}>
-                        <h4>{model.name}</h4>
-                        <p>{model.description}</p>
-                      </div>
-                      {selectedModel === model.id && (
-                        <div className="model-active" style={{ position: "relative", zIndex: 1 }}>
-                          <CheckCircle2 size={16} />
-                        </div>
-                      )}
-                    </motion.button>
-                  ))}
-                </motion.div>
-              </LayoutGroup>
-            </div>
-
-            {/* Compare Models Button */}
+            {/* Batch upload */}
             <div className="compare-section" style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-start' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => compareModels(selectedJob.job_id)}
-                disabled={isLoading}
-              >
-                <BarChart3 size={18} />
-                Compare All Models
-              </button>
-              
               <div style={{ position: 'relative' }}>
                 <input
                   type="file"
@@ -956,7 +847,7 @@ const RecruiterDashboard = () => {
                   className="btn btn-primary"
                   onClick={() => document.getElementById('batch-upload').click()}
                   disabled={isLoading}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--primary)', color: 'white', border: 'none', padding: '0.6rem 1.2rem', borderRadius: 'var(--radius-md)', cursor: isLoading ? 'not-allowed' : 'pointer', opacity: isLoading ? 0.7 : 1 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--primary-ink)', color: 'white', border: 'none', padding: '0.6rem 1.2rem', borderRadius: 'var(--radius-md)', cursor: isLoading ? 'not-allowed' : 'pointer', opacity: isLoading ? 0.7 : 1 }}
                 >
                   <Upload size={18} />
                   Upload Offline Resumes
@@ -990,7 +881,7 @@ const RecruiterDashboard = () => {
             {isLoading ? (
               <div className="loading-state">
                 <div className="spinner"></div>
-                <p>Analyzing candidates with {selectedModel.toUpperCase()}...</p>
+                <p>Analyzing candidates...</p>
               </div>
             ) : (
               <motion.div 
@@ -1010,7 +901,7 @@ const RecruiterDashboard = () => {
                     whileHover={cardHoverSubtle}
                     whileTap={{ scale: 0.99 }}
                     layout
-                    style={{ willChange: "transform" }}
+
                   >
                     <div className="candidate-left-content">
                       <motion.div 
@@ -1070,7 +961,7 @@ const RecruiterDashboard = () => {
                         
                         <div style={{ display: "flex", gap: "0.5rem" }}>
                           <button 
-                            onClick={() => window.open(resumeAPI.getPdfUrl(candidate.resume_id), "_blank")}
+                            onClick={() => viewCv(candidate.resume_id)}
                             style={{ display: "flex", alignItems: "center", gap: "0.4rem", padding: "0.4rem 0.8rem", borderRadius: "var(--radius-md)", background: "var(--bg-tertiary)", color: "var(--text-primary)", border: "1px solid var(--border-primary)", cursor: "pointer", transition: "all 0.2s" }}
                             onMouseOver={e => e.currentTarget.style.background = "var(--bg-secondary)"}
                             onMouseOut={e => e.currentTarget.style.background = "var(--bg-tertiary)"}
@@ -1165,147 +1056,6 @@ const RecruiterDashboard = () => {
           </motion.div>
         )}
 
-        {/* Model Comparison Tab */}
-        {activeTab === "comparison" && (
-          <div className="tab-content">
-            <div className="comparison-header">
-              <h2>AI Model Comparison</h2>
-              <p>Compare how different AI models rank candidates</p>
-            </div>
-
-            {modelComparison ? (
-              <div className="comparison-content">
-                {/* Comparison Table */}
-                <div className="comparison-table">
-                  <div className="table-header">
-                    <div className="table-cell" style={{ textAlign: 'left' }}>CANDIDATE</div>
-                    <div className="table-cell" style={{ textAlign: 'center' }}>BERT</div>
-                    <div className="table-cell" style={{ textAlign: 'center' }}>TF-IDF</div>
-                    <div className="table-cell" style={{ textAlign: 'center' }}>XGBOOST</div>
-                    <div className="table-cell" style={{ textAlign: 'center' }}>VARIANCE</div>
-                  </div>
-                  <motion.div
-                    variants={staggerContainer(0.05, 0.06)}
-                    initial="hidden"
-                    animate="show"
-                    key={activeTab}
-                  >
-                    {modelComparison.comparisons?.map((comp, idx) => (
-                      <motion.div 
-                        key={idx} 
-                        className="table-row"
-                        variants={fadeUp}
-                        whileHover={{ 
-                          backgroundColor: "rgba(232,82,26,0.03)",
-                          transition: { duration: 0.15 }
-                        }}
-                      >
-                        <div className="table-cell candidate-cell">
-                          #{comp.candidate_id}
-                        </div>
-                        <div className="table-cell score-cell">
-                          <span
-                            className="score-badge"
-                            style={{
-                              background: getScoreBg(comp.bert_score),
-                              color: getScoreColor(comp.bert_score),
-                            }}
-                          >
-                            <AnimatedScore value={comp.bert_score} delay={idx * 0.06} />%
-                          </span>
-                        </div>
-                        <div className="table-cell score-cell">
-                          <span
-                            className="score-badge"
-                            style={{
-                              background: getScoreBg(comp.tfidf_score),
-                              color: getScoreColor(comp.tfidf_score),
-                            }}
-                          >
-                            <AnimatedScore value={comp.tfidf_score} delay={idx * 0.06} />%
-                          </span>
-                        </div>
-                        <div className="table-cell score-cell">
-                          <span
-                            className="score-badge"
-                            style={{
-                              background: getScoreBg(comp.xgboost_score),
-                              color: getScoreColor(comp.xgboost_score),
-                            }}
-                          >
-                            <AnimatedScore value={comp.xgboost_score} delay={idx * 0.06} />%
-                          </span>
-                        </div>
-                        <div className="table-cell variance-cell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          {getVarianceIndicator(comp.variance)}
-                          <motion.div
-                            style={{
-                              display: "inline-block",
-                              marginLeft: 8,
-                              width: 40, height: 4,
-                              background: "rgba(0,0,0,0.07)",
-                              borderRadius: 2,
-                              verticalAlign: "middle",
-                              overflow: "hidden"
-                            }}
-                          >
-                            <motion.div
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.min(comp.variance * 10, 100)}%` }}
-                              transition={{ duration: 0.7, ease: [0.16,1,0.3,1], delay: idx * 0.06 }}
-                              style={{
-                                height: "100%", borderRadius: 2,
-                                background: comp.variance > 5
-                                  ? "#E8521A"
-                                  : comp.variance > 2
-                                    ? "#9b8ec4"
-                                    : "#34d399"
-                              }}
-                            />
-                          </motion.div>
-                        </div>
-                      </motion.div>
-                    ))}
-                  </motion.div>
-                </div>
-
-                {/* Model Insights */}
-                <div className="model-insights">
-                  <h3>Model Insights</h3>
-                  <motion.div 
-                    className="insights-grid"
-                    variants={staggerContainer(0.1, 0.12)}
-                    initial="hidden"
-                    whileInView="show"
-                    viewport={viewport}
-                  >
-                    <motion.div className="insight-card" variants={staggerItem} whileHover={cardHoverSubtle}>
-                      <Brain size={24} />
-                      <h4>BERT</h4>
-                      <p>Best for semantic understanding of resume content and job requirements</p>
-                    </motion.div>
-                    <motion.div className="insight-card" variants={staggerItem} whileHover={cardHoverSubtle}>
-                      <Activity size={24} />
-                      <h4>TF-IDF</h4>
-                      <p>Traditional approach focusing on keyword frequency and exact matches</p>
-                    </motion.div>
-                    <motion.div className="insight-card" variants={staggerItem} whileHover={cardHoverSubtle}>
-                      <Cpu size={24} />
-                      <h4>XGBoost</h4>
-                      <p>Machine learning ensemble for complex pattern recognition</p>
-                    </motion.div>
-                  </motion.div>
-                </div>
-              </div>
-            ) : (
-              <div className="empty-state">
-                <BarChart3 size={48} />
-                <h3>No Comparison Data</h3>
-                <p>Select a job and click "Compare All Models" to see model comparison</p>
-              </div>
-            )}
-          </div>
-        )}
         </AnimatePresence>
       </div>
 
@@ -1412,7 +1162,8 @@ const RecruiterDashboard = () => {
           flex: 1;
         }
 
-        .stat-item h3 {
+        .stat-item .stat-value {
+          line-height: 1.2;
           font-size: 2.5rem;
           font-weight: 800;
           color: var(--text-primary);
@@ -1582,7 +1333,7 @@ const RecruiterDashboard = () => {
 
         .job-card:hover .job-arrow {
           transform: translateX(4px);
-          color: var(--primary);
+          color: var(--primary-ink);
         }
 
         .job-description {
@@ -1627,8 +1378,8 @@ const RecruiterDashboard = () => {
           padding: 2px 8px;
           background: rgba(59, 130, 246, 0.15);
           border-radius: var(--radius-full);
-          font-size: 0.625rem;
-          color: var(--primary-light);
+          font-size: 0.6875rem;
+          color: var(--primary-ink);
         }
 
         .skill-mini.more {
@@ -1637,78 +1388,6 @@ const RecruiterDashboard = () => {
         }
 
         /* Model Selection */
-        .model-selection {
-          margin-bottom: var(--space-xl);
-        }
-
-        .model-selection h3 {
-          font-size: 1rem;
-          font-weight: 600;
-          margin-bottom: var(--space-md);
-        }
-
-        .model-cards {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: var(--space-md);
-        }
-
-        .model-card {
-          display: flex;
-          align-items: center;
-          gap: var(--space-md);
-          padding: var(--space-md);
-          background: var(--bg-card);
-          border: 2px solid var(--border-primary);
-          border-radius: var(--radius-lg);
-          cursor: pointer;
-          transition: all var(--transition-fast);
-          text-align: left;
-        }
-
-        .model-card:hover:not(:disabled) {
-          border-color: var(--border-secondary);
-        }
-
-        .model-card.active {
-          border-color: var(--primary);
-          background: rgba(59, 130, 246, 0.05);
-        }
-
-        .model-card:disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-
-        .model-icon {
-          width: 48px;
-          height: 48px;
-          background: var(--gradient-primary);
-          border-radius: var(--radius-lg);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: white;
-          flex-shrink: 0;
-        }
-
-        .model-info h4 {
-          font-size: 1rem;
-          font-weight: 600;
-          margin-bottom: var(--space-xs);
-        }
-
-        .model-info p {
-          font-size: 0.75rem;
-          color: var(--text-muted);
-          margin: 0;
-        }
-
-        .model-active {
-          margin-left: auto;
-          color: var(--success);
-        }
-
         .compare-section {
           margin-bottom: var(--space-xl);
         }
@@ -1765,7 +1444,7 @@ const RecruiterDashboard = () => {
           justify-content: center;
           font-size: 1.25rem;
           font-weight: 700;
-          color: var(--primary-light);
+          color: var(--primary-ink);
           flex-shrink: 0;
         }
 
@@ -1823,7 +1502,7 @@ const RecruiterDashboard = () => {
         }
 
         .skills-label {
-          font-size: 0.625rem;
+          font-size: 0.6875rem;
           text-transform: uppercase;
           letter-spacing: 0.05em;
           color: var(--text-muted);
@@ -1833,114 +1512,6 @@ const RecruiterDashboard = () => {
           display: flex;
           flex-wrap: wrap;
           gap: var(--space-xs);
-        }
-
-        /* Comparison */
-        .comparison-header {
-          margin-bottom: var(--space-xl);
-        }
-
-        .comparison-header h2 {
-          font-size: 1.5rem;
-          font-weight: 700;
-          margin-bottom: var(--space-xs);
-        }
-
-        .comparison-header p {
-          color: var(--text-secondary);
-        }
-
-        .comparison-table {
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          overflow: hidden;
-          margin-bottom: var(--space-xl);
-        }
-
-        .table-header,
-        .table-row {
-          display: grid;
-          grid-template-columns: 2.5fr 1fr 1fr 1fr 1fr;
-          gap: var(--space-md);
-          padding: var(--space-md) var(--space-lg);
-          align-items: center;
-        }
-
-        .table-header {
-          background: var(--bg-tertiary);
-          font-size: 0.75rem;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          color: var(--text-muted);
-          font-weight: 600;
-        }
-
-        .table-row {
-          border-top: 1px solid var(--border-primary);
-        }
-
-        .candidate-cell {
-          font-weight: 600;
-        }
-
-        .score-cell {
-          display: flex;
-          justify-content: center;
-        }
-
-        .score-badge {
-          padding: var(--space-xs) var(--space-sm);
-          border-radius: var(--radius-md);
-          font-size: 0.875rem;
-          font-weight: 600;
-        }
-
-        .variance-cell {
-          display: flex;
-          justify-content: center;
-        }
-
-        /* Model Insights */
-        .model-insights {
-          margin-top: var(--space-2xl);
-        }
-
-        .model-insights h3 {
-          font-size: 1.125rem;
-          font-weight: 600;
-          margin-bottom: var(--space-lg);
-        }
-
-        .insights-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: var(--space-lg);
-        }
-
-        .insight-card {
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-lg);
-          text-align: center;
-        }
-
-        .insight-card svg {
-          color: var(--primary);
-          margin-bottom: var(--space-md);
-        }
-
-        .insight-card h4 {
-          font-size: 1rem;
-          font-weight: 600;
-          margin-bottom: var(--space-xs);
-        }
-
-        .insight-card p {
-          font-size: 0.875rem;
-          color: var(--text-muted);
-          margin: 0;
         }
 
         /* Empty State */
@@ -1972,10 +1543,6 @@ const RecruiterDashboard = () => {
             grid-template-columns: 1fr;
           }
 
-          .model-cards {
-            grid-template-columns: 1fr;
-          }
-
           .candidate-card {
             flex-wrap: wrap;
           }
@@ -1983,21 +1550,6 @@ const RecruiterDashboard = () => {
           .candidate-skills {
             width: 100%;
             min-width: auto;
-          }
-
-          .table-header,
-          .table-row {
-            grid-template-columns: 1fr 1fr;
-            gap: var(--space-sm);
-          }
-
-          .table-cell:nth-child(4),
-          .table-cell:nth-child(5) {
-            display: none;
-          }
-
-          .insights-grid {
-            grid-template-columns: 1fr;
           }
         }
 
@@ -2026,23 +1578,12 @@ const RecruiterDashboard = () => {
       <FloatingHint 
         message={
           activeTab === 'jobs' ? "Click 'Create Job' to start hiring" :
-          activeTab === 'candidates' ? "Select a model to rank your candidates" :
-          "Compare models to find the best match"
+          "Review, shortlist or reject your ranked candidates"
         } 
       />
+      <Notice notice={notice} onClose={() => setNotice(null)} />
     </motion.div>
   );
 };
-
-// Helper function for variance indicator
-function getVarianceIndicator(variance) {
-  if (variance < 5) {
-    return <Minus size={16} style={{ color: "var(--success)" }} />;
-  } else if (variance < 15) {
-    return <ArrowUpRight size={16} style={{ color: "var(--warning)" }} />;
-  } else {
-    return <ArrowDownRight size={16} style={{ color: "var(--error)" }} />;
-  }
-}
 
 export default RecruiterDashboard;

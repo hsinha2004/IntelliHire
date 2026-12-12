@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from "framer-motion";
 
 export function FloatingHint({
   message,
-  icon = "👆",
   storageKey,
   delay = 1500,
   position = "bottom-right",
@@ -61,6 +60,10 @@ export function FloatingHint({
             userSelect: "none",
           }}
           onClick={dismiss}
+          role="button"
+          tabIndex={0}
+          aria-label={`${message}. Dismiss hint`}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dismiss(); } }}
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
         >
@@ -77,7 +80,7 @@ export function FloatingHint({
             }}
           />
           <span>
-            {icon} {message}
+            {message}
           </span>
           {/* Dismiss x */}
           <span

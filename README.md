@@ -2,24 +2,24 @@
 
 A full-stack, premium web application that uses advanced NLP and machine learning to analyze resumes, extract skills, identify skill gaps, and match candidates with job opportunities.
 
-IntelliHire has been rebuilt with a modern **Xtract Dark Design System** — featuring high-fidelity Framer Motion micro-interactions, staggered layout transitions, glassmorphic UI elements, and highly immersive dashboard aesthetics.
+The interface is built with React and Framer Motion: staggered layout transitions, glassmorphic cards and animated dashboards.
 
 ## Features
 
 ### For Students/Users
-- **Premium Candidate Dashboard**: Navigate an intuitive dark-themed interface with buttery-smooth tab transitions.
+- **Candidate Dashboard**: Upload resumes, review your skill profile and track applications.
 - **Resume Upload & OCR Analysis**: Upload digital or scanned PDF resumes. Built-in EasyOCR rasterizes and extracts text from image-based PDFs automatically.
 - **AI Resume Feedback**: Get section-by-section AI-powered critique and rewrite suggestions dynamically tailored to specific job descriptions using LLMs (Groq).
-- **Dynamic Skills Ontology**: Skills and proficiencies are evaluated against a massive, MongoDB-persisted open skills database containing over 30,000 unique keyless skills.
+- **Dynamic Skills Ontology**: Skills are matched against an open skills list stored in MongoDB (about 350 skills, seeded by `backend/scripts/fetch_open_skills.py`), falling back to `backend/skills_config.json`.
 - **Skill Strength & Gap Analysis**: Get proficiency scores based on experience context and pinpoint exact skills needed for your target jobs.
-- **Personalized Learning Path**: Get recommended learning sequences generated through a complex skill-dependency graphing algorithm.
+- **Personalized Learning Path**: Get recommended learning sequences built from a skill-dependency map.
 - **Live Job Matching**: Find internships and jobs matched to your profile using deep AI similarity scoring.
 
 ### For Recruiters
 - **Dynamic Recruiter Dashboard**: High-performance dashboard with animated, staggered statistic count-ups and seamless layout groups.
 - **Job Posting & Management**: Create job listings via spring-animated modals with real-time backdrop blur effects.
-- **Multi-Model Candidate Ranking**: View AI-matched candidates sorted dynamically using configurable ranking algorithms.
-- **Model Comparison Engine**: Automatically fetches and compares candidate rankings across BERT, TF-IDF, and XGBoost simulations, featuring interactive variance bar charts.
+- **AI Candidate Ranking**: Applicants are ranked by a blend of semantic text similarity (Sentence-Transformers) and a weighted match on the job's required skills.
+- **Offline Resume Upload**: Upload a batch of PDF resumes straight into a job's candidate list.
 - **Recruitment Pipeline**: Track, shortlist, and interact with candidate application statuses instantly via UI pipeline actions.
 
 ## Technology Stack
@@ -31,16 +31,11 @@ IntelliHire has been rebuilt with a modern **Xtract Dark Design System** — fea
 - **EasyOCR / PyMuPDF (fitz)**: Advanced optical character recognition and PDF rendering
 - **Sentence-Transformers (BERT)**: Deep learning cosine similarity and embedding generation
 - **pdfplumber**: High-speed digital PDF text extraction
-- **scikit-learn**: TF-IDF vectorization
-- **NetworkX**: Skill dependency graph construction
-- **NumPy / Pandas**: Complex data handling
+- **NumPy**: Numeric helpers for scoring
 
 ### Frontend
 - **React 18 & Vite**: Blazing-fast frontend and tooling
 - **Framer Motion**: Enterprise-grade physics, springs, layout transitions, and stagger cascades
-- **Tailwind CSS**: Utility-first CSS framework natively integrated into the dark-mode aesthetic
-- **shadcn/ui**: Accessible, customizable component architecture
-- **Recharts**: Data visualization and analytics charts
 - **Axios**: Promised-based HTTP client
 - **Lucide React**: Premium icon library
 
@@ -50,34 +45,42 @@ IntelliHire has been rebuilt with a modern **Xtract Dark Design System** — fea
 intellihire/
 ├── backend/
 │   ├── main.py              # FastAPI application with advanced NLP pipeline
+│   ├── test_matching.py     # Scoring and auth tests
 │   ├── uploads/             # Ephemeral uploaded resume storage
 │   └── (MongoDB backend)    # Local or Atlas MongoDB Cluster
 ├── app/                     # React 18 Frontend
 │   ├── src/
 │   │   ├── App.jsx          # Main application routing
-│   │   ├── App.css          # Core design tokens
+│   │   ├── index.css        # Core design tokens
 │   │   ├── pages/           # Dashboard views (Recruiter, Candidate)
 │   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
 │   └── package.json
-├── start_backend.py         # Backend startup script
+├── docker-compose.yml       # Backend + MongoDB + nginx frontend
 └── README.md
 ```
 
 ## Running the Application
 
-### 1. Database Setup
-Ensure you have MongoDB running locally on port `27017` or supply a valid `MONGO_URI` in your backend `.env` file.
+### 1. Configuration
+Create `backend/.env` (or a root `.env` for Docker Compose):
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `MONGO_URI` | no (defaults to `mongodb://localhost:27017`) | MongoDB connection string |
+| `GROQ_API_KEY` | for AI feedback | Groq LLM access |
+| `SECRET_KEY` | yes in production | Signs login tokens. Without it, a random key is used and everyone is logged out on restart. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | no | Adds Adzuna to live job search; skipped when unset |
 
 ### 2. Start the Backend
 
-```bash
-# Option 1: Using the startup script (handles port conflicts)
-python3 start_backend.py
+Run it from `backend/`, because it loads `skills_config.json` from the working directory:
 
-# Option 2: Directly
+```bash
 cd backend
 uvicorn main:app --reload --port 8001
 ```
+
+Run the tests from the same folder with `python -m pytest test_matching.py`.
 
 ### 3. Start the Frontend
 
@@ -95,6 +98,8 @@ The frontend will start on `http://localhost:5173`.
 cd app
 npm run build
 ```
+
+Or run the whole stack with Docker: `docker compose up --build` (frontend on port 80).
 
 ## NLP Pipeline & Logic
 
