@@ -15,21 +15,10 @@ FROM nginx:alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Custom nginx configuration to handle SPA routing & proxying API requests
-RUN echo $'server {\n\
-    listen 80;\n\
-    location / {\n\
-        root /usr/share/nginx/html;\n\
-        index index.html index.htm;\n\
-        try_files $uri $uri/ /index.html;\n\
-    }\n\
-    location /api/ {\n\
-        proxy_pass http://backend:8001/api/;\n\
-        proxy_set_header Host $host;\n\
-        proxy_set_header X-Real-IP $remote_addr;\n\
-    }\n\
-}' > /etc/nginx/conf.d/default.conf
+# Site config is written at container start (HTTPS when a certificate is mounted)
+COPY nginx-site.sh /docker-entrypoint.d/40-intellihire-site.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.d/40-intellihire-site.sh && chmod +x /docker-entrypoint.d/40-intellihire-site.sh
 
-EXPOSE 80
+EXPOSE 80 443
 
 CMD ["nginx", "-g", "daemon off;"]
