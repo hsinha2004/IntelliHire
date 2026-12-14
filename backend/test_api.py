@@ -33,8 +33,8 @@ def clean_db():
     core.client.drop_database("intellihire_test")
 
 
-def register(email):
-    r = api.post("/api/auth/register", json={"email": email, "name": "Test", "password": "secret123", "role": "candidate"})
+def register(email, role="candidate"):
+    r = api.post("/api/auth/register", json={"email": email, "name": "Test", "password": "secret123", "role": role})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -68,6 +68,9 @@ def test_tracker_crud_and_ownership():
     assert api.delete(f"/api/applications/{app_id}", headers=me).status_code == 200
     assert api.get("/api/applications", headers=me).json() == []
 
+    # javascript: links would run code when clicked
+    assert api.post("/api/applications", headers=me, json={"title": "X", "company": "Y", "url": "javascript:alert(1)"}).status_code == 422
+
 
 def test_scoring_history_and_tailoring(monkeypatch):
     me = register("c@test.dev")
@@ -93,6 +96,40 @@ def test_scoring_history_and_tailoring(monkeypatch):
     assert len(api.get(f"/api/applications/{app['id']}", headers=me).json()["tailored"]) == applications.MAX_TAILORED_VERSIONS
     assert "tailored" not in api.get("/api/applications", headers=me).json()[0]  # list stays light
     assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 429  # daily cap
+
+    # A failed generation does not use up the quota.
+    def broken(*a, **k):
+        raise core.HTTPException(status_code=502, detail="down")
+    monkeypatch.setattr(applications, "groq_json", broken)
+    monkeypatch.setattr(core, "AI_DAILY_LIMIT", 8)
+    for _ in range(3):
+        assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 502
+    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: fake)
+    assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 200
+
+
+def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to():
+    cand = register("e@test.dev")
+    rec_a, rec_b = register("ra@test.dev", "recruiter"), register("rb@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Jane Doe Python developer.")
+    job = api.post("/api/jobs/", headers=rec_a, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()
+
+    assert api.get(f"/api/resumes/{resume_id}/pdf", headers=cand).status_code == 200
+    assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_a).status_code == 404  # not applied yet
+    api.post(f"/api/resumes/{resume_id}/apply/{job['job_id']}", headers=cand)
+    assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_a).status_code == 200
+    assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_b).status_code == 404
+
+    # Job text is capped so one posting cannot stall scoring for everyone.
+    huge = {"title": "Dev", "company": "A", "description": "x " * 20000}
+    assert api.post("/api/jobs/", headers=rec_a, json=huge).status_code == 422
+
+
+def test_email_is_case_insensitive():
+    register("Mixed.Case@Test.dev")
+    assert api.post("/api/auth/login", data={"username": "mixed.case@test.dev ", "password": "secret123"}).status_code == 200
+    r = api.post("/api/auth/register", json={"email": "MIXED.case@test.dev", "name": "T", "password": "secret123", "role": "candidate"})
+    assert r.status_code == 400
 
 
 def test_password_reset_signs_out_old_sessions(monkeypatch):

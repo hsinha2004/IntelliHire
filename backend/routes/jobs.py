@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core import (UPLOAD_DIR, current_recruiter, current_user, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection)
@@ -13,21 +13,22 @@ from nlp import nlp_pipeline
 
 router = APIRouter()
 
+# Length caps keep one huge posting from stalling scoring for every candidate.
 class JobCreate(BaseModel):
-    title: str
-    company: str
-    description: str
-    location: Optional[str] = None
-    job_type: Optional[str] = "full-time"
-    experience_required: Optional[str] = None
+    title: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=20000)
+    location: Optional[str] = Field(None, max_length=200)
+    job_type: Optional[str] = Field("full-time", max_length=50)
+    experience_required: Optional[str] = Field(None, max_length=200)
 
 class JobUpdate(BaseModel):
-    title: Optional[str] = None
-    company: Optional[str] = None
-    description: Optional[str] = None
-    location: Optional[str] = None
-    job_type: Optional[str] = None
-    experience_required: Optional[str] = None
+    title: Optional[str] = Field(None, min_length=1, max_length=200)
+    company: Optional[str] = Field(None, min_length=1, max_length=200)
+    description: Optional[str] = Field(None, min_length=1, max_length=20000)
+    location: Optional[str] = Field(None, max_length=200)
+    job_type: Optional[str] = Field(None, max_length=50)
+    experience_required: Optional[str] = Field(None, max_length=200)
 
 @router.post("/jobs/")
 def create_job(job: JobCreate, user: dict = Depends(current_recruiter)):
