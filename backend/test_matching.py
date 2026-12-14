@@ -1,46 +1,48 @@
-"""Run from backend/: `python -m pytest test_matching.py` (or `python test_matching.py`).
-Needs the model download, not a database: Mongo is pointed at a dead local port so import does not hang."""
+"""Run from backend/: `python -m pytest` (or `python test_matching.py`).
+Needs the model download, not a database: without MONGO_URI, Mongo points at a dead port so import does not hang."""
 import os
 
-os.environ["MONGO_URI"] = "mongodb://localhost:1/?serverSelectionTimeoutMS=200"
-import main  # noqa: E402
+os.environ.setdefault("MONGO_URI", "mongodb://localhost:1/?serverSelectionTimeoutMS=200")
+os.environ.setdefault("MONGO_DB", "intellihire_test")
+import core  # noqa: E402
+from nlp import nlp_pipeline  # noqa: E402
 
 RESUME = "Jane Doe\nSenior Backend Engineer\nExperience\nBuilt Python and Docker services on AWS."
 JOB = "We are hiring a senior engineer with python, docker and aws experience."
 
 
 def test_exact_skills_give_full_ratio():
-    r = main.nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python", "docker", "aws"], ["python", "docker", "aws"])
+    r = nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python", "docker", "aws"], ["python", "docker", "aws"])
     assert r["skill_match_ratio"] == 100.0
 
 
 def test_seniority_bonus_applies():
     # Low skill overlap keeps the score under the 100 cap, so the +5 bonus is visible.
     job_skills = ["python", "kubernetes", "rust", "go", "java"]
-    senior = main.nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python"], job_skills)
-    junior = main.nlp_pipeline.match_resume_to_job(RESUME, JOB.replace("senior", "junior"), ["python"], job_skills)
+    senior = nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python"], job_skills)
+    junior = nlp_pipeline.match_resume_to_job(RESUME, JOB.replace("senior", "junior"), ["python"], job_skills)
     assert senior["similarity_score"] - junior["similarity_score"] >= 3
 
 
 def test_no_overlap_is_penalised():
-    r = main.nlp_pipeline.match_resume_to_job("Pastry chef, sourdough and cakes.", JOB, ["baking"], ["kubernetes"])
+    r = nlp_pipeline.match_resume_to_job("Pastry chef, sourdough and cakes.", JOB, ["baking"], ["kubernetes"])
     assert r["skill_match_ratio"] == 0.0
     assert r["similarity_score"] < 30
 
 
 def test_password_hash_round_trip():
-    stored = main.hash_password("hunter22")
-    assert main.verify_password("hunter22", stored)
-    assert not main.verify_password("hunter23", stored)
+    stored = core.hash_password("hunter22")
+    assert core.verify_password("hunter22", stored)
+    assert not core.verify_password("hunter23", stored)
 
 
 def test_token_round_trip_and_tamper():
-    token = main.make_token("64b000000000000000000001")
-    assert main.read_token(token) == "64b000000000000000000001"
+    token = core.make_token("64b000000000000000000001")
+    assert core.read_token(token) == "64b000000000000000000001"
     user_part, rest = token.split(".", 1)
-    assert main.read_token("64b000000000000000000002." + rest) is None
-    assert main.read_token(token[:-1] + ("0" if token[-1] != "0" else "1")) is None
-    assert main.read_token("") is None
+    assert core.read_token("64b000000000000000000002." + rest) is None
+    assert core.read_token(token[:-1] + ("0" if token[-1] != "0" else "1")) is None
+    assert core.read_token("") is None
 
 
 if __name__ == "__main__":

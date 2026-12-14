@@ -238,14 +238,14 @@ export default function LandingPage() {
             <motion.div animate={{y:[0,-12,0]}} transition={{duration:4,repeat:Infinity,ease:"easeInOut"}} whileHover={{rotateY:"-4deg",rotateX:"1deg",scale:1.02}}>
               <p style={{fontSize:15,fontWeight:700,color:"#1a1a1a",margin:"0 0 4px"}}>Match Score</p>
               <Donut/>
-              <p style={{fontSize:11,fontWeight:700,color:"rgba(0,0,0,0.58)",textTransform:"uppercase",letterSpacing:"0.07em",margin:"16px 0 8px"}}>Skills tags</p>
+              <p style={{fontSize:11,fontWeight:700,color:"rgba(0,0,0,0.58)",textTransform:"uppercase",letterSpacing:"0.07em",margin:"16px 0 8px"}}>Matched skills</p>
               <motion.div style={{display:"flex",flexWrap:"wrap",gap:6}} variants={stagger(0.08,0.8)} initial="hidden" animate={heroInView?"show":"hidden"}>
                 <motion.span variants={scalePop}><P bg="#1a1a1a" c="#fff" b="none" fw={600}>Python</P></motion.span>
                 <motion.span variants={scalePop}><P>Machine Learning</P></motion.span>
-                <motion.span variants={scalePop}><P>Strategic Planning</P></motion.span>
-                <motion.span variants={scalePop}><P>Strategic Planning</P></motion.span>
+                <motion.span variants={scalePop}><P>SQL</P></motion.span>
+                <motion.span variants={scalePop}><P>Docker</P></motion.span>
               </motion.div>
-              <span style={{fontSize:12,color:"rgba(0,0,0,0.58)",marginTop:6,display:"block"}}>More</span>
+              <span style={{fontSize:12,color:"rgba(0,0,0,0.58)",marginTop:6,display:"block"}}>+4 more</span>
             </motion.div>
           </motion.div>
 
@@ -254,26 +254,27 @@ export default function LandingPage() {
             className="lp-card-parse" style={{...glass,position:"absolute",right:0,top:40,width:300,willChange:"transform",transform:"perspective(1000px) rotateY(6deg) rotateX(2deg)",zIndex:5}}>
             <motion.div animate={{y:[0,-8,0]}} transition={{duration:5,repeat:Infinity,ease:"easeInOut",delay:0.5}}>
               <div style={{padding:"14px 16px 8px",borderBottom:"1px solid rgba(0,0,0,0.06)"}}>
-                <p style={{fontSize:14,fontWeight:700,color:"#1a1a1a",margin:0}}>Resume Parsing Visualization</p>
+                <p style={{fontSize:14,fontWeight:700,color:"#1a1a1a",margin:0}}>Resume parsing</p>
               </div>
-              <div style={{padding:"10px 16px",display:"flex",flexWrap:"wrap",gap:"4px 6px",alignItems:"center"}}>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Keyword</span>
-                <P bg="var(--primary-ink)" c="#fff" b="none" fw={700} fs={11}>Machine Learning</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Personalization</span>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Correlations &amp; development</span>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Company experience</span>
-                <P bg="var(--lilac-dark)" c="#fff" b="none" fw={600} fs={11}>Python</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Machine Keywords</span>
-                <P bg="var(--primary-ink)" c="#fff" b="none" fw={600} fs={11}>Strategic Planning</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Statement operators &amp; learning</span>
-                <P bg="#1a1a1a" c="#fff" b="none" fw={600} fs={11}>Strategic Planning</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Concurrent growth</span>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Model-driven computing</span>
+              <div style={{padding:"10px 16px",display:"flex",flexWrap:"wrap",gap:"4px 6px",alignItems:"center",lineHeight:1.7}}>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Built a churn model in</span>
+                <P bg="var(--primary-ink)" c="#fff" b="none" fw={600} fs={11}>Python</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>with</span>
+                <P bg="var(--lilac-dark)" c="#fff" b="none" fw={600} fs={11}>Machine Learning</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>pipelines; cleaned 2M rows using</span>
+                <P bg="#1a1a1a" c="#fff" b="none" fw={600} fs={11}>Pandas</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>and</span>
+                <P bg="var(--primary-ink)" c="#fff" b="none" fw={600} fs={11}>SQL</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>then shipped the API in</span>
+                <P bg="var(--lilac-dark)" c="#fff" b="none" fw={600} fs={11}>Docker</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>on</span>
+                <P bg="#1a1a1a" c="#fff" b="none" fw={600} fs={11}>AWS</P>
+                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>and cut report time by 40%.</span>
               </div>
               <div style={{padding:"8px 16px 14px",borderTop:"1px solid rgba(0,0,0,0.06)"}}>
                 <p style={{fontSize:13,fontWeight:700,color:"#1a1a1a",margin:"0 0 6px"}}>Skills</p>
                 <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-                  {["Python","Machine Learning","PyTorch","Deep Learning","NLP","Strategic Forecasting","Data Science","Encoding"].map((t,i)=>(
+                  {["Python","Machine Learning","PyTorch","SQL","Docker","Pandas","AWS","Git"].map((t,i)=>(
                     <span key={i} style={{padding:"3px 8px",borderRadius:6,fontSize:11,border:"1px solid rgba(0,0,0,0.12)",color:"rgba(0,0,0,0.65)"}}>{t}</span>
                   ))}
                 </div>

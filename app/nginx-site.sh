@@ -13,15 +13,36 @@ APP='
     location / {
         try_files $uri $uri/ /index.html;
     }
+    # Per-IP rate limits: slow password guessing and protect the AI quota (429 when exceeded).
+    location /api/auth/ {
+        limit_req zone=auth burst=5 nodelay;
+        proxy_pass http://backend:8001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+    location ~ ^/api/(resumes/[^/]+/feedback|applications/[^/]+/tailor)$ {
+        limit_req zone=ai burst=3 nodelay;
+        proxy_pass http://backend:8001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 120s;
+    }
     location /api/ {
-        proxy_pass http://backend:8001/api/;
+        limit_req zone=api burst=40 nodelay;
+        proxy_pass http://backend:8001;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_read_timeout 120s;
     }'
 
+ZONES='limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=ai:10m rate=6r/m;
+limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+limit_req_status 429;'
+
 if [ -n "$DOMAIN" ] && [ -f "$CERT/fullchain.pem" ]; then
   cat > /etc/nginx/conf.d/default.conf <<EOF
+$ZONES
 server {
     listen 80;
     return 301 https://$DOMAIN\$request_uri;
@@ -39,6 +60,6 @@ $APP
 EOF
   echo "nginx-site: HTTPS for $DOMAIN"
 else
-  printf 'server {\n    listen 80;\n%s\n}\n' "$APP" > /etc/nginx/conf.d/default.conf
+  printf '%s\nserver {\n    listen 80;\n%s\n}\n' "$ZONES" "$APP" > /etc/nginx/conf.d/default.conf
   echo "nginx-site: HTTP only (no certificate for '$DOMAIN')"
 fi

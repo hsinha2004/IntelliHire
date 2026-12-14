@@ -1,0 +1,193 @@
+"""Candidate job-search tracker: saved jobs move through a pipeline, get match scores against the
+latest resume (kept as a history), and can be tailored with AI."""
+from datetime import datetime
+from typing import List, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from core import (applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id,
+                  use_ai_quota)
+from nlp import nlp_pipeline
+
+router = APIRouter()
+
+Status = Literal["saved", "applied", "interview", "offer", "rejected"]
+MAX_TAILORED_VERSIONS = 5
+
+
+class ApplicationCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    description: str = Field("", max_length=20000)
+    url: Optional[str] = Field(None, max_length=2000)
+    location: Optional[str] = Field(None, max_length=200)
+    source: Optional[str] = Field(None, max_length=50)
+    status: Status = "saved"
+    notes: str = Field("", max_length=5000)
+
+
+class ApplicationUpdate(BaseModel):
+    title: Optional[str] = Field(None, min_length=1, max_length=200)
+    company: Optional[str] = Field(None, min_length=1, max_length=200)
+    description: Optional[str] = Field(None, max_length=20000)
+    url: Optional[str] = Field(None, max_length=2000)
+    location: Optional[str] = Field(None, max_length=200)
+    status: Optional[Status] = None
+    notes: Optional[str] = Field(None, max_length=5000)
+
+
+class BulletRewrite(BaseModel):
+    original: str
+    rewritten: str
+    reason: str
+
+
+class TailoredResume(BaseModel):
+    summary: str
+    bullets: List[BulletRewrite]
+    keywords_to_add: List[str]
+    cover_letter: str
+
+
+def own_application(app_id: str, user: dict) -> dict:
+    app = applications_collection.find_one({"_id": oid(app_id), "user_id": user["id"]})
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return app
+
+
+def score_against(resume: Optional[dict], title: str, description: str) -> Optional[dict]:
+    """Match score of a resume for this job, or None when there is nothing to compare."""
+    if not resume or not description.strip():
+        return None
+    job_skills = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(f"{title} {description}"))
+    m = nlp_pipeline.match_resume_to_job(resume.get("extracted_text", ""), description,
+                                         resume.get("skills", []), job_skills, title)
+    return {"score": m["similarity_score"], "matched_skills": m["matched_skills"],
+            "missing_skills": m["missing_skills"], "resume_id": str(resume["_id"]), "at": datetime.utcnow()}
+
+
+def apply_score(app: dict, resume: Optional[dict]) -> dict:
+    """$set/$push update that records a new score, or {} when it cannot be scored."""
+    s = score_against(resume, app["title"], app.get("description", ""))
+    if not s:
+        return {}
+    return {"$set": {"match": s}, "$push": {"score_history": {"score": s["score"], "resume_id": s["resume_id"], "at": s["at"]}}}
+
+
+def public(app: dict, full: bool = False) -> dict:
+    app = parse_mongo_id(dict(app))
+    if not full:
+        app.pop("tailored", None)
+    return app
+
+
+@router.get("/applications")
+def list_applications(user: dict = Depends(current_user)):
+    apps = applications_collection.find({"user_id": user["id"]}, {"tailored": 0}).sort("updated_at", -1)
+    return [public(a) for a in apps]
+
+
+@router.post("/applications", status_code=201)
+def create_application(body: ApplicationCreate, user: dict = Depends(current_user)):
+    if body.url and applications_collection.find_one({"user_id": user["id"], "url": body.url}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="This job is already in your tracker")
+    now = datetime.utcnow()
+    doc = {**body.model_dump(), "user_id": user["id"], "match": None, "score_history": [], "tailored": [],
+           "status_history": [{"status": body.status, "at": now}], "created_at": now, "updated_at": now}
+    update = apply_score(doc, latest_resume(user["id"]))
+    if update:
+        doc["match"] = update["$set"]["match"]
+        doc["score_history"] = [update["$push"]["score_history"]]
+    doc["_id"] = applications_collection.insert_one(doc).inserted_id
+    return public(doc)
+
+
+@router.get("/applications/{app_id}")
+def get_application(app_id: str, user: dict = Depends(current_user)):
+    return public(own_application(app_id, user), full=True)
+
+
+@router.patch("/applications/{app_id}")
+def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
+    app = own_application(app_id, user)
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    now = datetime.utcnow()
+    update = {"$set": {**changes, "updated_at": now}}
+    if changes.get("status") and changes["status"] != app["status"]:
+        update["$push"] = {"status_history": {"status": changes["status"], "at": now}}
+    applications_collection.update_one({"_id": app["_id"]}, update)
+
+    if any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
+        app = applications_collection.find_one({"_id": app["_id"]})
+        rescore = apply_score(app, latest_resume(user["id"]))
+        if rescore:
+            applications_collection.update_one({"_id": app["_id"]}, rescore)
+    return public(applications_collection.find_one({"_id": app["_id"]}))
+
+
+@router.delete("/applications/{app_id}")
+def delete_application(app_id: str, user: dict = Depends(current_user)):
+    applications_collection.delete_one({"_id": own_application(app_id, user)["_id"]})
+    return {"message": "Removed from your tracker"}
+
+
+@router.post("/applications/rescore")
+def rescore_applications(user: dict = Depends(current_user)):
+    """Re-scores every tracked job against the user's latest resume (run after uploading a new one)."""
+    resume = latest_resume(user["id"])
+    if not resume:
+        raise HTTPException(status_code=400, detail="Upload a resume first")
+    # shortcut: scores sequentially in one request; move to a background job if users track hundreds of jobs.
+    updated = 0
+    for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}}):
+        update = apply_score(app, resume)
+        if update:
+            applications_collection.update_one({"_id": app["_id"]}, update)
+            updated += 1
+    return {"updated": updated}
+
+
+def build_tailor_prompt(resume_text: str, title: str, company: str, description: str, missing: List[str]) -> str:
+    return f"""You are an expert resume writer. Tailor this candidate's resume to one specific job.
+Never invent experience, employers, degrees, numbers or skills the resume does not support. Only reword, reorder and emphasise what is there.
+
+RESUME:
+{resume_text}
+
+JOB: {title} at {company}
+JOB DESCRIPTION:
+{description}
+
+SKILLS THE MATCHER FOUND MISSING: {", ".join(missing) or "none"}
+
+Return ONLY a JSON object with exactly these keys:
+{{
+  "summary": "<3-4 sentence professional summary aimed at this job>",
+  "bullets": [{{"original": "<exact bullet from the resume>", "rewritten": "<stronger version aimed at this job>", "reason": "<one sentence why>"}}],
+  "keywords_to_add": ["<job keyword the candidate genuinely has evidence for but does not mention>"],
+  "cover_letter": "<cover letter of 180-260 words, 3-4 paragraphs separated by \\n\\n, no placeholders like [Your Name]>"
+}}
+Rules: 4-6 bullets; keywords_to_add may be empty; no markdown, no text outside the JSON."""
+
+
+@router.post("/applications/{app_id}/tailor")
+def tailor_application(app_id: str, user: dict = Depends(current_user)):
+    app = own_application(app_id, user)
+    if len(app.get("description", "").strip()) < 50:
+        raise HTTPException(status_code=400, detail="Add the job description first (at least a few sentences)")
+    resume = latest_resume(user["id"])
+    if not resume or not resume.get("extracted_text"):
+        raise HTTPException(status_code=400, detail="Upload a resume first")
+
+    use_ai_quota(user)
+    missing = (app.get("match") or {}).get("missing_skills", [])
+    tailored = groq_json(build_tailor_prompt(resume["extracted_text"], app["title"], app["company"],
+                                             app["description"], missing), TailoredResume, temperature=0.4)
+    version = {**tailored.model_dump(), "resume_id": str(resume["_id"]), "created_at": datetime.utcnow()}
+    applications_collection.update_one({"_id": app["_id"]}, {
+        "$push": {"tailored": {"$each": [version], "$slice": -MAX_TAILORED_VERSIONS}},
+        "$set": {"updated_at": datetime.utcnow()},
+    })
+    return version

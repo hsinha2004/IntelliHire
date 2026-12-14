@@ -21,6 +21,7 @@ import {
   Globe,
   ExternalLink,
   Trash2,
+  BookmarkPlus,
 } from "lucide-react";
 import { motion, AnimatePresence, LayoutGroup } from "framer-motion";
 import {
@@ -31,7 +32,8 @@ import {
   pageVariants,
   viewport,
 } from "../lib/motion";
-import { resumeAPI, jobsAPI, getLiveJobs } from "../services/api";
+import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI } from "../services/api";
+import ApplicationTracker from "../components/ApplicationTracker";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { FloatingHint } from "../components/FloatingHint";
 import { Notice } from "../components/Notice";
@@ -287,6 +289,18 @@ const CandidateDashboard = () => {
     }
   };
 
+  const saveToTracker = async (job) => {
+    try {
+      await applicationsAPI.create({
+        title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
+        description: job.description || "", url: job.url || null, location: job.location || null, source: job.source || "live",
+      });
+      setNotice({ type: "success", text: `Saved "${job.title}" to your tracker` });
+    } catch (error) {
+      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't save this job. Try again in a moment." });
+    }
+  };
+
   const getMatchScore = (job) => {
     if (!analysis) return job.similarity_score || job.match_score || 0;
     
@@ -382,6 +396,7 @@ const CandidateDashboard = () => {
               { id: "jobs", label: "Job Matches", disabled: recommendations.length === 0 },
               { id: "live_jobs", label: "Live Jobs", disabled: !analysis },
               { id: "ai_feedback", label: "AI Feedback", disabled: false },
+              { id: "tracker", label: "Tracker", disabled: false },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1167,6 +1182,16 @@ const CandidateDashboard = () => {
                               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>via {job.source}</span>
                             </div>
                             
+                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => saveToTracker(job)}
+                              aria-label={`Save ${job.title} to tracker`}
+                              title="Save to tracker"
+                            >
+                              <BookmarkPlus size={14} /> Save
+                            </button>
                             <a 
                               href={job.url} 
                               target="_blank" 
@@ -1177,6 +1202,7 @@ const CandidateDashboard = () => {
                             >
                               Apply Now <ExternalLink size={14} />
                             </a>
+                            </div>
                           </div>
                         </motion.div>
                       ))}
@@ -1185,6 +1211,12 @@ const CandidateDashboard = () => {
                 )}
               </div>
             )}
+          </motion.div>
+        )}
+
+        {activeTab === "tracker" && (
+          <motion.div key="tracker" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
+            <ApplicationTracker onNotice={setNotice} />
           </motion.div>
         )}
 

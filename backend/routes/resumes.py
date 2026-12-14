@@ -1,0 +1,361 @@
+import hashlib
+import os
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ValidationError
+
+from core import (UPLOAD_DIR, ai_feedback_cache, current_user, groq_json, jobs_collection, oid, own_resume,
+                  read_pdf_upload, remove_resumes, resumes_collection, use_ai_quota)
+from nlp import nlp_pipeline
+
+router = APIRouter()
+
+class ResumeFeedbackRequest(BaseModel):
+    job_id: Optional[str] = None
+    job_description: Optional[str] = None
+
+class BulletRewrite(BaseModel):
+    original: str
+    rewritten: str
+    reason: str
+
+class SectionFeedback(BaseModel):
+    section: str
+    score: int
+    issues: list[str]
+    rewritten: str
+    bullet_rewrites: list[BulletRewrite]
+
+class KeywordMatch(BaseModel):
+    keyword: str
+    matched: bool
+    context: str
+
+class ResumeFeedbackResponse(BaseModel):
+    overall_score: int
+    overall_summary: str
+    strongest_section: str
+    weakest_section: str
+    tone_feedback: str
+    match_score: Optional[int] = None
+    match_label: Optional[str] = None
+    skill_tags: list[str] = []
+    matched_skills: list[str] = []
+    missing_skills: list[str] = []
+    keyword_matches: list[KeywordMatch] = []
+    sections: list[SectionFeedback]
+    top_missing_keywords: list[str]
+    ats_tips: list[str]
+
+def build_feedback_prompt(resume_text: str, job_description: Optional[str]) -> str:
+    job_str = job_description if job_description else "None provided."
+    return f"""You are an expert resume coach and ATS optimization specialist. Analyze the provided resume — and job description if given.
+
+CRITICAL SCORING INSTRUCTIONS:
+- Do NOT round off scores to the nearest 5 or 10 (e.g., avoid giving exactly 80, 85, or 90).
+- Calculate exact, highly precise scores (e.g., 73, 86, 91, 68) based on a strict point deduction system.
+- Be extremely critical and rigorous. Subtract exact points for every missing keyword, lack of metrics, weak verb, or formatting flaw.
+
+Return ONLY a valid JSON object with no markdown fences, no backticks, and no text before or after the JSON.
+
+RESUME:
+{resume_text}
+
+JOB DESCRIPTION (if provided):
+{job_str}
+
+Return this exact JSON schema:
+
+{{
+  "overall_score": <integer 0-100>,
+  "overall_summary": "<2-3 sentences on overall quality>",
+  "strongest_section": "<best section name>",
+  "weakest_section": "<weakest section name>",
+  "tone_feedback": "<1-2 sentences on writing tone and confidence>",
+
+  "match_score": <integer 0-100 if job given, else null>,
+  "match_label": "<'Excellent Match' | 'Good Match' | 'Partial Match' | 'Poor Match' | null>",
+
+  "skill_tags": ["<skill found in resume>", "..."],
+  "matched_skills": ["<skill in resume AND job description>", "..."],
+  "missing_skills": ["<skill in job description but NOT in resume>", "..."],
+
+  "keyword_matches": [
+    {{
+      "keyword": "<important keyword from job description>",
+      "matched": <true if found in resume, false if not>,
+      "context": "<short phrase from resume where it appears, or empty string if not found>"
+    }}
+  ],
+
+  "sections": [
+    {{
+      "section": "<Section name>",
+      "score": <integer 0-100>,
+      "issues": ["<issue as complete sentence>"],
+      "rewritten": "<fully rewritten section with active verbs and metrics>",
+      "bullet_rewrites": [
+        {{
+          "original": "<exact original bullet>",
+          "rewritten": "<improved bullet with action verb + result + metric>",
+          "reason": "<one sentence explaining improvement>"
+        }}
+      ]
+    }}
+  ],
+
+  "top_missing_keywords": ["<keyword>"],
+  "ats_tips": ["<actionable ATS tip as complete sentence>"]
+}}
+
+Rules:
+- All arrays must be arrays, never null or a string
+- skill_tags: extract 5-12 skills actually present in the resume
+- matched_skills and missing_skills: only populate when a job is provided, else use []
+- keyword_matches: extract the 8-12 most important keywords from the job description; use [] if no job
+- match_score and match_label: only when job given, else null
+- overall_score = weighted average of section scores
+- ats_tips: always 3-5 items
+- Do NOT output markdown, code fences, or any text outside the JSON
+"""
+
+@router.post("/upload-resume/")
+def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    """Upload and analyze resume"""
+    content = read_pdf_upload(file)
+    if content is None:
+        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
+
+    # Never put the client's filename in the path: it can contain "../".
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")
+    with open(file_path, "wb") as buffer:
+        buffer.write(content)
+
+    raw_text = nlp_pipeline.extract_text_from_pdf(file_path)
+    raw_text = nlp_pipeline.normalize_aliases(raw_text)
+    processed_text = nlp_pipeline.preprocess_text(raw_text)
+
+    skills = nlp_pipeline.extract_skills(processed_text)
+    skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
+    recommendations = nlp_pipeline.get_skill_recommendations(skills)
+    learning_path = nlp_pipeline.generate_learning_path(recommendations, skills)
+
+    resume_doc = {
+        "user_id": user["id"],
+        "filename": file.filename,
+        "file_path": file_path,
+        "extracted_text": raw_text[:10000],
+        "skills": skills,
+        "skill_strength": skill_strength,
+        "skill_gaps": recommendations,
+        "learning_path": learning_path,
+        "applied_jobs": [],
+        "created_at": datetime.utcnow()
+    }
+    result = resumes_collection.insert_one(resume_doc)
+
+    return {
+        "resume_id": str(result.inserted_id),
+        "filename": file.filename,
+        "skills": skills,
+        "skill_strength": skill_strength,
+        "skill_gaps": recommendations,
+        "learning_path": learning_path
+    }
+
+
+@router.get("/resumes/{resume_id}")
+def get_resume(resume_id: str, user: dict = Depends(current_user)):
+    """Get resume analysis"""
+    resume = own_resume(resume_id, user)
+    return {
+        "resume_id": str(resume["_id"]),
+        "user_id": resume["user_id"],
+        "filename": resume["filename"],
+        "skills": resume.get("skills"),
+        "skill_strength": resume.get("skill_strength"),
+        "skill_gaps": resume.get("skill_gaps"),
+        "learning_path": resume.get("learning_path"),
+        "applied_jobs": resume.get("applied_jobs", []),
+        "application_status": resume.get("application_status", {}),
+        "created_at": resume.get("created_at")
+    }
+
+
+@router.get("/users/{user_id}/resumes")
+def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
+    """Get all resumes for a user"""
+    if user_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    resumes = list(resumes_collection.find({"user_id": user_id}))
+    return [
+        {
+            "resume_id": str(r["_id"]),
+            "filename": r["filename"],
+            "skills": r.get("skills"),
+            "skill_strength": r.get("skill_strength"),
+            "applied_jobs": r.get("applied_jobs", []),
+            "application_status": r.get("application_status", {}),
+            "created_at": r.get("created_at")
+        }
+        for r in resumes
+    ]
+
+@router.post("/resumes/{resume_id}/apply/{job_id}")
+def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
+    """Apply to a job using a resume"""
+    own_resume(resume_id, user)
+    if not jobs_collection.find_one({"_id": oid(job_id)}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Job not found")
+    resumes_collection.update_one(
+        {"_id": oid(resume_id)},
+        {
+            "$addToSet": {"applied_jobs": job_id},
+            "$set": {f"application_status.{job_id}": "pending"}
+        }
+    )
+    return {"message": "Successfully applied to job", "applied": True}
+
+@router.post("/resumes/{resume_id}/withdraw/{job_id}")
+def withdraw_from_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
+    """Withdraw application from a job"""
+    own_resume(resume_id, user)
+    resumes_collection.update_one({"_id": oid(resume_id)}, {"$pull": {"applied_jobs": job_id}})
+    return {"message": "Successfully withdrawn from job", "applied": False}
+
+@router.delete("/resumes/{resume_id}")
+def delete_resume(resume_id: str, user: dict = Depends(current_user)):
+    """Delete a resume, its PDF and its cached AI feedback"""
+    own_resume(resume_id, user)
+    remove_resumes({"_id": oid(resume_id)})
+    return {"message": "Resume deleted successfully"}
+
+@router.get("/resumes/{resume_id}/pdf")
+def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
+    """Serve the raw PDF to its owner, or to a recruiter whose job it applied to or was uploaded for"""
+    resume = resumes_collection.find_one({"_id": oid(resume_id)})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    job_ids = [ObjectId(j) for j in resume.get("applied_jobs", []) + [resume.get("job_id")] if j and ObjectId.is_valid(j)]
+    allowed = resume["user_id"] == user["id"] or jobs_collection.count_documents(
+        {"_id": {"$in": job_ids}, "recruiter_id": user["id"]}, limit=1
+    )
+    if not allowed:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    file_path = resume.get("file_path")
+    if not file_path or not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="PDF file not found on server")
+    return FileResponse(file_path, media_type="application/pdf", filename=resume.get("filename", "resume.pdf"))
+
+@router.post("/resumes/{resume_id}/feedback", response_model=ResumeFeedbackResponse)
+def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict = Depends(current_user)):
+    resume = own_resume(resume_id, user)
+    resume_text = resume.get("extracted_text")
+    if not resume_text:
+        raise HTTPException(status_code=422, detail="Resume has no extracted text")
+
+    job_description = body.job_description
+    if not job_description and body.job_id and ObjectId.is_valid(body.job_id):
+        job = jobs_collection.find_one({"_id": ObjectId(body.job_id)})
+        if job:
+            job_description = job.get("description")
+
+    # v2: added precise scoring instructions to the prompt
+    prompt_hash = hashlib.sha256(f"v2|resume:{resume_text}|job:{job_description}".encode('utf-8')).hexdigest()
+    cached_feedback = ai_feedback_cache.find_one({"_id": prompt_hash})
+    if cached_feedback:
+        try:
+            return ResumeFeedbackResponse(**cached_feedback["data"])
+        except ValidationError:
+            ai_feedback_cache.delete_one({"_id": prompt_hash})  # bad entry: regenerate below
+
+    use_ai_quota(user)
+    feedback = groq_json(build_feedback_prompt(resume_text, job_description), ResumeFeedbackResponse)
+
+    # Cache only after validation, so a bad response is never served again.
+    ai_feedback_cache.replace_one(
+        {"_id": prompt_hash},
+        {"data": feedback.model_dump(), "resume_id": resume_id, "created_at": datetime.utcnow()},
+        upsert=True
+    )
+    return feedback
+
+@router.get("/resumes/{resume_id}/recommendations")
+def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
+    """Get job recommendations for a resume"""
+    resume = own_resume(resume_id, user)
+
+    # shortcut: scores every job on each call; add a prefilter on required_skills when jobs reach the thousands.
+    jobs = list(jobs_collection.find())
+    recommendations = []
+
+    for job in jobs:
+        match_result = nlp_pipeline.match_resume_to_job(
+            resume.get("extracted_text", ""),
+            job.get("description", ""),
+            resume.get("skills", []),
+            job.get("required_skills", []),
+            job.get("title", "")
+        )
+
+        recommendations.append({
+            "job_id": str(job["_id"]),
+            "title": job.get("title"),
+            "company": job.get("company"),
+            "similarity_score": match_result["similarity_score"],
+            "matched_skills": match_result["matched_skills"],
+            "missing_skills": match_result["missing_skills"]
+        })
+
+    recommendations.sort(key=lambda x: x["similarity_score"], reverse=True)
+
+    return {
+        "resume_id": resume_id,
+        "recommendations": recommendations[:10]
+    }
+
+
+@router.get("/users/{user_id}/skill-profile")
+def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
+    """Get comprehensive skill profile for a user"""
+    if user_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    resumes = list(resumes_collection.find({"user_id": user_id}))
+
+    if not resumes:
+        return {
+            "user_id": user_id,
+            "total_resumes": 0,
+            "all_skills": [],
+            "skill_strengths": {},
+            "skill_gaps": [],
+            "learning_path": []
+        }
+
+    all_skills = set()
+    all_strengths = {}
+
+    for resume in resumes:
+        if resume.get("skills"):
+            all_skills.update(resume["skills"])
+        if resume.get("skill_strength"):
+            for skill, strength in resume["skill_strength"].items():
+                if skill not in all_strengths or strength > all_strengths[skill]:
+                    all_strengths[skill] = strength
+
+    latest_resume = max(resumes, key=lambda r: r.get("created_at", datetime.min))
+
+    return {
+        "user_id": user_id,
+        "total_resumes": len(resumes),
+        "all_skills": list(all_skills),
+        "skill_strengths": all_strengths,
+        "skill_gaps": latest_resume.get("skill_gaps", []),
+        "learning_path": latest_resume.get("learning_path", []),
+        "last_updated": latest_resume.get("created_at")
+    }

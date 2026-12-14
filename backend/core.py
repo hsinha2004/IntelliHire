@@ -1,0 +1,183 @@
+"""Shared plumbing: database, auth, uploads, AI and email helpers."""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import smtplib
+import time
+from datetime import datetime
+from email.message import EmailMessage
+from typing import Optional, Type, TypeVar
+
+from bson import ObjectId
+from dotenv import load_dotenv
+from fastapi import Depends, Header, HTTPException, UploadFile
+from groq import Groq
+from pydantic import BaseModel, ValidationError
+from pymongo import MongoClient
+
+load_dotenv()
+
+# Database setup
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+if not MONGO_URI:
+    MONGO_URI = "mongodb://localhost:27017" # Fallback if env variable is missing
+client = MongoClient(MONGO_URI)
+db = client.get_database(os.getenv("MONGO_DB", "intellihire"))
+
+users_collection = db["users"]
+resumes_collection = db["resumes"]
+jobs_collection = db["jobs"]
+ai_feedback_cache = db["ai_feedback_cache"]
+applications_collection = db["applications"]
+ai_usage_collection = db["ai_usage"]
+
+# Ensure upload directory exists
+UPLOAD_DIR = "./uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+# Helper function to parse MongoDB ObjectId
+def parse_mongo_id(doc):
+    if not doc: return doc
+    if "_id" in doc:
+        doc["id"] = str(doc.pop("_id"))
+    for key, value in doc.items():
+        if isinstance(value, ObjectId):
+            doc[key] = str(value)
+    return doc
+
+def oid(id_str: str) -> ObjectId:
+    if not ObjectId.is_valid(id_str):
+        raise HTTPException(status_code=400, detail="Invalid ID format")
+    return ObjectId(id_str)
+
+def read_pdf_upload(file: UploadFile) -> bytes:
+    """Returns the upload's bytes, or None if it is not a PDF. Raises 413 past the size limit."""
+    if not (file.filename or "").lower().endswith(".pdf"):
+        return None
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"{file.filename} is larger than 10 MB")
+    return content
+
+# ============== AUTH ==============
+
+# shortcut: a random per-process key logs everyone out on restart and breaks multiple workers; set SECRET_KEY in production.
+SECRET_KEY = (os.getenv("SECRET_KEY") or secrets.token_hex(32)).encode()
+TOKEN_TTL_SECONDS = 7 * 24 * 3600
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    return salt.hex() + "$" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+def verify_password(password: str, stored: str) -> bool:
+    salt_hex, _, digest = stored.partition("$")
+    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1).hex()
+    return secrets.compare_digest(candidate, digest)
+
+def make_token(user_id: str) -> str:
+    payload = f"{user_id}.{int(time.time()) + TOKEN_TTL_SECONDS}"
+    return payload + "." + hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()
+
+def read_token(token: str) -> Optional[str]:
+    """Returns the user id of a valid, unexpired token, else None."""
+    payload, _, sig = token.rpartition(".")
+    user_id, _, expires = payload.partition(".")
+    expected = hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected) or not expires.isdigit() or int(expires) < time.time():
+        return None
+    return user_id
+
+def current_user(authorization: Optional[str] = Header(None)) -> dict:
+    user_id = read_token((authorization or "").removeprefix("Bearer "))
+    user = users_collection.find_one({"_id": ObjectId(user_id)}) if user_id and ObjectId.is_valid(user_id) else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    # A password reset signs out every session issued before it.
+    issued_at = int(authorization.rsplit(".", 2)[-2]) - TOKEN_TTL_SECONDS
+    if issued_at < user.get("password_changed_at", 0):
+        raise HTTPException(status_code=401, detail="Session expired, please sign in again")
+    return parse_mongo_id(user)
+
+def current_recruiter(user: dict = Depends(current_user)) -> dict:
+    if user.get("role") != "recruiter":
+        raise HTTPException(status_code=403, detail="Recruiters only")
+    return user
+
+def own_resume(resume_id: str, user: dict) -> dict:
+    resume = resumes_collection.find_one({"_id": oid(resume_id), "user_id": user["id"]})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return resume
+
+def own_job(job_id: str, user: dict) -> dict:
+    job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+def remove_resumes(query: dict):
+    """Delete resumes plus their PDF files and cached AI feedback."""
+    for r in resumes_collection.find(query, {"file_path": 1}):
+        if r.get("file_path") and os.path.exists(r["file_path"]):
+            os.remove(r["file_path"])
+        ai_feedback_cache.delete_many({"resume_id": str(r["_id"])})
+    resumes_collection.delete_many(query)
+
+def latest_resume(user_id: str) -> Optional[dict]:
+    return resumes_collection.find_one({"user_id": user_id}, sort=[("created_at", -1)])
+
+# ============== AI ==============
+
+AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+def use_ai_quota(user: dict):
+    """Counts one AI generation against the user's daily cap; 429 once it is used up."""
+    key = f"{user['id']}:{datetime.utcnow():%Y-%m-%d}"
+    doc = ai_usage_collection.find_one_and_update(
+        {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
+        upsert=True, return_document=True,
+    )
+    if doc["count"] > AI_DAILY_LIMIT:
+        raise HTTPException(status_code=429, detail=f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")
+
+def groq_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
+    """Asks Groq for a JSON object and validates it against `model`; 502 when the answer is unusable."""
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GROQ_API_KEY is not set")
+    try:
+        completion = Groq(api_key=api_key).chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=temperature,
+            response_format={"type": "json_object"},
+        )
+        return model(**json.loads(completion.choices[0].message.content.strip()))
+    except (json.JSONDecodeError, ValidationError, TypeError) as e:
+        print(f"AI response was malformed: {e}")
+        raise HTTPException(status_code=502, detail="The AI returned an unusable answer, please try again")
+    except Exception as e:
+        print(f"AI request failed: {e}")
+        raise HTTPException(status_code=502, detail="The AI service is unavailable, please try again shortly")
+
+# ============== EMAIL ==============
+
+APP_URL = (os.getenv("APP_URL") or "http://localhost:5173").rstrip("/")
+
+def email_configured() -> bool:
+    return bool(os.getenv("SMTP_HOST") and os.getenv("MAIL_FROM"))
+
+def send_email(to: str, subject: str, body: str):
+    """Plain-text mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...)."""
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = os.environ["MAIL_FROM"], to, subject
+    msg.set_content(body)
+    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
+        smtp.starttls()
+        if os.getenv("SMTP_USER"):
+            smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        smtp.send_message(msg)
