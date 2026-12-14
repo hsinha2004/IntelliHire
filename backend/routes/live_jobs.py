@@ -19,15 +19,11 @@ def clean_html(raw_html: str) -> str:
     cleantext = re.sub(cleanr, ' ', raw_html)
     return ' '.join(cleantext.split())
 
+SENIOR_TITLE = re.compile(r"\b(senior|sr|principal|lead|manager|director|head|architect|staff|vp|president|experienced|chief)\b")
+
 def is_fresher_role(title: str) -> bool:
-    """Filters out any senior/management job titles"""
-    if not title: return False
-    t = title.lower()
-    # If it has any of these, it's NOT a fresher job
-    senior_keywords = ["senior", "sr", "principal", "lead", "manager", "director", "head", "architect", "staff", "vp", "president", "experienced", "chief"]
-    if any(kw in t.split() or kw + " " in t or " " + kw in t for kw in senior_keywords):
-        return False
-    return True
+    """False for senior/management titles (whole words only, so "Headless" or "Leading" do not count)."""
+    return bool(title) and not SENIOR_TITLE.search(title.lower())
 
 async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:
     search_skills = skills[:5]
@@ -164,6 +160,9 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
         key = (r["title"].lower(), r["company"].lower())
         if key not in seen:
             seen.add(key)
+            # Only http(s) links: a javascript: URL from a job board would run code when clicked.
+            if not str(r["url"]).lower().startswith(("http://", "https://")):
+                r["url"] = ""
             deduped.append(r)
 
     return deduped[:50]
@@ -230,13 +229,3 @@ async def get_live_job_matches(resume_id: str, location: str = "in", limit: int 
         "cached": False
     }
 
-
-@router.get("/live-jobs/search")
-async def search_live_jobs(query: str, location: str = "in", limit: int = 20, user: dict = Depends(current_user)):
-    raw_jobs = await fetch_live_jobs(query.split(), location)
-    return {
-        "query": query,
-        "total_found": len(raw_jobs),
-        "jobs": raw_jobs[:limit],
-        "sources_used": list(set(j.get("source") for j in raw_jobs))
-    }

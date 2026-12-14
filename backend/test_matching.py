@@ -11,6 +11,18 @@ RESUME = "Jane Doe\nSenior Backend Engineer\nExperience\nBuilt Python and Docker
 JOB = "We are hiring a senior engineer with python, docker and aws experience."
 
 
+def test_symbol_skills_are_found():
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Built tools in C++, C# and .NET with Node.js."))
+    assert {"c++", "c#", ".net", "nodejs"} <= set(found)
+
+
+def test_fresher_filter_matches_whole_words():
+    from routes.live_jobs import is_fresher_role
+    assert not is_fresher_role("Senior Data Engineer")
+    assert is_fresher_role("Frontend Developer, Headless Commerce")
+    assert is_fresher_role("Graduate Engineer - Leading AI startup")
+
+
 def test_exact_skills_give_full_ratio():
     r = nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python", "docker", "aws"], ["python", "docker", "aws"])
     assert r["skill_match_ratio"] == 100.0

@@ -14,6 +14,9 @@ from sentence_transformers import SentenceTransformer, util
 
 from core import db
 
+# Resumes are 1-2 pages; reading more lets one long scanned PDF tie up the server.
+MAX_PDF_PAGES = 5
+
 # Configurable threshold for BERT semantic skill matching.
 # Skills with cosine similarity >= this value are considered semantically equivalent.
 # Tune between 0.70 (lenient) and 0.85 (strict). Default 0.65 balances precision/recall.
@@ -44,6 +47,10 @@ except Exception as e:
     print(f"Warning: Could not load Open Skills from MongoDB. Using JSON fallback. {e}")
 
 # ============== NLP PIPELINE ==============
+
+def skill_pattern(skill: str) -> str:
+    """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched."""
+    return r'(?<![a-z0-9])' + re.escape(skill) + r'(?![a-z0-9])'
 
 class NLPPipeline:
     def __init__(self):
@@ -240,7 +247,7 @@ class NLPPipeline:
         text = ""
         try:
             with pdfplumber.open(file_path) as pdf:
-                for page in pdf.pages:
+                for page in pdf.pages[:MAX_PDF_PAGES]:
                     page_text = page.extract_text()
                     if page_text:
                         text += page_text + "\n"
@@ -255,7 +262,7 @@ class NLPPipeline:
                 # Use PyMuPDF (fitz) to render each page to a PIL Image
                 doc = fitz.open(file_path)
                 ocr_parts = []
-                for page in doc:
+                for page in doc.pages(0, min(MAX_PDF_PAGES, doc.page_count)):
                     # Render at 2x zoom (144 dpi equivalent) for better OCR accuracy
                     mat = fitz.Matrix(2, 2)
                     pix = page.get_pixmap(matrix=mat)
@@ -274,7 +281,7 @@ class NLPPipeline:
     def preprocess_text(self, text: str) -> str:
         """Clean and preprocess text"""
         text = text.lower()
-        text = re.sub(r'[^a-zA-Z0-9\s+#]', ' ', text)
+        text = re.sub(r'[^a-zA-Z0-9\s+#.]', ' ', text)  # keep + # . for c++, c#, .net
         text = re.sub(r'\s+', ' ', text)
         return text.strip()
 
@@ -318,8 +325,7 @@ class NLPPipeline:
         found_skills = set()
 
         for skill in ALL_SKILLS:
-            pattern = r'\b' + re.escape(skill) + r'\b'
-            if re.search(pattern, text_lower):
+            if re.search(skill_pattern(skill), text_lower):
                 found_skills.add(skill)
 
         return list(found_skills)
@@ -338,8 +344,7 @@ class NLPPipeline:
                 if not section_text:
                     continue
 
-                pattern = r'\b' + re.escape(skill) + r'\b'
-                count = len(re.findall(pattern, section_text.lower()))
+                count = len(re.findall(skill_pattern(skill), section_text.lower()))
                 
                 if count > 0:
                     # Give points based on which section it's in (with diminishing returns for spamming)
@@ -353,11 +358,7 @@ class NLPPipeline:
                         earned_points += 5.0 * (1 + np.log1p(count - 1))
 
             if earned_points > 0:
-                final_score = min(95.0, base_score + earned_points)
-                # Add tiny variance based on string length to simulate complex modeling output
-                variance = (len(skill) % 7) * 0.65
-                final_score = min(99.0, final_score + variance)
-                strength_scores[skill] = round(final_score, 2)
+                strength_scores[skill] = round(min(95.0, base_score + earned_points), 2)
             else:
                 strength_scores[skill] = 35.0
 

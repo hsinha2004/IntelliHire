@@ -7,17 +7,17 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from core import (UPLOAD_DIR, ai_feedback_cache, current_user, groq_json, jobs_collection, oid, own_resume,
-                  read_pdf_upload, remove_resumes, resumes_collection, use_ai_quota)
+                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
 from nlp import nlp_pipeline
 
 router = APIRouter()
 
 class ResumeFeedbackRequest(BaseModel):
     job_id: Optional[str] = None
-    job_description: Optional[str] = None
+    job_description: Optional[str] = Field(None, max_length=20000)
 
 class BulletRewrite(BaseModel):
     original: str
@@ -274,8 +274,8 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         except ValidationError:
             ai_feedback_cache.delete_one({"_id": prompt_hash})  # bad entry: regenerate below
 
-    use_ai_quota(user)
-    feedback = groq_json(build_feedback_prompt(resume_text, job_description), ResumeFeedbackResponse)
+    with ai_quota(user):
+        feedback = groq_json(build_feedback_prompt(resume_text, job_description), ResumeFeedbackResponse)
 
     # Cache only after validation, so a bad response is never served again.
     ai_feedback_cache.replace_one(

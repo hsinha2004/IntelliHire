@@ -8,6 +8,7 @@ import smtplib
 import time
 from datetime import datetime
 from email.message import EmailMessage
+from contextlib import contextmanager
 from typing import Optional, Type, TypeVar
 
 from bson import ObjectId
@@ -20,10 +21,7 @@ from pymongo import MongoClient
 load_dotenv()
 
 # Database setup
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
-if not MONGO_URI:
-    MONGO_URI = "mongodb://localhost:27017" # Fallback if env variable is missing
-client = MongoClient(MONGO_URI)
+client = MongoClient(os.getenv("MONGO_URI") or "mongodb://localhost:27017")
 db = client.get_database(os.getenv("MONGO_DB", "intellihire"))
 
 users_collection = db["users"]
@@ -32,6 +30,14 @@ jobs_collection = db["jobs"]
 ai_feedback_cache = db["ai_feedback_cache"]
 applications_collection = db["applications"]
 ai_usage_collection = db["ai_usage"]
+
+# Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
+# shortcut: lower-cases old rows on every start; drop the update_many once all deployments have run it.
+try:
+    users_collection.update_many({"email": {"$regex": "[A-Z]"}}, [{"$set": {"email": {"$toLower": "$email"}}}])
+    users_collection.create_index("email", unique=True)
+except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
+    print(f"Warning: could not enforce unique emails: {e}")
 
 # Ensure upload directory exists
 UPLOAD_DIR = "./uploads"
@@ -134,8 +140,9 @@ def latest_resume(user_id: str) -> Optional[dict]:
 AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
-def use_ai_quota(user: dict):
-    """Counts one AI generation against the user's daily cap; 429 once it is used up."""
+@contextmanager
+def ai_quota(user: dict):
+    """Counts one AI generation against the user's daily cap (429 once used up); a failed generation is not counted."""
     key = f"{user['id']}:{datetime.utcnow():%Y-%m-%d}"
     doc = ai_usage_collection.find_one_and_update(
         {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
@@ -143,6 +150,11 @@ def use_ai_quota(user: dict):
     )
     if doc["count"] > AI_DAILY_LIMIT:
         raise HTTPException(status_code=429, detail=f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")
+    try:
+        yield
+    except Exception:
+        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
+        raise
 
 def groq_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
     """Asks Groq for a JSON object and validates it against `model`; 502 when the answer is unusable."""

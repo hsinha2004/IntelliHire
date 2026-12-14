@@ -6,11 +6,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from core import (APP_URL, current_user, email_configured, hash_password, make_token, parse_mongo_id,
                   send_email, users_collection, verify_password)
 
 router = APIRouter()
+
+def clean_email(email: str) -> str:
+    return email.strip().lower()
 
 class UserCreate(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -31,13 +35,17 @@ class AuthResponse(BaseModel):
 @router.post("/auth/register", response_model=AuthResponse)
 def register_user(user: UserCreate):
     """Register a new user"""
-    if users_collection.find_one({"email": user.email}):
+    if users_collection.find_one({"email": clean_email(user.email)}):
         raise HTTPException(status_code=400, detail="Email already registered")
 
     user_dict = user.model_dump(exclude={"password"})
+    user_dict["email"] = clean_email(user.email)
     user_dict["password_hash"] = hash_password(user.password)
     user_dict["created_at"] = datetime.utcnow()
-    result = users_collection.insert_one(user_dict)
+    try:
+        result = users_collection.insert_one(user_dict)
+    except DuplicateKeyError:  # the same email registered at the same moment
+        raise HTTPException(status_code=400, detail="Email already registered")
 
     new_user = parse_mongo_id(users_collection.find_one({"_id": result.inserted_id}))
     return {"access_token": make_token(new_user["id"]), "user": new_user}
@@ -46,7 +54,7 @@ def register_user(user: UserCreate):
 @router.post("/auth/login", response_model=AuthResponse)
 def login_user(username: str = Form(...), password: str = Form(...)):
     """OAuth2-style form login: username=<email>&password=<password>"""
-    user = users_collection.find_one({"email": username})
+    user = users_collection.find_one({"email": clean_email(username)})
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     if not user.get("password_hash"):
@@ -88,7 +96,7 @@ def forgot_password(body: ForgotPasswordRequest):
     """Emails a one-hour reset link. Answers the same whether or not the email is registered."""
     if not email_configured():
         raise HTTPException(status_code=503, detail="Password reset by email is not set up on this server yet")
-    user = users_collection.find_one({"email": body.email})
+    user = users_collection.find_one({"email": clean_email(body.email)})
     if user:
         token = secrets.token_urlsafe(32)
         users_collection.update_one({"_id": user["_id"]}, {"$set": {

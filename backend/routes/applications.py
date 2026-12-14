@@ -6,21 +6,22 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id,
-                  use_ai_quota)
+from core import (ai_quota, applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id)
 from nlp import nlp_pipeline
 
 router = APIRouter()
 
 Status = Literal["saved", "applied", "interview", "offer", "rejected"]
 MAX_TAILORED_VERSIONS = 5
+MAX_SCORE_HISTORY = 50
+HTTP_URL = r"(?i)^https?://"  # rejects javascript: and data: links, which would run code when clicked
 
 
 class ApplicationCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     company: str = Field(min_length=1, max_length=200)
     description: str = Field("", max_length=20000)
-    url: Optional[str] = Field(None, max_length=2000)
+    url: Optional[str] = Field(None, max_length=2000, pattern=HTTP_URL)
     location: Optional[str] = Field(None, max_length=200)
     source: Optional[str] = Field(None, max_length=50)
     status: Status = "saved"
@@ -31,7 +32,7 @@ class ApplicationUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     company: Optional[str] = Field(None, min_length=1, max_length=200)
     description: Optional[str] = Field(None, max_length=20000)
-    url: Optional[str] = Field(None, max_length=2000)
+    url: Optional[str] = Field(None, max_length=2000, pattern=HTTP_URL)
     location: Optional[str] = Field(None, max_length=200)
     status: Optional[Status] = None
     notes: Optional[str] = Field(None, max_length=5000)
@@ -73,7 +74,8 @@ def apply_score(app: dict, resume: Optional[dict]) -> dict:
     s = score_against(resume, app["title"], app.get("description", ""))
     if not s:
         return {}
-    return {"$set": {"match": s}, "$push": {"score_history": {"score": s["score"], "resume_id": s["resume_id"], "at": s["at"]}}}
+    point = {"score": s["score"], "resume_id": s["resume_id"], "at": s["at"]}
+    return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
 def public(app: dict, full: bool = False) -> dict:
@@ -99,7 +101,7 @@ def create_application(body: ApplicationCreate, user: dict = Depends(current_use
     update = apply_score(doc, latest_resume(user["id"]))
     if update:
         doc["match"] = update["$set"]["match"]
-        doc["score_history"] = [update["$push"]["score_history"]]
+        doc["score_history"] = update["$push"]["score_history"]["$each"]
     doc["_id"] = applications_collection.insert_one(doc).inserted_id
     return public(doc)
 
@@ -181,10 +183,10 @@ def tailor_application(app_id: str, user: dict = Depends(current_user)):
     if not resume or not resume.get("extracted_text"):
         raise HTTPException(status_code=400, detail="Upload a resume first")
 
-    use_ai_quota(user)
     missing = (app.get("match") or {}).get("missing_skills", [])
-    tailored = groq_json(build_tailor_prompt(resume["extracted_text"], app["title"], app["company"],
-                                             app["description"], missing), TailoredResume, temperature=0.4)
+    with ai_quota(user):
+        tailored = groq_json(build_tailor_prompt(resume["extracted_text"], app["title"], app["company"],
+                                                 app["description"], missing), TailoredResume, temperature=0.4)
     version = {**tailored.model_dump(), "resume_id": str(resume["_id"]), "created_at": datetime.utcnow()}
     applications_collection.update_one({"_id": app["_id"]}, {
         "$push": {"tailored": {"$each": [version], "$slice": -MAX_TAILORED_VERSIONS}},
