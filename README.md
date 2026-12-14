@@ -14,6 +14,9 @@ The interface is built with React and Framer Motion: staggered layout transition
 - **Skill Strength & Gap Analysis**: Get proficiency scores based on experience context and pinpoint exact skills needed for your target jobs.
 - **Personalized Learning Path**: Get recommended learning sequences built from a skill-dependency map.
 - **Live Job Matching**: Find internships and jobs matched to your profile using deep AI similarity scoring.
+- **Application Tracker**: A Saved → Applied → Interview → Offer → Rejected board. Save live jobs or paste any job; each gets a match score, and the score history is charted as you update your resume.
+- **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Groq). The last 5 versions are kept.
+- **Password Reset by Email**: One-hour, single-use links; resetting signs out every other session.
 
 ### For Recruiters
 - **Dynamic Recruiter Dashboard**: High-performance dashboard with animated, staggered statistic count-ups and seamless layout groups.
@@ -44,9 +47,14 @@ The interface is built with React and Framer Motion: staggered layout transition
 ```
 intellihire/
 ├── backend/
-│   ├── main.py              # FastAPI application with advanced NLP pipeline
+│   ├── main.py              # Wires the route modules under /api
+│   ├── core.py              # DB, auth, AI quota, Groq and email helpers
+│   ├── nlp.py               # Skill extraction and matching pipeline
+│   ├── routes/              # auth, resumes, jobs, live_jobs, applications
+│   ├── backup.py            # Streams a DB + uploads backup as tar.gz
 │   ├── test_matching.py     # Scoring and auth tests
-│   ├── uploads/             # Ephemeral uploaded resume storage
+│   ├── test_api.py          # Tracker, tailoring and password reset tests (needs MongoDB)
+│   ├── uploads/             # Uploaded resumes (a Docker volume in production)
 │   └── (MongoDB backend)    # Local or Atlas MongoDB Cluster
 ├── app/                     # React 18 Frontend
 │   ├── src/
@@ -56,6 +64,8 @@ intellihire/
 │   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
 │   └── package.json
 ├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
+├── ops/                     # deploy.sh, backup.sh for the server
+├── .github/workflows/       # CI on every push, uptime check every 30 min
 └── README.md
 ```
 
@@ -70,6 +80,10 @@ Create `backend/.env` (or a root `.env` for Docker Compose):
 | `GROQ_API_KEY` | for AI feedback | Groq LLM access |
 | `SECRET_KEY` | yes in production | Signs login tokens. Without it, a random key is used and everyone is logged out on restart. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | no | Adds Adzuna to live job search; skipped when unset |
+| `MONGO_DB` | no (defaults to `intellihire`) | Database name; tests use `intellihire_test` |
+| `AI_DAILY_LIMIT` | no (defaults to 30) | AI feedback/tailoring calls per user per day |
+| `APP_URL` | for password reset | Public site URL used in reset emails, e.g. `https://intellihire-app.duckdns.org` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | for password reset | Any SMTP provider with STARTTLS (port 587), e.g. Brevo's free tier. Without them, "Forgot password" says it is not set up |
 
 ### 2. Start the Backend
 
@@ -80,7 +94,7 @@ cd backend
 uvicorn main:app --reload --port 8001
 ```
 
-Run the tests from the same folder with `python -m pytest test_matching.py`.
+Run the tests from the same folder with `python -m pytest`. `test_api.py` needs MongoDB on `localhost:27017` (for example `docker run -d -p 27017:27017 mongo:7`) and is skipped without it.
 
 ### 3. Start the Frontend
 
@@ -100,6 +114,14 @@ npm run build
 ```
 
 Or run the whole stack with Docker: `docker compose --profile local-db up --build` (frontend on port 80). In production, set `DOMAIN` in `.env` and put a Let's Encrypt certificate in `/etc/letsencrypt`; the frontend then serves HTTPS and redirects HTTP to it.
+
+### Server operations
+
+- **Deploy:** on the server, `~/IntelliHire/ops/deploy.sh` pulls `main`, rebuilds and restarts the containers.
+- **Backups:** `ops/backup.sh` writes `~/backups/intellihire-<date>.tar.gz` (MongoDB collections as BSON plus uploaded PDFs) and keeps the newest 7. Run it nightly from root's crontab: `30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh >> /home/ubuntu/backups/backup.log 2>&1`.
+- **Restore:** `tar xzf intellihire-<date>.tar.gz`, then `mongorestore --uri "$MONGO_URI" dump/` and copy `uploads/` into the backend's uploads volume.
+- **Rate limits:** nginx allows 10 auth requests/min, 6 AI requests/min and 10 API requests/s per IP; extra requests get HTTP 429.
+- **Uptime:** the `uptime` GitHub workflow checks the site every 30 minutes and fails (emailing the repo owner) when it is down. GitHub pauses scheduled workflows after 60 days without commits.
 
 ## NLP Pipeline & Logic
 

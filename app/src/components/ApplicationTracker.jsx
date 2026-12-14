@@ -1,0 +1,385 @@
+import React, { useEffect, useState } from "react";
+import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save } from "lucide-react";
+import { applicationsAPI } from "../services/api";
+import { MatchRing } from "./MatchRing";
+
+const STATUSES = [
+  { id: "saved", label: "Saved" },
+  { id: "applied", label: "Applied" },
+  { id: "interview", label: "Interview" },
+  { id: "offer", label: "Offer" },
+  { id: "rejected", label: "Rejected" },
+];
+const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
+const detail = (err, fallback) => (typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback);
+const fmtDate = (d) => new Date(d.endsWith?.("Z") ? d : `${d}Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+/** Match score over time as a small line chart. */
+function ScoreHistory({ history }) {
+  if (!history?.length) return <p className="trk-muted">No score yet. Add a description and upload a resume to get one.</p>;
+  const w = 260, h = 64, pad = 6;
+  const pts = history.map((p, i) => [
+    history.length === 1 ? w / 2 : pad + (i * (w - 2 * pad)) / (history.length - 1),
+    h - pad - (p.score / 100) * (h - 2 * pad),
+  ]);
+  const first = history[0].score, last = history[history.length - 1].score;
+  return (
+    <div>
+      <svg width={w} height={h} role="img" aria-label={`Match score went from ${Math.round(first)}% to ${Math.round(last)}% over ${history.length} checks`}>
+        <line x1={pad} x2={w - pad} y1={h / 2} y2={h / 2} stroke="var(--border-primary)" strokeDasharray="3 3" />
+        <polyline points={pts.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--primary)" strokeWidth="2" strokeLinejoin="round" />
+        {pts.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3" fill="var(--primary)" />)}
+      </svg>
+      <p className="trk-muted">
+        {history.length} check{history.length > 1 ? "s" : ""} since {fmtDate(history[0].at)} · now {Math.round(last)}%
+        {history.length > 1 && last !== first && ` (${last > first ? "+" : ""}${Math.round(last - first)})`}
+      </p>
+    </div>
+  );
+}
+
+function CopyButton({ text, label, onNotice }) {
+  return (
+    <button type="button" className="btn btn-ghost btn-sm" onClick={() =>
+      navigator.clipboard.writeText(text).then(
+        () => onNotice({ type: "success", text: `${label} copied` }),
+        () => onNotice({ type: "error", text: "Couldn't copy. Select the text and copy it by hand." }),
+      )}>
+      <Copy size={14} /> Copy
+    </button>
+  );
+}
+
+function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
+  const [app, setApp] = useState(null);
+  const [draft, setDraft] = useState({ notes: "", description: "" });
+  const [saving, setSaving] = useState(false);
+  const [tailoring, setTailoring] = useState(false);
+
+  useEffect(() => {
+    applicationsAPI.get(id).then(
+      (res) => { setApp(res.data); setDraft({ notes: res.data.notes || "", description: res.data.description || "" }); },
+      (err) => { onNotice({ type: "error", text: detail(err, "Couldn't open this job.") }); onClose(); },
+    );
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [id]);
+
+  const save = async (changes) => {
+    setSaving(true);
+    try {
+      const res = await applicationsAPI.update(id, changes);
+      setApp((a) => ({ ...res.data, tailored: a.tailored }));
+      onChanged(res.data);
+      onNotice({ type: "success", text: "Saved" });
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't save. Try again.") });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const tailor = async () => {
+    setTailoring(true);
+    try {
+      const res = await applicationsAPI.tailor(id);
+      setApp((a) => ({ ...a, tailored: [...(a.tailored || []), res.data].slice(-5) }));
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Tailoring failed. Try again in a moment.") });
+    } finally {
+      setTailoring(false);
+    }
+  };
+
+  const remove = async () => {
+    try {
+      await applicationsAPI.delete(id);
+      onDeleted(id);
+      onClose();
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't remove this job.") });
+    }
+  };
+
+  const versions = [...(app?.tailored || [])].reverse();
+  const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || ""));
+
+  return (
+    <div className="trk-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="trk-modal" role="dialog" aria-modal="true" aria-labelledby="trk-modal-title">
+        {!app ? <div className="spinner" style={{ margin: "3rem auto" }} /> : (
+          <>
+            <div className="trk-modal-head">
+              <div>
+                <h2 id="trk-modal-title">{app.title}</h2>
+                <p className="trk-muted">{app.company}{app.location ? ` · ${app.location}` : ""}</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button>
+            </div>
+
+            <div className="trk-row">
+              <label className="trk-field">
+                <span className="form-label">Status</span>
+                <select className="form-select" value={app.status} disabled={saving} onChange={(e) => save({ status: e.target.value })}>
+                  {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              </label>
+              {app.url && <a className="btn btn-secondary btn-sm" href={app.url} target="_blank" rel="noreferrer">Job posting <ExternalLink size={14} /></a>}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={remove}><Trash2 size={14} /> Remove</button>
+            </div>
+
+            <section>
+              <h3>Match score</h3>
+              <ScoreHistory history={app.score_history} />
+              {app.match?.missing_skills?.length > 0 && (
+                <div className="trk-tags">
+                  {app.match.missing_skills.slice(0, 8).map((s) => <span key={s} className="skill-tag missing">{s}</span>)}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <label className="form-label" htmlFor="trk-notes">Notes</label>
+              <textarea id="trk-notes" className="form-textarea" style={{ minHeight: 70 }} maxLength={5000}
+                placeholder="Recruiter name, interview date, salary range…"
+                value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+              <label className="form-label" htmlFor="trk-desc" style={{ marginTop: "1rem" }}>Job description</label>
+              <textarea id="trk-desc" className="form-textarea" maxLength={20000}
+                value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+              <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: "0.75rem" }} disabled={!dirty || saving}
+                onClick={() => save({ notes: draft.notes, description: draft.description })}>
+                <Save size={14} /> {saving ? "Saving…" : "Save changes"}
+              </button>
+            </section>
+
+            <section>
+              <div className="trk-row" style={{ justifyContent: "space-between" }}>
+                <h3>Tailored resume &amp; cover letter</h3>
+                <button type="button" className="btn btn-primary btn-sm" onClick={tailor} disabled={tailoring || dirty}
+                  title={dirty ? "Save your changes first" : undefined}>
+                  <Sparkles size={14} /> {tailoring ? "Writing… (up to 30s)" : versions.length ? "New version" : "Tailor for this job"}
+                </button>
+              </div>
+              {!versions.length && <p className="trk-muted">Rewrites your resume bullets and drafts a cover letter for this job. It only rewords what your resume already says.</p>}
+              {versions.map((v, i) => (
+                <details key={v.created_at} className="trk-version" open={i === 0}>
+                  <summary>Version {versions.length - i} · {fmtDate(v.created_at)}</summary>
+                  <h4>Summary <CopyButton text={v.summary} label="Summary" onNotice={onNotice} /></h4>
+                  <p>{v.summary}</p>
+                  <h4>Bullets <CopyButton text={v.bullets.map((b) => `• ${b.rewritten}`).join("\n")} label="Bullets" onNotice={onNotice} /></h4>
+                  <ul className="trk-bullets">
+                    {v.bullets.map((b, j) => (
+                      <li key={j}>
+                        <p className="trk-old">{b.original}</p>
+                        <p>{b.rewritten}</p>
+                        <p className="trk-muted">{b.reason}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  {v.keywords_to_add.length > 0 && (
+                    <>
+                      <h4>Keywords you can add</h4>
+                      <div className="trk-tags">{v.keywords_to_add.map((k) => <span key={k} className="skill-tag">{k}</span>)}</div>
+                    </>
+                  )}
+                  <h4>Cover letter <CopyButton text={v.cover_letter} label="Cover letter" onNotice={onNotice} /></h4>
+                  <p style={{ whiteSpace: "pre-line" }}>{v.cover_letter}</p>
+                </details>
+              ))}
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function ApplicationTracker({ onNotice }) {
+  const [apps, setApps] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState(null);
+  const [dragOver, setDragOver] = useState(null);
+
+  const load = () => applicationsAPI.list().then(
+    (res) => setApps(res.data),
+    (err) => { setApps([]); onNotice({ type: "error", text: detail(err, "Couldn't load your tracker.") }); },
+  );
+  useEffect(() => { load(); }, []);
+
+  const replace = (updated) => setApps((list) => list.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)));
+
+  const move = async (app, status) => {
+    if (app.status === status) return;
+    replace({ ...app, status });
+    try {
+      replace((await applicationsAPI.update(app.id, { status })).data);
+    } catch (err) {
+      replace(app);
+      onNotice({ type: "error", text: detail(err, "Couldn't move that job. Try again.") });
+    }
+  };
+
+  const add = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const body = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() || (k === "description" ? "" : null)]));
+      const res = await applicationsAPI.create({ ...body, source: "manual" });
+      setApps((list) => [res.data, ...list]);
+      setForm(EMPTY_FORM);
+      setShowForm(false);
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't add that job. Check the fields and try again.") });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rescore = async () => {
+    setBusy(true);
+    try {
+      const res = await applicationsAPI.rescore();
+      await load();
+      onNotice({ type: "success", text: `Updated ${res.data.updated} score${res.data.updated === 1 ? "" : "s"} with your latest resume` });
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't update scores.") });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!apps) return <div className="spinner" style={{ margin: "3rem auto" }} />;
+
+  const scored = apps.filter((a) => a.match && a.status !== "rejected");
+  const avg = scored.length ? Math.round(scored.reduce((s, a) => s + a.match.score, 0) / scored.length) : null;
+
+  return (
+    <div className="trk">
+      <div className="trk-head">
+        <div>
+          <h2>Application tracker</h2>
+          <p className="trk-muted">
+            {apps.length ? `${apps.length} job${apps.length === 1 ? "" : "s"} tracked` : "Save jobs from Live Jobs or add one by hand."}
+            {avg !== null && ` · average match ${avg}%`}
+          </p>
+        </div>
+        <div className="trk-row">
+          {apps.length > 0 && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={rescore} disabled={busy}>
+              <RefreshCw size={14} /> Update scores with latest resume
+            </button>
+          )}
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
+            <Plus size={14} /> Add job
+          </button>
+        </div>
+      </div>
+
+      {showForm && (
+        <form className="card trk-form" onSubmit={add}>
+          <div className="trk-grid">
+            <label className="trk-field"><span className="form-label">Job title *</span>
+              <input className="form-input" required maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+            <label className="trk-field"><span className="form-label">Company *</span>
+              <input className="form-input" required maxLength={200} value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} /></label>
+            <label className="trk-field"><span className="form-label">Link</span>
+              <input className="form-input" type="url" maxLength={2000} placeholder="https://" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></label>
+            <label className="trk-field"><span className="form-label">Location</span>
+              <input className="form-input" maxLength={200} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></label>
+          </div>
+          <label className="trk-field"><span className="form-label">Job description (paste it for a match score)</span>
+            <textarea className="form-textarea" maxLength={20000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+          <div className="trk-row" style={{ marginTop: "1rem" }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? "Adding…" : "Add to tracker"}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowForm(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      <div className="trk-board">
+        {STATUSES.map((col) => {
+          const items = apps.filter((a) => a.status === col.id);
+          return (
+            <section
+              key={col.id}
+              className={`trk-col${dragOver === col.id ? " over" : ""}`}
+              aria-label={col.label}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
+              onDragLeave={() => setDragOver(null)}
+              onDrop={(e) => {
+                setDragOver(null);
+                const app = apps.find((a) => a.id === e.dataTransfer.getData("text/plain"));
+                if (app) move(app, col.id);
+              }}
+            >
+              <h3>{col.label} <span className="trk-count">{items.length}</span></h3>
+              {items.map((app) => (
+                <article key={app.id} className="trk-card" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", app.id)}>
+                  <button type="button" className="trk-card-open" onClick={() => setOpenId(app.id)}>
+                    <span className="trk-card-title">{app.title}</span>
+                    <span className="trk-muted">{app.company}</span>
+                  </button>
+                  <div className="trk-card-foot">
+                    <select className="trk-select" value={app.status} aria-label={`Status of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
+                      {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    </select>
+                    {app.match && <MatchRing percentage={app.match.score} size={36} />}
+                  </div>
+                </article>
+              ))}
+            </section>
+          );
+        })}
+      </div>
+
+      {openId && (
+        <DetailModal
+          id={openId}
+          onClose={() => setOpenId(null)}
+          onChanged={replace}
+          onDeleted={(id) => setApps((list) => list.filter((a) => a.id !== id))}
+          onNotice={onNotice}
+        />
+      )}
+
+      <style>{`
+        .trk-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+        .trk-head h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+        .trk-muted { color: var(--text-muted); font-size: 0.8125rem; margin: 0; }
+        .trk-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+        .trk-form { margin-bottom: 1.5rem; }
+        .trk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 1rem; }
+        .trk-field { display: block; margin-bottom: 0.75rem; }
+        .trk-board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 0.75rem; overflow-x: auto; padding-bottom: 0.5rem; }
+        .trk-col { background: var(--bg-secondary); border: 1px dashed transparent; border-radius: var(--radius-lg); padding: 0.75rem; min-height: 220px; transition: border-color 0.15s, background 0.15s; }
+        .trk-col.over { border-color: var(--primary); background: rgba(232, 82, 26, 0.05); }
+        .trk-col h3 { font-size: 0.8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin: 0 0 0.75rem; display: flex; justify-content: space-between; }
+        .trk-count { color: var(--text-muted); font-weight: 500; }
+        .trk-card { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: var(--radius-md); padding: 0.75rem; margin-bottom: 0.5rem; box-shadow: var(--shadow-sm); cursor: grab; }
+        .trk-card:hover { border-color: var(--border-secondary); box-shadow: var(--shadow-md); }
+        .trk-card-open { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; color: inherit; }
+        .trk-card-title { font-weight: 600; font-size: 0.875rem; line-height: 1.35; }
+        .trk-card-open:hover .trk-card-title { color: var(--primary-ink); }
+        .trk-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; }
+        .trk-select { font: inherit; font-size: 0.75rem; padding: 0.25rem 0.375rem; border: 1px solid var(--border-secondary); border-radius: var(--radius-sm, 6px); background: var(--bg-card); color: var(--text-secondary); }
+        .trk-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; justify-content: center; align-items: flex-start; padding: 5vh 1rem; z-index: 1050; overflow-y: auto; }
+        .trk-modal { background: var(--bg-card); border-radius: var(--radius-xl); width: min(720px, 100%); padding: 1.75rem; box-shadow: var(--shadow-lg); }
+        .trk-modal-head { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+        .trk-modal-head h2 { font-size: 1.375rem; font-weight: 700; margin: 0 0 0.25rem; }
+        .trk-modal section { border-top: 1px solid var(--border-primary); padding-top: 1.25rem; margin-top: 1.25rem; }
+        .trk-modal h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.75rem; }
+        .trk-modal h4 { font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.25rem; display: flex; align-items: center; justify-content: space-between; }
+        .trk-tags { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.75rem; }
+        .trk-version { border: 1px solid var(--border-primary); border-radius: var(--radius-md); padding: 0.75rem 1rem; margin-top: 0.75rem; font-size: 0.875rem; line-height: 1.6; }
+        .trk-version summary { cursor: pointer; font-weight: 600; }
+        .trk-bullets { padding-left: 1.1rem; margin: 0; }
+        .trk-bullets li { margin-bottom: 0.75rem; }
+        .trk-bullets p { margin: 0; }
+        .trk-old { color: var(--text-muted); text-decoration: line-through; }
+      `}</style>
+    </div>
+  );
+}

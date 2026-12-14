@@ -12,7 +12,7 @@ export function Notice({ notice, onClose }) {
 
   const isError = notice?.type === "error";
   return (
-    <div aria-live="polite" style={{ position: "fixed", left: "50%", bottom: 24, transform: "translateX(-50%)", zIndex: 1000, width: "min(440px, calc(100vw - 32px))" }}>
+    <div aria-live="polite" style={{ position: "fixed", left: "50%", bottom: 24, transform: "translateX(-50%)", zIndex: 1100, width: "min(440px, calc(100vw - 32px))" }}>
       <AnimatePresence>
         {notice && (
           <motion.div

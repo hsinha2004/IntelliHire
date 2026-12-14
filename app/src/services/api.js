@@ -40,6 +40,21 @@ export const authAPI = {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
   },
+
+  forgotPassword: (email) => api.post("/auth/forgot-password", { email }),
+
+  resetPassword: (token, password) => api.post("/auth/reset-password", { token, password }),
+};
+
+// Application tracker API
+export const applicationsAPI = {
+  list: () => api.get("/applications"),
+  create: (data) => api.post("/applications", data),
+  get: (id) => api.get(`/applications/${id}`),
+  update: (id, data) => api.patch(`/applications/${id}`, data),
+  delete: (id) => api.delete(`/applications/${id}`),
+  rescore: () => api.post("/applications/rescore"),
+  tailor: (id) => api.post(`/applications/${id}/tailor`),
 };
 
 // Resume API
