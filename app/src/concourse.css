@@ -165,6 +165,7 @@
 .bbtn.go:hover:not(:disabled) { background: #fff; color: #121212; }
 .bbtn.warn { color: var(--cc-board-red); }
 .bbtn + .bbtn { margin-left: 6px; }
+.board .acts .trk-state { font: 600 13.5px/1.2 'Barlow', sans-serif; text-transform: none; letter-spacing: 0; margin-right: 10px; }
 .bsel { font: 600 13.5px/1.2 'Barlow', sans-serif; background: #1F2021; color: var(--cc-letter); border: 1px solid #4A4C4F; border-radius: 5px; padding: 6px 8px; }
 
 /* flap cells: each character on its own leaf */

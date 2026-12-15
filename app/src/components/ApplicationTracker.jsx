@@ -4,6 +4,11 @@ import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
+// For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
+const DECISION_LABEL = {
+  pending: "Waiting on the recruiter", shortlisted: "Shortlisted by the recruiter", accepted: "Accepted by the recruiter",
+  rejected: "Rejected by the recruiter", withdrawn: "You withdrew", closed: "The recruiter closed this job",
+};
 
 const STATUSES = [
   { id: "saved", label: "Saved" },
@@ -437,6 +442,7 @@ export default function ApplicationTracker({ onNotice }) {
                   <td className={STATUS_TONE[app.status] || ""}>
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
+                    {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
                   </td>
                   <td className="acts">
                     <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>

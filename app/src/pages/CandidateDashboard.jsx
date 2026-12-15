@@ -12,6 +12,7 @@ import { DashShell, Flap, scoreTone } from "../components/Concourse";
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [tracked, setTracked] = useState({}); // live job url -> its stage in the tracker
   const [analysis, setAnalysis] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
@@ -73,6 +74,10 @@ const CandidateDashboard = () => {
       setLiveJobs(response.data.jobs || []);
       setLiveJobsCached(response.data.cached || false);
       setLiveJobsSources(response.data.sources_used || []);
+      applicationsAPI.list().then(
+        (res) => setTracked(Object.fromEntries(res.data.filter((a) => a.url).map((a) => [a.url, a.status]))),
+        () => {}, // the rows still work without the labels
+      );
     } catch (error) {
       console.error("Error fetching live jobs:", error);
       setLiveJobsError("Could not fetch jobs right now. Try again.");
@@ -195,6 +200,7 @@ const CandidateDashboard = () => {
       setResumesList(resumesList.map(r => 
         r.resume_id === analysis.resume_id ? { ...r, applied_jobs: [...(r.applied_jobs || []), jobId] } : r
       ));
+      setNotice({ type: "success", text: "Applied. It's in your tracker, and its status updates when the recruiter decides." });
     } catch (error) {
       console.error("Error applying to job:", error);
       setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't submit your application. Try again in a moment." });
@@ -248,9 +254,28 @@ const CandidateDashboard = () => {
         title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
         description: job.description || "", url: job.url || null, location: job.location || null, source: job.source || "live",
       });
+      if (job.url) setTracked((t) => ({ ...t, [job.url]: "saved" }));
       setNotice({ type: "success", text: `Saved "${job.title}" to your tracker` });
     } catch (error) {
       setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't save this job. Try again in a moment." });
+    }
+  };
+
+  // Apply opens the job board in a new tab; the tracker records the job as Applied (a saved one moves up).
+  const applyLive = async (job) => {
+    if (tracked[job.url] && tracked[job.url] !== "saved") return;
+    try {
+      const res = await applicationsAPI.create({
+        title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
+        description: job.description || "", url: job.url, location: job.location || null, source: job.source || "live",
+        status: "applied",
+      });
+      setTracked((t) => ({ ...t, [job.url]: res.data.status }));
+      setNotice({ type: "success", text: `Marked "${job.title}" as applied in your tracker` });
+    } catch (error) {
+      if (error.response?.status !== 409) { // 409: already in the tracker past Saved, nothing to change
+        setNotice({ type: "error", text: errorMessage(error, "The job board opened, but we couldn't add it to your tracker.") });
+      }
     }
   };
 
@@ -626,8 +651,10 @@ const CandidateDashboard = () => {
                               <td className="opt wrap dim" style={{ maxWidth: 220 }}>{job.location || "Remote"}</td>
                               <td className="opt dim">{job.source}</td>
                               <td className="acts">
-                                <button type="button" className="bbtn" onClick={() => saveToTracker(job)} aria-label={`Save ${job.title} to tracker`}><BookmarkPlus size={14} aria-hidden="true" /><span className="lbl">Save</span></button>
-                                {job.url && <a className="bbtn go" href={job.url} target="_blank" rel="noreferrer" aria-label={`Apply for ${job.title} (opens the job board)`}><span className="lbl">Apply</span><ExternalLink size={14} aria-hidden="true" /></a>}
+                                {tracked[job.url]
+                                  ? <span className="dim trk-state">{tracked[job.url] === "saved" ? "Saved" : "Applied"}</span>
+                                  : <button type="button" className="bbtn" onClick={() => saveToTracker(job)} aria-label={`Save ${job.title} to tracker`}><BookmarkPlus size={14} aria-hidden="true" /><span className="lbl">Save</span></button>}
+                                {job.url && <a className="bbtn go" href={job.url} target="_blank" rel="noreferrer" onClick={() => applyLive(job)} aria-label={`Apply for ${job.title} (opens the job board and marks it applied in your tracker)`}><span className="lbl">Apply</span><ExternalLink size={14} aria-hidden="true" /></a>}
                               </td>
                             </tr>
                             {open && (

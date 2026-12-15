@@ -168,6 +168,48 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     assert api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec, files={"files": pdf}).status_code == 400
 
 
+def test_tracker_follows_portal_applications():
+    cand, rec = register("h@test.dev"), register("rh@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()["job_id"]
+    tracked = lambda: {a.get("job_id"): a for a in api.get("/api/applications", headers=cand).json()}.get(job_id)
+    decide = lambda s: api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec, json={"status": s})
+
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)  # a second click adds nothing
+    assert [a.get("job_id") for a in api.get("/api/applications", headers=cand).json()].count(job_id) == 1
+    assert (tracked()["status"], tracked()["decision"]) == ("applied", "pending")
+
+    decide("shortlisted")
+    assert (tracked()["status"], tracked()["decision"]) == ("interview", "shortlisted")
+    api.patch(f"/api/applications/{tracked()['id']}", headers=cand, json={"status": "offer"})
+    assert tracked()["status"] == "offer"  # the candidate's own move stays until the recruiter changes something
+    decide("rejected")
+    assert (tracked()["status"], tracked()["decision"]) == ("rejected", "rejected")
+
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+    assert (tracked()["status"], tracked()["decision"]) == ("saved", "withdrawn")
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    assert tracked()["decision"] == "rejected"  # re-applying does not undo the recruiter's decision
+    api.delete(f"/api/jobs/{job_id}", headers=rec)
+    assert (tracked()["status"], tracked()["decision"]) == ("rejected", "closed")
+
+    # An application made before the tracker followed them shows up once; deleting it afterwards sticks.
+    old = api.post("/api/jobs/", headers=rec, json={"title": "Old", "company": "C", "description": "Python developer"}).json()["job_id"]
+    core.resumes_collection.update_one({"_id": core.oid(resume_id)}, {"$addToSet": {"applied_jobs": old}})
+    core.users_collection.update_one({"email": "h@test.dev"}, {"$unset": {"tracker_backfilled": ""}})
+    assert {a.get("job_id"): a for a in api.get("/api/applications", headers=cand).json()}[old]["status"] == "applied"
+    old_entry = {a.get("job_id"): a for a in api.get("/api/applications", headers=cand).json()}[old]["id"]
+    api.delete(f"/api/applications/{old_entry}", headers=cand)
+    assert old not in {a.get("job_id") for a in api.get("/api/applications", headers=cand).json()}
+
+    # Live jobs: Apply on a job that was only saved moves it to Applied; a second save is still refused.
+    live = {"title": "Data Analyst", "company": "B", "url": "https://jobs.example/9"}
+    assert api.post("/api/applications", headers=cand, json=live).json()["status"] == "saved"
+    assert api.post("/api/applications", headers=cand, json={**live, "status": "applied"}).json()["status"] == "applied"
+    assert api.post("/api/applications", headers=cand, json=live).status_code == 409
+
+
 def test_email_is_case_insensitive():
     register("Mixed.Case@Test.dev")
     assert api.post("/api/auth/login", data={"username": "mixed.case@test.dev ", "password": "secret123"}).status_code == 200
