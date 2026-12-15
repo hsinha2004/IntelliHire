@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { BookOpen, CheckCircle2, ExternalLink, Hammer } from "lucide-react";
-import { learningAPI } from "../services/api";
+import { learningAPI, errorMessage as detail } from "../services/api";
 
-const detail = (err, fallback) => (typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback);
 // The AI names resources but never writes URLs (it invents them), so each name opens a web search.
 const searchUrl = (title) => `https://duckduckgo.com/?q=${encodeURIComponent(title)}`;
 

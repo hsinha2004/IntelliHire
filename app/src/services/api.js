@@ -28,6 +28,10 @@ api.interceptors.response.use(
   }
 );
 
+// The server's message for a failed call, or the fallback when there is none (e.g. network error, nginx 429 page).
+export const errorMessage = (err, fallback) =>
+  typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
+
 // Authentication API (using existing backend endpoints)
 export const authAPI = {
   register: (data) => api.post("/auth/register", data),

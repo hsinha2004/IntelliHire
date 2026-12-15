@@ -12,17 +12,13 @@ from pydantic import BaseModel, Field, ValidationError
 from core import (UPLOAD_DIR, ai_feedback_cache, current_user, groq_json, jobs_collection, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
 from nlp import nlp_pipeline
+from routes.applications import BulletRewrite
 
 router = APIRouter()
 
 class ResumeFeedbackRequest(BaseModel):
     job_id: Optional[str] = None
     job_description: Optional[str] = Field(None, max_length=20000)
-
-class BulletRewrite(BaseModel):
-    original: str
-    rewritten: str
-    reason: str
 
 class SectionFeedback(BaseModel):
     section: str

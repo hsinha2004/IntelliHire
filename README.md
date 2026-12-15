@@ -18,7 +18,7 @@ The interface is built with React and Framer Motion: staggered layout transition
 - **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Groq). The last 5 versions are kept.
 - **Mock Interview**: Five AI questions per tracked job, built from the job and your skill gaps, with feedback and a stronger sample answer for each written answer.
 - **Learning Plan**: The skills your tracked jobs want most, each with a free study plan and a weekend project. "Mark as learned" counts the skill in your match scores.
-- **Weekly Job Email** (opt-in): every Monday, new live jobs ranked against your resume, with one-click unsubscribe.
+- **Weekly Job Email** (double opt-in: a confirmation link is emailed first): every Monday, new live jobs ranked against your resume, with one-click unsubscribe.
 - **Password Reset by Email**: One-hour, single-use links; resetting signs out every other session.
 
 ### For Recruiters
@@ -124,7 +124,7 @@ Or run the whole stack with Docker: `docker compose --profile local-db up --buil
 - **Backups:** `ops/backup.sh` writes `~/backups/intellihire-<date>.tar.gz` (MongoDB collections as BSON plus uploaded PDFs) and keeps the newest 7. Run it nightly from root's crontab: `30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh >> /home/ubuntu/backups/backup.log 2>&1`.
 - **Weekly email:** `ops/weekly-email.sh` asks the running backend to email opted-in candidates (it needs the `SMTP_*` settings). Root's crontab, Mondays 03:30 UTC: `30 3 * * 1 /home/ubuntu/IntelliHire/ops/weekly-email.sh >> /home/ubuntu/backups/weekly-email.log 2>&1`. The endpoint only answers requests from inside the container.
 - **Restore:** `tar xzf intellihire-<date>.tar.gz`, then `mongorestore --uri "$MONGO_URI" dump/` and copy `uploads/` into the backend's uploads volume.
-- **Rate limits:** nginx allows 10 auth requests/min, 6 AI requests/min (feedback, tailoring, interview, study plans) and 10 API requests/s per IP; extra requests get HTTP 429.
+- **Rate limits:** nginx allows 10 auth requests/min (bursts of 30), 30 AI requests/min (feedback, tailoring, interview, study plans) and 10 API requests/s per IP; extra requests get HTTP 429.
 - **Uptime:** the `uptime` GitHub workflow checks the site every 30 minutes and fails (emailing the repo owner) when it is down. GitHub pauses scheduled workflows after 60 days without commits.
 
 ## NLP Pipeline & Logic

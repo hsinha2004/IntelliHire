@@ -2,9 +2,10 @@
 Sent by ops/weekly-email.sh (cron, inside the backend container) so the already-loaded model is reused."""
 import asyncio
 import hmac
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -23,28 +24,69 @@ class Preferences(BaseModel):
     weekly_email: bool
 
 
+CONFIRM_RESEND = timedelta(hours=24)  # at most one confirmation email a day, so the site cannot be used to spam an address
+
+
+def email_link(purpose: str, user_id: str) -> str:
+    return f"{APP_URL}/api/email/{purpose}?u={user_id}&sig={sign(purpose, user_id)}"
+
+
+def checked_user_id(purpose: str, u: str, sig: str):
+    """The user id from a signed email link; 400 when the link was not made by us."""
+    if not hmac.compare_digest(sig, sign(purpose, u)):
+        raise HTTPException(status_code=400, detail="This link is not valid")
+    return oid(u)
+
+
+def page(text: str) -> str:
+    return f"<!doctype html><meta name=viewport content='width=device-width'><div style='font-family:sans-serif;max-width:420px;margin:15vh auto;text-align:center'>{text}</div>"
+
+
+def button_page(purpose: str, question: str, button: str, u: str, sig: str) -> str:
+    # Email scanners open every link; acting only on the button's POST stops them from (un)subscribing people.
+    return page(f"<p>{question}</p><form method=post action='/api/email/{purpose}'>"
+                f"<input type=hidden name=u value='{u}'><input type=hidden name=sig value='{sig}'>"
+                f"<button style='padding:10px 20px;font-size:16px'>{button}</button></form>")
+
+
 @router.get("/users/me/preferences")
 def get_preferences(user: dict = Depends(current_user)):
-    return {"weekly_email": bool(user.get("weekly_email")), "email_available": email_configured()}
+    return {"weekly_email": bool(user.get("weekly_email")), "pending": bool(user.get("weekly_confirm_sent_at")) and not user.get("weekly_email"),
+            "email_available": email_configured()}
 
 
 @router.put("/users/me/preferences")
 def set_preferences(body: Preferences, user: dict = Depends(current_user)):
-    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_email": body.weekly_email}})
-    return {"weekly_email": body.weekly_email, "email_available": email_configured()}
+    """Turning the email on sends a confirmation link first (double opt-in): an address is only mailed once its owner agrees."""
+    if not body.weekly_email:
+        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_email": False}, "$unset": {"weekly_confirm_sent_at": ""}})
+        return {"weekly_email": False, "pending": False, "email_available": email_configured()}
+    if user.get("weekly_email"):
+        return {"weekly_email": True, "pending": False, "email_available": True}
+    if not email_configured():
+        raise HTTPException(status_code=503, detail="Email is not set up on this server yet")
+    last = user.get("weekly_confirm_sent_at")
+    if not last or datetime.utcnow() - last > CONFIRM_RESEND:
+        send_email(user["email"], "Confirm your weekly IntelliHire job email",
+                   f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
+                   f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
+        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_confirm_sent_at": datetime.utcnow()}})
+    return {"weekly_email": False, "pending": True, "email_available": True}
 
 
-def unsubscribe_link(user_id: str) -> str:
-    return f"{APP_URL}/api/unsubscribe?u={user_id}&sig={sign('unsubscribe', user_id)}"
+@router.get("/email/{purpose}", response_class=HTMLResponse)
+def email_link_page(purpose: Literal["confirm", "unsubscribe"], u: str, sig: str):
+    checked_user_id(purpose, u, sig)  # also proves u and sig are safe to put in the page
+    if purpose == "confirm":
+        return button_page(purpose, "Get new IntelliHire job matches by email every Monday?", "Yes, send them", u, sig)
+    return button_page(purpose, "Stop the weekly IntelliHire job email?", "Unsubscribe", u, sig)
 
 
-@router.get("/unsubscribe", response_class=HTMLResponse)
-def unsubscribe(u: str, sig: str):
-    """One-click unsubscribe from the email link; no login needed, the signature proves the link is ours."""
-    if not hmac.compare_digest(sig, sign("unsubscribe", u)):
-        raise HTTPException(status_code=400, detail="This unsubscribe link is not valid")
-    users_collection.update_one({"_id": oid(u)}, {"$set": {"weekly_email": False}})
-    return "<p style='font-family:sans-serif'>You will no longer get the weekly IntelliHire job email.</p>"
+@router.post("/email/{purpose}", response_class=HTMLResponse)
+def email_link_action(purpose: Literal["confirm", "unsubscribe"], u: str = Form(...), sig: str = Form(...)):
+    on = purpose == "confirm"
+    users_collection.update_one({"_id": checked_user_id(purpose, u, sig)}, {"$set": {"weekly_email": on}})
+    return page("Done. You'll get new job matches every Monday." if on else "Done. You won't get the weekly job email any more.")
 
 
 def digest_body(name: str, jobs: list, user_id: str) -> str:
@@ -53,7 +95,7 @@ def digest_body(name: str, jobs: list, user_id: str) -> str:
         lines += [f"{round(j['match_score'])}% match - {j['title']} at {j['company'] or 'Unknown'} ({j['location'] or 'Remote'})",
                   f"   Matched: {', '.join(j['matched_skills'][:5]) or '-'}", f"   {j['url']}", ""]
     lines += [f"Save the ones you like to your tracker: {APP_URL}/candidate", "",
-              f"Stop these emails: {unsubscribe_link(user_id)}"]
+              f"Stop these emails: {email_link('unsubscribe', user_id)}"]
     return "\n".join(lines)
 
 

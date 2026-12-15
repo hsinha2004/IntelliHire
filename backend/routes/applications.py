@@ -15,6 +15,7 @@ router = APIRouter()
 Status = Literal["saved", "applied", "interview", "offer", "rejected"]
 MAX_TAILORED_VERSIONS = 5
 MAX_SCORE_HISTORY = 50
+MAX_APPLICATIONS = 200  # keeps each full re-score (rescore, "mark as learned") small
 HTTP_URL = r"(?i)^https?://"  # rejects javascript: and data: links, which would run code when clicked
 
 
@@ -95,6 +96,8 @@ def list_applications(user: dict = Depends(current_user)):
 
 @router.post("/applications", status_code=201)
 def create_application(body: ApplicationCreate, user: dict = Depends(current_user)):
+    if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
+        raise HTTPException(status_code=400, detail=f"You can track up to {MAX_APPLICATIONS} jobs. Remove some old ones first.")
     if body.url and applications_collection.find_one({"user_id": user["id"], "url": body.url}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="This job is already in your tracker")
     now = datetime.utcnow()
