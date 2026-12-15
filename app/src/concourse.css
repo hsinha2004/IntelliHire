@@ -113,7 +113,7 @@
 .cc-figure { padding: 14px 20px; border-left: 1px solid var(--cc-line); }
 .cc-figure:first-child { border-left: none; }
 .cc-figure b { display: block; font: 600 30px/1.1 var(--cc-cond); color: var(--cc-ink); font-variant-numeric: tabular-nums; }
-.cc-figure span { font-size: 13.5px; color: var(--cc-muted); }
+.cc-figure > span { font-size: 13.5px; color: var(--cc-muted); }
 
 /* toolbar for filters over a board */
 .cc-toolbar { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }

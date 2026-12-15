@@ -25,13 +25,13 @@ export function Notice({ notice, onClose }) {
             style={{
               display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 14px",
               background: "var(--bg-card)", color: "var(--text-primary)", borderRadius: 12,
-              border: `1px solid ${isError ? "rgba(220,38,38,0.3)" : "rgba(22,163,74,0.3)"}`,
+              border: `1px solid ${isError ? "rgba(179,38,30,0.35)" : "rgba(30,107,52,0.35)"}`,
               boxShadow: "0 12px 32px rgba(0,0,0,0.12)", fontSize: 14, lineHeight: 1.5,
             }}
           >
             {isError
-              ? <AlertTriangle size={18} color="var(--error)" style={{ flexShrink: 0, marginTop: 1 }} />
-              : <CheckCircle2 size={18} color="var(--success)" style={{ flexShrink: 0, marginTop: 1 }} />}
+              ? <AlertTriangle size={18} color="var(--cc-red)" style={{ flexShrink: 0, marginTop: 1 }} />
+              : <CheckCircle2 size={18} color="var(--cc-green-ink)" style={{ flexShrink: 0, marginTop: 1 }} />}
             <span style={{ flex: 1 }}>{notice.text}</span>
             <button
               type="button"

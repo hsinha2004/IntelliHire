@@ -79,7 +79,7 @@ const Register = () => {
 
         {/* Right Side - Form */}
         <div className="auth-form-container">
-          <h1 className="auth-band"><small>IntelliHire</small><Flap value="Create account" from="" /></h1>
+          <h1 className="auth-band"><Flap value="Create account" from="" /></h1>
           <div className="auth-form-wrapper">
             <div className="form-header">
               <p>Fill in your details to get started</p>
