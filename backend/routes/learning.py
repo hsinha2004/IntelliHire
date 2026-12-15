@@ -7,7 +7,7 @@ from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, db, groq_json, latest_resume, oid,
+from core import (ai_quota, applications_collection, current_user, db, ai_json, latest_resume, oid,
                   users_collection)
 from routes.applications import rescore_all
 
@@ -91,7 +91,7 @@ def make_skill_plan(body: SkillBody, user: dict = Depends(current_user)):
     if cached:
         return cached["plan"]
     with ai_quota(user):
-        plan = groq_json(build_plan_prompt(skill), SkillPlan, temperature=0.3).model_dump()
+        plan = ai_json(build_plan_prompt(skill), SkillPlan, temperature=0.3).model_dump()
     learning_cache.replace_one({"_id": key}, {"plan": plan, "created_at": datetime.utcnow()}, upsert=True)
     return plan
 

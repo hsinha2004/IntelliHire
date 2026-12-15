@@ -6,7 +6,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id,
+from core import (ai_quota, applications_collection, current_user, ai_json, latest_resume, oid, parse_mongo_id,
                   scoring_resume)
 from nlp import nlp_pipeline
 
@@ -197,7 +197,7 @@ def tailor_application(app_id: str, user: dict = Depends(current_user)):
 
     missing = (app.get("match") or {}).get("missing_skills", [])
     with ai_quota(user):
-        tailored = groq_json(build_tailor_prompt(resume["extracted_text"], app["title"], app["company"],
+        tailored = ai_json(build_tailor_prompt(resume["extracted_text"], app["title"], app["company"],
                                                  app["description"], missing), TailoredResume, temperature=0.4)
     version = {**tailored.model_dump(), "resume_id": str(resume["_id"]), "created_at": datetime.utcnow()}
     applications_collection.update_one({"_id": app["_id"]}, {
@@ -270,7 +270,7 @@ def start_interview(app_id: str, user: dict = Depends(current_user)):
     resume = latest_resume(user["id"])
     missing = (app.get("match") or {}).get("missing_skills", [])
     with ai_quota(user):
-        plan = groq_json(build_interview_prompt((resume or {}).get("extracted_text", ""), app["title"], app["company"],
+        plan = ai_json(build_interview_prompt((resume or {}).get("extracted_text", ""), app["title"], app["company"],
                                                 app["description"], missing), InterviewPlan, temperature=0.6)
     interview = {"questions": [{**q.model_dump(), "answer": None, "feedback": None} for q in plan.questions],
                  "created_at": datetime.utcnow()}
@@ -286,7 +286,7 @@ def answer_interview(app_id: str, index: int, body: AnswerBody, user: dict = Dep
     if not 0 <= index < len(questions):
         raise HTTPException(status_code=404, detail="Question not found, start a new practice interview")
     with ai_quota(user):
-        feedback = groq_json(build_answer_prompt(app["title"], app.get("description", ""), questions[index]["question"],
+        feedback = ai_json(build_answer_prompt(app["title"], app.get("description", ""), questions[index]["question"],
                                                  body.answer), AnswerFeedback, temperature=0.3)
     entry = {"answer": body.answer, "feedback": feedback.model_dump()}
     applications_collection.update_one({"_id": app["_id"]}, {"$set": {

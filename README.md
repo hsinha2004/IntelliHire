@@ -9,13 +9,13 @@ The interface is built with React and Framer Motion: staggered layout transition
 ### For Students/Users
 - **Candidate Dashboard**: Upload resumes, review your skill profile and track applications.
 - **Resume Upload & OCR Analysis**: Upload digital or scanned PDF resumes. Built-in EasyOCR rasterizes and extracts text from image-based PDFs automatically.
-- **AI Resume Feedback**: Get section-by-section AI-powered critique and rewrite suggestions dynamically tailored to specific job descriptions using LLMs (Groq).
+- **AI Resume Feedback**: Get section-by-section AI-powered critique and rewrite suggestions dynamically tailored to specific job descriptions using LLMs (Google Gemini).
 - **Dynamic Skills Ontology**: Skills are matched against an open skills list stored in MongoDB (about 350 skills, seeded by `backend/scripts/fetch_open_skills.py`), falling back to `backend/skills_config.json`.
 - **Skill Strength & Gap Analysis**: Get proficiency scores based on experience context and pinpoint exact skills needed for your target jobs.
 - **Personalized Learning Path**: Get recommended learning sequences built from a skill-dependency map.
 - **Live Job Matching**: Find internships and jobs matched to your profile using deep AI similarity scoring.
 - **Application Tracker**: A Saved → Applied → Interview → Offer → Rejected board. Save live jobs or paste any job; each gets a match score, and the score history is charted as you update your resume.
-- **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Groq). The last 5 versions are kept.
+- **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Gemini). The last 5 versions are kept.
 - **Mock Interview**: Five AI questions per tracked job, built from the job and your skill gaps, with feedback and a stronger sample answer for each written answer.
 - **Learning Plan**: The skills your tracked jobs want most, each with a free study plan and a weekend project. "Mark as learned" counts the skill in your match scores.
 - **Weekly Job Email** (double opt-in: a confirmation link is emailed first): every Monday, new live jobs ranked against your resume, with one-click unsubscribe.
@@ -33,7 +33,7 @@ The interface is built with React and Framer Motion: staggered layout transition
 ### Backend
 - **FastAPI**: Modern, lightning-fast web framework
 - **PyMongo**: NoSQL Database management with MongoDB
-- **Groq API**: High-speed, advanced LLM integration for resume critique and rewriting
+- **Google Gemini API** (`gemini-3.5-flash`, free tier): LLM for resume critique, rewriting, interviews and study plans
 - **EasyOCR / PyMuPDF (fitz)**: Advanced optical character recognition and PDF rendering
 - **Sentence-Transformers (BERT)**: Deep learning cosine similarity and embedding generation
 - **pdfplumber**: High-speed digital PDF text extraction
@@ -51,7 +51,7 @@ The interface is built with React and Framer Motion: staggered layout transition
 intellihire/
 ├── backend/
 │   ├── main.py              # Wires the route modules under /api
-│   ├── core.py              # DB, auth, AI quota, Groq and email helpers
+│   ├── core.py              # DB, auth, AI quota, Gemini and email helpers
 │   ├── nlp.py               # Skill extraction and matching pipeline
 │   ├── routes/              # auth, resumes, jobs, live_jobs, applications, learning, digest
 │   ├── backup.py            # Streams a DB + uploads backup as tar.gz
@@ -80,7 +80,7 @@ Create `backend/.env` (or a root `.env` for Docker Compose):
 | Variable | Required | Purpose |
 |---|---|---|
 | `MONGO_URI` | no (defaults to `mongodb://localhost:27017`) | MongoDB connection string |
-| `GROQ_API_KEY` | for AI feedback | Groq LLM access |
+| `GEMINI_API_KEY` | for AI features | Google Gemini key from aistudio.google.com |
 | `SECRET_KEY` | yes in production | Signs login tokens. Without it, a random key is used and everyone is logged out on restart. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | no | Adds Adzuna to live job search; skipped when unset |
 | `MONGO_DB` | no (defaults to `intellihire`) | Database name; tests use `intellihire_test` |
