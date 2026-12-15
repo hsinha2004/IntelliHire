@@ -6,7 +6,8 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id)
+from core import (ai_quota, applications_collection, current_user, groq_json, latest_resume, oid, parse_mongo_id,
+                  scoring_resume)
 from nlp import nlp_pipeline
 
 router = APIRouter()
@@ -82,12 +83,13 @@ def public(app: dict, full: bool = False) -> dict:
     app = parse_mongo_id(dict(app))
     if not full:
         app.pop("tailored", None)
+        app.pop("interview", None)
     return app
 
 
 @router.get("/applications")
 def list_applications(user: dict = Depends(current_user)):
-    apps = applications_collection.find({"user_id": user["id"]}, {"tailored": 0}).sort("updated_at", -1)
+    apps = applications_collection.find({"user_id": user["id"]}, {"tailored": 0, "interview": 0}).sort("updated_at", -1)
     return [public(a) for a in apps]
 
 
@@ -98,7 +100,7 @@ def create_application(body: ApplicationCreate, user: dict = Depends(current_use
     now = datetime.utcnow()
     doc = {**body.model_dump(), "user_id": user["id"], "match": None, "score_history": [], "tailored": [],
            "status_history": [{"status": body.status, "at": now}], "created_at": now, "updated_at": now}
-    update = apply_score(doc, latest_resume(user["id"]))
+    update = apply_score(doc, scoring_resume(user))
     if update:
         doc["match"] = update["$set"]["match"]
         doc["score_history"] = update["$push"]["score_history"]["$each"]
@@ -123,7 +125,7 @@ def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depend
 
     if any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
         app = applications_collection.find_one({"_id": app["_id"]})
-        rescore = apply_score(app, latest_resume(user["id"]))
+        rescore = apply_score(app, scoring_resume(user))
         if rescore:
             applications_collection.update_one({"_id": app["_id"]}, rescore)
     return public(applications_collection.find_one({"_id": app["_id"]}))
@@ -135,12 +137,11 @@ def delete_application(app_id: str, user: dict = Depends(current_user)):
     return {"message": "Removed from your tracker"}
 
 
-@router.post("/applications/rescore")
-def rescore_applications(user: dict = Depends(current_user)):
-    """Re-scores every tracked job against the user's latest resume (run after uploading a new one)."""
-    resume = latest_resume(user["id"])
+def rescore_all(user: dict) -> int:
+    """Re-scores every active tracked job; returns how many got a new score."""
+    resume = scoring_resume(user)
     if not resume:
-        raise HTTPException(status_code=400, detail="Upload a resume first")
+        return 0
     # shortcut: scores sequentially in one request; move to a background job if users track hundreds of jobs.
     updated = 0
     for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}}):
@@ -148,7 +149,15 @@ def rescore_applications(user: dict = Depends(current_user)):
         if update:
             applications_collection.update_one({"_id": app["_id"]}, update)
             updated += 1
-    return {"updated": updated}
+    return updated
+
+
+@router.post("/applications/rescore")
+def rescore_applications(user: dict = Depends(current_user)):
+    """Re-scores every tracked job against the user's latest resume (run after uploading a new one)."""
+    if not latest_resume(user["id"]):
+        raise HTTPException(status_code=400, detail="Upload a resume first")
+    return {"updated": rescore_all(user)}
 
 
 def build_tailor_prompt(resume_text: str, title: str, company: str, description: str, missing: List[str]) -> str:
@@ -193,3 +202,90 @@ def tailor_application(app_id: str, user: dict = Depends(current_user)):
         "$set": {"updated_at": datetime.utcnow()},
     })
     return version
+
+
+# ============== MOCK INTERVIEW ==============
+
+INTERVIEW_QUESTIONS = 5
+
+
+class InterviewQuestion(BaseModel):
+    question: str
+    focus: str  # the skill or theme it tests
+
+
+class InterviewPlan(BaseModel):
+    questions: List[InterviewQuestion] = Field(min_length=INTERVIEW_QUESTIONS, max_length=INTERVIEW_QUESTIONS)
+
+
+class AnswerFeedback(BaseModel):
+    score: int = Field(ge=0, le=10)
+    strengths: List[str]
+    improvements: List[str]
+    sample_answer: str
+
+
+class AnswerBody(BaseModel):
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+def build_interview_prompt(resume_text: str, title: str, company: str, description: str, missing: List[str]) -> str:
+    return f"""You are an interviewer at {company} hiring for: {title}.
+JOB DESCRIPTION:
+{description[:4000]}
+
+CANDIDATE RESUME:
+{resume_text[:4000]}
+
+SKILLS THE CANDIDATE SEEMS TO LACK: {", ".join(missing) or "none"}
+
+Write exactly {INTERVIEW_QUESTIONS} interview questions for this candidate: 2 technical questions on the job's core skills,
+1-2 questions probing the lacking skills, and 1-2 behavioural questions tied to their resume. Questions must be answerable in text in a few paragraphs.
+Return ONLY a JSON object: {{"questions": [{{"question": "<question>", "focus": "<skill or theme, 1-3 words>"}}]}}"""
+
+
+def build_answer_prompt(title: str, description: str, question: str, answer: str) -> str:
+    return f"""You are a fair, specific interview coach. The candidate is interviewing for: {title}.
+JOB DESCRIPTION (excerpt):
+{description[:2500]}
+
+QUESTION: {question}
+CANDIDATE'S ANSWER: {answer}
+
+Judge the answer as a hiring manager would. Be concrete and kind; quote their words when pointing out a problem.
+Return ONLY a JSON object:
+{{"score": <integer 0-10>, "strengths": ["<1-3 short points>"], "improvements": ["<1-3 short, actionable points>"],
+  "sample_answer": "<a strong answer of 80-150 words that only uses experience the candidate mentioned or could plausibly have>"}}"""
+
+
+@router.post("/applications/{app_id}/interview")
+def start_interview(app_id: str, user: dict = Depends(current_user)):
+    """Starts a new practice interview for this job (replaces the previous one)."""
+    app = own_application(app_id, user)
+    if len(app.get("description", "").strip()) < 50:
+        raise HTTPException(status_code=400, detail="Add the job description first (at least a few sentences)")
+    resume = latest_resume(user["id"])
+    missing = (app.get("match") or {}).get("missing_skills", [])
+    with ai_quota(user):
+        plan = groq_json(build_interview_prompt((resume or {}).get("extracted_text", ""), app["title"], app["company"],
+                                                app["description"], missing), InterviewPlan, temperature=0.6)
+    interview = {"questions": [{**q.model_dump(), "answer": None, "feedback": None} for q in plan.questions],
+                 "created_at": datetime.utcnow()}
+    applications_collection.update_one({"_id": app["_id"]}, {"$set": {"interview": interview}})
+    return interview
+
+
+@router.post("/applications/{app_id}/interview/{index}/answer")
+def answer_interview(app_id: str, index: int, body: AnswerBody, user: dict = Depends(current_user)):
+    """Feedback on one answer of the current practice interview."""
+    app = own_application(app_id, user)
+    questions = (app.get("interview") or {}).get("questions", [])
+    if not 0 <= index < len(questions):
+        raise HTTPException(status_code=404, detail="Question not found, start a new practice interview")
+    with ai_quota(user):
+        feedback = groq_json(build_answer_prompt(app["title"], app.get("description", ""), questions[index]["question"],
+                                                 body.answer), AnswerFeedback, temperature=0.3)
+    entry = {"answer": body.answer, "feedback": feedback.model_dump()}
+    applications_collection.update_one({"_id": app["_id"]}, {"$set": {
+        f"interview.questions.{index}.answer": entry["answer"], f"interview.questions.{index}.feedback": entry["feedback"]}})
+    return entry

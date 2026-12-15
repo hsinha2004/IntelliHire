@@ -55,6 +55,21 @@ export const applicationsAPI = {
   delete: (id) => api.delete(`/applications/${id}`),
   rescore: () => api.post("/applications/rescore"),
   tailor: (id) => api.post(`/applications/${id}/tailor`),
+  startInterview: (id) => api.post(`/applications/${id}/interview`),
+  answerInterview: (id, index, answer) => api.post(`/applications/${id}/interview/${index}/answer`, { answer }),
+};
+
+// Learning plan API
+export const learningAPI = {
+  get: () => api.get("/learning-plan"),
+  plan: (skill) => api.post("/learning-plan/plan", { skill }),
+  setLearned: (skill, learned) => api.put("/learning-plan/learned", { skill, learned }),
+};
+
+// Account preferences API
+export const preferencesAPI = {
+  get: () => api.get("/users/me/preferences"),
+  set: (data) => api.put("/users/me/preferences", data),
 };
 
 // Resume API

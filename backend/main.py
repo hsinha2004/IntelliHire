@@ -2,7 +2,7 @@
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from routes import applications, auth, jobs, live_jobs, resumes
+from routes import applications, auth, digest, jobs, learning, live_jobs, resumes
 
 app = FastAPI(title="IntelliHire API", version="1.0.0")
 app.add_middleware(
@@ -21,7 +21,7 @@ def read_root():
     return {"message": "IntelliHire API (MongoDB backed)", "version": "1.0.0"}
 
 
-for module in (auth, resumes, jobs, live_jobs, applications):
+for module in (auth, resumes, jobs, live_jobs, applications, learning, digest):
     api.include_router(module.router)
 app.include_router(api)
 
