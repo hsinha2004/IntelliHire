@@ -15,7 +15,7 @@ APP='
     }
     # Per-IP rate limits: slow password guessing and protect the AI quota (429 when exceeded).
     location /api/auth/ {
-        limit_req zone=auth burst=5 nodelay;
+        limit_req zone=auth burst=30 nodelay;  # a whole campus can share one IP
         proxy_pass http://backend:8001;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -25,7 +25,7 @@ APP='
         return 404;
     }
     location ~ ^/api/(resumes/[^/]+/feedback|applications/[^/]+/(tailor|interview|interview/[0-9]+/answer)|learning-plan/plan)$ {
-        limit_req zone=ai burst=3 nodelay;
+        limit_req zone=ai burst=10 nodelay;
         proxy_pass http://backend:8001;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -40,7 +40,7 @@ APP='
     }'
 
 ZONES='limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
-limit_req_zone $binary_remote_addr zone=ai:10m rate=6r/m;
+limit_req_zone $binary_remote_addr zone=ai:10m rate=30r/m;  # per-user daily AI cap is enforced by the backend
 limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
 limit_req_status 429;'
 

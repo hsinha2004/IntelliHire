@@ -38,6 +38,10 @@ try:
     users_collection.create_index("email", unique=True)
 except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
     print(f"Warning: could not enforce unique emails: {e}")
+try:
+    ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
+except Exception as e:
+    print(f"Warning: could not set AI usage expiry: {e}")
 
 # Ensure upload directory exists
 UPLOAD_DIR = "./uploads"

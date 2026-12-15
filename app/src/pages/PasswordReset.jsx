@@ -1,13 +1,8 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
-import { authAPI } from "../services/api";
+import { authAPI, errorMessage as errorText } from "../services/api";
 import { authStyles } from "./Login";
-
-const errorText = (err, fallback) => {
-  const detail = err.response?.data?.detail;
-  return typeof detail === "string" ? detail : fallback;
-};
 
 const AuthCard = ({ title, subtitle, error, children }) => (
   <div className="auth-page">

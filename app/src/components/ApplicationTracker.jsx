@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
-import { applicationsAPI } from "../services/api";
+import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { MatchRing } from "./MatchRing";
 
 const STATUSES = [
@@ -11,7 +11,6 @@ const STATUSES = [
   { id: "rejected", label: "Rejected" },
 ];
 const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
-const detail = (err, fallback) => (typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback);
 const fmtDate = (d) => new Date(d.endsWith?.("Z") ? d : `${d}Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 /** Match score over time as a small line chart. */
@@ -150,7 +149,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
     setSaving(true);
     try {
       const res = await applicationsAPI.update(id, changes);
-      setApp((a) => ({ ...res.data, tailored: a.tailored }));
+      setApp((a) => ({ ...res.data, tailored: a.tailored, interview: a.interview }));  // the PATCH reply leaves both out
       onChanged(res.data);
       onNotice({ type: "success", text: "Saved" });
     } catch (err) {
@@ -163,8 +162,9 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
   const tailor = async () => {
     setTailoring(true);
     try {
-      const res = await applicationsAPI.tailor(id);
-      setApp((a) => ({ ...a, tailored: [...(a.tailored || []), res.data].slice(-5) }));
+      await applicationsAPI.tailor(id);
+      const res = await applicationsAPI.get(id);  // the server decides how many versions are kept
+      setApp((a) => ({ ...a, tailored: res.data.tailored }));
     } catch (err) {
       onNotice({ type: "error", text: detail(err, "Tailoring failed. Try again in a moment.") });
     } finally {

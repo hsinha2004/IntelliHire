@@ -47,7 +47,7 @@ def upload_resume(headers, text):
     return r.json()["resume_id"]
 
 
-def test_tracker_crud_and_ownership():
+def test_tracker_crud_and_ownership(monkeypatch):
     me, other = register("a@test.dev"), register("b@test.dev")
     r = api.post("/api/applications", headers=me, json={"title": "Backend Engineer", "company": "Acme", "url": "https://x.dev/1"})
     assert r.status_code == 201 and r.json()["match"] is None  # no resume yet, nothing to score
@@ -67,6 +67,10 @@ def test_tracker_crud_and_ownership():
 
     assert api.delete(f"/api/applications/{app_id}", headers=me).status_code == 200
     assert api.get("/api/applications", headers=me).json() == []
+
+    monkeypatch.setattr(applications, "MAX_APPLICATIONS", 1)
+    assert api.post("/api/applications", headers=me, json={"title": "A", "company": "B"}).status_code == 201
+    assert api.post("/api/applications", headers=me, json={"title": "C", "company": "D"}).status_code == 400
 
     # javascript: links would run code when clicked
     assert api.post("/api/applications", headers=me, json={"title": "X", "company": "Y", "url": "javascript:alert(1)"}).status_code == 422
@@ -202,16 +206,32 @@ def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
     assert skills["postgresql"]["learned"] and skills["postgresql"]["plan"]["why"] == "w"
 
 
+def link_form(body, purpose):
+    """The u and sig fields of the /api/email/<purpose> link in an email body."""
+    query = body.split(f"/api/email/{purpose}?")[1].split()[0]
+    return dict(pair.split("=", 1) for pair in query.split("&"))
+
+
 def test_weekly_digest(monkeypatch):
     me = register("digest@test.dev")
     upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
-    assert api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True}).json()["weekly_email"] is True
-
-    assert api.post("/api/internal/weekly-digest").status_code == 404  # outsiders cannot trigger emails
-    monkeypatch.setattr(digest, "LOCAL_HOSTS", {"testclient"})
     monkeypatch.setattr(digest, "email_configured", lambda: True)
     sent = []
     monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, body)))
+
+    # Double opt-in: turning it on only sends a confirmation email, at most one a day.
+    r = api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True}).json()
+    assert r["weekly_email"] is False and r["pending"] is True and len(sent) == 1
+    api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True})
+    assert len(sent) == 1
+    confirm = link_form(sent.pop()[1], "confirm")
+    assert "<form" in api.get("/api/email/confirm", params=confirm).text  # a scanner opening the link changes nothing
+    assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
+    assert api.post("/api/email/confirm", data=confirm).status_code == 200
+    assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
+
+    assert api.post("/api/internal/weekly-digest").status_code == 404  # outsiders cannot trigger emails
+    monkeypatch.setattr(digest, "LOCAL_HOSTS", {"testclient"})
 
     async def jobs(skills, location="in"):
         return [{"title": "Python Developer", "company": "Acme", "location": "Remote", "salary": "", "source": "x",
@@ -222,9 +242,10 @@ def test_weekly_digest(monkeypatch):
     assert sent[0][0] == "digest@test.dev" and "https://jobs.example/1" in sent[0][1]
     assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # the same job is not sent twice
 
-    link = sent[0][1].split("Stop these emails: ")[1].strip()
-    query = link.split("/api/unsubscribe")[1]
-    tampered = query[:-1] + ("1" if query[-1] == "0" else "0")
-    assert api.get(f"/api/unsubscribe{tampered}").status_code == 400
-    assert api.get(f"/api/unsubscribe{query}").status_code == 200
+    stop = link_form(sent[0][1], "unsubscribe")
+    tampered = {**stop, "sig": stop["sig"][:-1] + ("1" if stop["sig"][-1] == "0" else "0")}
+    assert api.post("/api/email/unsubscribe", data=tampered).status_code == 400
+    assert api.get("/api/email/unsubscribe", params=stop).status_code == 200
+    assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
+    assert api.post("/api/email/unsubscribe", data=stop).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
