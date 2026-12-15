@@ -8,8 +8,7 @@ import { Flap } from "../components/Concourse";
 export const authStyles = `
   .auth-page { min-height: calc(100vh - 64px); display: flex; align-items: flex-start; justify-content: center; padding: 56px 16px 64px; }
   .auth-form-container { width: 100%; max-width: 460px; background: var(--cc-panel); border: 1px solid var(--cc-line); border-radius: 10px; overflow: hidden; animation: cc-rise 0.4s cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .auth-band { margin: 0; font-size: 30px; line-height: 1.1; background: var(--cc-board); padding: 16px 22px 18px; border-bottom: 6px solid var(--cc-steel); }
-  .auth-band small { display: block; font: 600 12.5px/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-board-amber); margin-bottom: 10px; }
+  .auth-band { margin: 0; font-size: 30px; line-height: 1.1; background: var(--cc-board); padding: 18px 22px; border-bottom: 6px solid var(--cc-steel); }
   .auth-band .flap { display: block; font: 700 30px/1.1 var(--cc-cond); letter-spacing: 0.04em; color: var(--cc-letter); text-transform: uppercase; }
   .auth-form-wrapper { padding: 24px 28px 28px; }
   .form-header { margin-bottom: 20px; }
@@ -95,7 +94,7 @@ const Login = () => {
   return (
     <div className="auth-page">
         <div className="auth-form-container">
-          <h1 className="auth-band"><small>IntelliHire</small><Flap value="Sign in" from="" /></h1>
+          <h1 className="auth-band"><Flap value="Sign in" from="" /></h1>
           <div className="auth-form-wrapper">
             <div className="form-header">
               <p>Enter your credentials to access your account</p>

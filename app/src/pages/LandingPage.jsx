@@ -32,7 +32,6 @@ const css = `
   .lp-steps-board .t { font: 700 21px/1.1 var(--cc-cond); letter-spacing: 0.03em; text-transform: uppercase; color: var(--cc-letter); }
   .lp-steps-board .d { font-size: 15px; line-height: 1.55; color: var(--cc-letter-dim); }
   .lp-cta { background: var(--cc-board); border-radius: 10px; padding: 48px 40px; box-shadow: 0 0 0 8px var(--cc-steel); margin: 8px; }
-  .lp-cta small { display: block; font: 600 13px/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-board-amber); margin-bottom: 16px; }
   .lp-cta h2 { font: 700 clamp(2rem, 4vw, 3rem)/1.05 var(--cc-cond); text-transform: uppercase; letter-spacing: 0.02em; color: var(--cc-letter); margin: 0 0 12px; }
   .lp-cta p { font-size: 16px; color: var(--cc-letter-dim); max-width: 34em; margin: 0 0 26px; }
   .lp-cta a { display: inline-flex; align-items: center; gap: 8px; background: var(--cc-letter); color: #121212; border-radius: 6px; padding: 12px 22px; font-weight: 600; text-decoration: none; transition: background-color 0.15s ease; }
@@ -149,16 +148,15 @@ function Chip({ p, rotX, i, label, hit }) {
 
 function StepCaption({ p, i, step }) {
   const a = i / 3, b = (i + 1) / 3;
-  // opacity, not colour, so the caption works in both themes
-  const opacity = useTransform(p, [a - 0.04, a, b, b + 0.04], [0.5, 1, 1, 0.5]);
+  // only the bar marks the active step: dimming the text would drop it below 4.5:1
   const bar = useTransform(p, [a - 0.04, a, b, b + 0.04], [0.18, 1, 1, 0.18]);
   return (
     <li style={{ display:"flex", gap:14 }}>
       <motion.span style={{ width:3, flexShrink:0, borderRadius:2, background:"var(--cc-amber)", opacity:bar }}/>
-      <motion.div style={{ opacity }}>
+      <div>
         <h3 style={{ fontSize:18, fontWeight:700, margin:0, color:"var(--cc-ink)" }}>{step.t}</h3>
         <p style={{ fontSize:15, lineHeight:1.6, margin:"4px 0 0", color:"var(--cc-ink-2)" }}>{step.d}</p>
-      </motion.div>
+      </div>
     </li>
   );
 }
@@ -325,7 +323,6 @@ export default function LandingPage() {
 
       <section className="lp-wrap" style={{ paddingBottom: 72 }}>
         <motion.div className="lp-cta" {...rise} transition={{ duration: 0.55, ease }}>
-          <small>Next departure</small>
           <h2>Ready to transform your hiring?</h2>
           <p>Post a job or upload a resume and see ranked, explained matches in minutes.</p>
           <Link to="/register">Get started free →</Link>

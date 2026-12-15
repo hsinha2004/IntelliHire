@@ -125,7 +125,6 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
           border: isSelected ? "none" : "1px solid rgba(var(--cc-fg-rgb),0.12)",
           background: isSelected ? "var(--primary-ink)" : "var(--cc-panel)",
           color: isSelected ? "var(--text-inverse)" : "rgba(var(--cc-fg-rgb),0.6)",
-          boxShadow: isSelected ? "0 2px 8px rgba(0,0,0,0.3)" : "none",
           transition: "all 0.2s ease", fontFamily: "inherit", whiteSpace: "nowrap"
         }}
       >
@@ -183,14 +182,13 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
           <motion.button
             onClick={() => runAnalysis(selectedJobId)}
             disabled={loading}
-            whileHover={!loading ? { scale: 1.01, boxShadow: "0 6px 24px rgba(0,0,0,0.4)" } : {}}
+            whileHover={!loading ? { scale: 1.01 } : {}}
             whileTap={!loading ? { scale: 0.98 } : {}}
             transition={springs?.snappy}
             style={{
               background: loading ? "var(--cc-ink-2)" : "var(--primary-ink)",
               color: "var(--text-inverse)", border: "none", borderRadius: 10, padding: "13px 24px", fontSize: 15, fontWeight: 600,
               cursor: loading ? "not-allowed" : "pointer", width: "100%",
-              boxShadow: loading ? "none" : "0 4px 16px rgba(0,0,0,0.3)",
               transition: "all 0.2s ease", fontFamily: "inherit", letterSpacing: "0.01em"
             }}
           >
@@ -279,7 +277,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
                   <div style={{ background: "rgba(var(--cc-fg-rgb),0.07)", border: "1px solid rgba(var(--cc-fg-rgb),0.2)", color: "var(--primary-ink)", padding: "5px 12px", borderRadius: 9999, fontSize: 12, fontWeight: 600 }}>
                     <Sparkles size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />Strongest: {data.strongest_section}
                   </div>
-                  <div style={{ background: "rgba(142,147,153,0.1)", border: "1px solid rgba(142,147,153,0.25)", color: "var(--lilac-dark)", padding: "5px 12px", borderRadius: 9999, fontSize: 12, fontWeight: 600 }}>
+                  <div style={{ background: "var(--lilac-bg)", border: "1px solid rgba(142,147,153,0.35)", color: "var(--lilac-dark)", padding: "5px 12px", borderRadius: 9999, fontSize: 12, fontWeight: 600 }}>
                     <ArrowDown size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />Weakest: {data.weakest_section}
                   </div>
                 </div>
@@ -401,12 +399,12 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
                               <div style={{ display: "flex", flexDirection: "column" }}>
                                 {s.bullet_rewrites.map((br, idx) => (
                                   <div key={idx} style={{ paddingBottom: 16, borderBottom: idx !== s.bullet_rewrites.length - 1 ? "1px solid rgba(var(--cc-fg-rgb),0.05)" : "none", marginBottom: idx !== s.bullet_rewrites.length - 1 ? 16 : 0 }}>
-                                    <div style={{ background: "rgba(239,68,68,0.05)", border: "1px solid rgba(185,28,28,0.18)", borderRadius: 8, padding: "10px 14px" }}>
+                                    <div style={{ background: "var(--cc-tint-red)", border: "1px solid rgba(179,38,30,0.35)", borderRadius: 8, padding: "10px 14px" }}>
                                       <span style={{ fontSize: 11, fontWeight: 700, color: "var(--cc-red)", display: "block", marginBottom: 4, letterSpacing: "0.04em" }}>BEFORE</span>
                                       <p style={{ margin: 0, fontSize: 13, color: "rgba(var(--cc-fg-rgb),0.65)", lineHeight: 1.5 }}>{br.original}</p>
                                     </div>
                                     <div style={{ display: "flex", justifyContent: "center", color: "rgba(var(--cc-fg-rgb),0.6)", margin: "6px auto" }}><ArrowDown size={16} /></div>
-                                    <div style={{ background: "rgba(34,197,94,0.05)", border: "1px solid rgba(21,128,61,0.2)", borderRadius: 8, padding: "10px 14px" }}>
+                                    <div style={{ background: "var(--cc-tint-green)", border: "1px solid rgba(30,107,52,0.35)", borderRadius: 8, padding: "10px 14px" }}>
                                       <span style={{ fontSize: 11, fontWeight: 700, color: "var(--cc-green-ink)", display: "block", marginBottom: 4, letterSpacing: "0.04em" }}>AFTER</span>
                                       <p style={{ margin: 0, fontSize: 13, color: "rgba(var(--cc-fg-rgb),0.8)", lineHeight: 1.5 }}>{br.rewritten}</p>
                                     </div>

@@ -190,3 +190,6 @@ Small, firm radii: 2px for flap cells, 5px for board buttons, 6–8px for contro
 - Don't hard-code a light-surface colour (`white`, `#fff`, `rgba(0,0,0,…)` text). Use a token, or dark mode breaks.
 - Don't add decorative loops (floating icons, pulsing glows). Motion answers something that happened: a tab changed, data arrived, a value updated.
 - Don't animate layout properties (width, height, top); use transform and opacity.
+- Don't put a small label (kicker) above a heading; the heading stands alone.
+- Don't fade text to show "inactive": at 50% opacity muted text drops below 4.5:1. Mark state with a bar, weight or tint.
+- Don't style a component's insides with a descendant selector (`.cc-figure span` also hit `Flap`'s spans); use `>`.

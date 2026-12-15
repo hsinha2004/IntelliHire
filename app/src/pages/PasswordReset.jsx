@@ -8,7 +8,7 @@ import { Flap } from "../components/Concourse";
 const AuthCard = ({ title, subtitle, error, children }) => (
   <div className="auth-page">
       <div className="auth-form-container">
-        <h1 className="auth-band"><small>IntelliHire</small><Flap value={title} from="" /></h1>
+        <h1 className="auth-band"><Flap value={title} from="" /></h1>
         <div className="auth-form-wrapper">
           <div className="form-header">
             <p>{subtitle}</p>
@@ -55,7 +55,7 @@ export const ForgotPassword = () => {
   return (
     <AuthCard title="Reset password" subtitle="We'll email you a link to choose a new password" error={error}>
       {sent ? (
-        <div className="error-message" role="status" style={{ color: "var(--success)", background: "rgba(22,163,74,0.06)", borderColor: "rgba(22,163,74,0.2)" }}>
+        <div className="error-message" role="status" style={{ color: "var(--cc-green-ink)", background: "var(--cc-tint-green)", borderColor: "rgba(30, 107, 52, 0.35)" }}>
           <CheckCircle2 size={18} />
           <span>{sent} The link works for one hour.</span>
         </div>
