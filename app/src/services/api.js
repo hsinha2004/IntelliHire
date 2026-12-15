@@ -105,6 +105,7 @@ export const resumeAPI = {
   getPdf: (resumeId) => api.get(`/resumes/${resumeId}/pdf`, { responseType: "blob" }),
   
   getFeedback: (resumeId, data) => api.post(`/resumes/${resumeId}/feedback`, data),
+  getSkillGaps: (resumeId, jobDescription) => api.post(`/resumes/${resumeId}/skill-gaps`, { job_description: jobDescription }),
 };
 
 // Jobs API

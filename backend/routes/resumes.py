@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core import (UPLOAD_DIR, ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
 from nlp import nlp_pipeline
-from routes.applications import BulletRewrite
+from routes.applications import BulletRewrite, score_against
 
 router = APIRouter()
 
@@ -213,13 +213,10 @@ def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)
     own_resume(resume_id, user)
     if not jobs_collection.find_one({"_id": oid(job_id)}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Job not found")
-    resumes_collection.update_one(
-        {"_id": oid(resume_id)},
-        {
-            "$addToSet": {"applied_jobs": job_id},
-            "$set": {f"application_status.{job_id}": "pending"}
-        }
-    )
+    resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id}})
+    # Only a first application starts as pending, so withdrawing and re-applying keeps the recruiter's decision.
+    resumes_collection.update_one({"_id": oid(resume_id), f"application_status.{job_id}": {"$exists": False}},
+                                  {"$set": {f"application_status.{job_id}": "pending"}})
     return {"message": "Successfully applied to job", "applied": True}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")
@@ -252,6 +249,15 @@ def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="PDF file not found on server")
     return FileResponse(file_path, media_type="application/pdf", filename=resume.get("filename", "resume.pdf"))
+
+class SkillGapsRequest(BaseModel):
+    job_description: str = Field(min_length=1, max_length=20000)
+
+@router.post("/resumes/{resume_id}/skill-gaps")
+def skill_gaps(resume_id: str, body: SkillGapsRequest, user: dict = Depends(current_user)):
+    """Skills a pasted job asks for that the resume lacks. Local matching, so it is instant and costs no AI call."""
+    match = score_against(own_resume(resume_id, user), "", body.job_description)
+    return {"missing_skills": match["missing_skills"] if match else []}
 
 @router.post("/resumes/{resume_id}/feedback", response_model=ResumeFeedbackResponse)
 def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict = Depends(current_user)):
