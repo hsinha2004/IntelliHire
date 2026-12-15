@@ -135,6 +135,17 @@ def remove_resumes(query: dict):
 def latest_resume(user_id: str) -> Optional[dict]:
     return resumes_collection.find_one({"user_id": user_id}, sort=[("created_at", -1)])
 
+def scoring_resume(user: dict) -> Optional[dict]:
+    """Latest resume for match scores, with skills the user marked as learned counted as theirs."""
+    resume = latest_resume(user["id"])
+    if resume and user.get("learned_skills"):
+        resume["skills"] = sorted(set(resume.get("skills", [])) | set(user["learned_skills"]))
+    return resume
+
+def sign(purpose: str, value: str) -> str:
+    """HMAC for links that act without a login, such as unsubscribe."""
+    return hmac.new(SECRET_KEY, f"{purpose}:{value}".encode(), hashlib.sha256).hexdigest()
+
 # ============== AI ==============
 
 AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Weekly job email to opted-in candidates. Runs inside the backend container so the loaded model is reused.
+# Installed in root's crontab:  30 3 * * 1 /home/ubuntu/IntelliHire/ops/weekly-email.sh >> /home/ubuntu/backups/weekly-email.log 2>&1
+set -eu
+cd "$(dirname "$0")/.."
+docker compose exec -T backend python -c "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:8001/api/internal/weekly-digest', method='POST'), timeout=3000).read().decode())" \
+  | sed "s/^/$(date -Is) /"

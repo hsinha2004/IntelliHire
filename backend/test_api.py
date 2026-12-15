@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import core  # noqa: E402
 import main  # noqa: E402
-from routes import applications, auth  # noqa: E402
+from routes import applications, auth, digest, learning  # noqa: E402
 
 api = TestClient(main.app)
 JOB = ("We are hiring a backend engineer to build Python APIs with Docker and PostgreSQL on AWS. "
@@ -154,3 +154,77 @@ def test_password_reset_signs_out_old_sessions(monkeypatch):
     assert api.post("/api/auth/reset-password", json={"token": token, "password": "again999"}).status_code == 400  # single use
     login = api.post("/api/auth/login", data={"username": "d@test.dev", "password": "newpass99"})
     assert login.status_code == 200
+
+
+def test_mock_interview(monkeypatch):
+    me = register("int@test.dev")
+    upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
+    app = api.post("/api/applications", headers=me, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()
+
+    plan = applications.InterviewPlan(questions=[{"question": f"Q{i}?", "focus": "python"} for i in range(5)])
+    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: plan)
+    r = api.post(f"/api/applications/{app['id']}/interview", headers=me)
+    assert r.status_code == 200 and len(r.json()["questions"]) == 5
+
+    fb = applications.AnswerFeedback(score=7, strengths=["clear"], improvements=["add a metric"], sample_answer="...")
+    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: fb)
+    r = api.post(f"/api/applications/{app['id']}/interview/1/answer", headers=me, json={"answer": "I built an API."})
+    assert r.json()["feedback"]["score"] == 7
+    assert api.post(f"/api/applications/{app['id']}/interview/9/answer", headers=me, json={"answer": "x"}).status_code == 404
+
+    saved = api.get(f"/api/applications/{app['id']}", headers=me).json()["interview"]["questions"][1]
+    assert saved["answer"] == "I built an API." and saved["feedback"]["score"] == 7
+    assert "interview" not in api.get("/api/applications", headers=me).json()[0]  # list stays light
+
+
+def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
+    me = register("learn@test.dev")
+    upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
+    app = api.post("/api/applications", headers=me, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()
+
+    skills = {s["skill"]: s for s in api.get("/api/learning-plan", headers=me).json()["skills"]}
+    assert skills["postgresql"]["jobs"] == 1 and not skills["postgresql"]["learned"]
+
+    calls = []
+    plan = learning.SkillPlan(why="w", steps=["a", "b"], resources=[{"title": "PostgreSQL official tutorial", "kind": "docs"}],
+                              project={"title": "p", "description": "d"})
+    monkeypatch.setattr(learning, "groq_json", lambda *a, **k: calls.append(1) or plan)
+    assert api.post("/api/learning-plan/plan", headers=me, json={"skill": "PostgreSQL"}).json()["why"] == "w"
+    api.post("/api/learning-plan/plan", headers=me, json={"skill": "postgresql"})
+    assert len(calls) == 1  # cached for everyone after the first call
+
+    r = api.put("/api/learning-plan/learned", headers=me, json={"skill": "postgresql", "learned": True})
+    assert r.json() == {"learned": True, "rescored": 1}
+    after = api.get(f"/api/applications/{app['id']}", headers=me).json()
+    assert after["score_history"][-1]["score"] > after["score_history"][0]["score"]
+    assert "postgresql" not in after["match"]["missing_skills"]
+    skills = {s["skill"]: s for s in api.get("/api/learning-plan", headers=me).json()["skills"]}
+    assert skills["postgresql"]["learned"] and skills["postgresql"]["plan"]["why"] == "w"
+
+
+def test_weekly_digest(monkeypatch):
+    me = register("digest@test.dev")
+    upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
+    assert api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True}).json()["weekly_email"] is True
+
+    assert api.post("/api/internal/weekly-digest").status_code == 404  # outsiders cannot trigger emails
+    monkeypatch.setattr(digest, "LOCAL_HOSTS", {"testclient"})
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    sent = []
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, body)))
+
+    async def jobs(skills, location="in"):
+        return [{"title": "Python Developer", "company": "Acme", "location": "Remote", "salary": "", "source": "x",
+                 "url": "https://jobs.example/1", "description": "Python developer building Docker services on AWS."}]
+    monkeypatch.setattr(digest, "fetch_live_jobs", jobs)
+
+    assert api.post("/api/internal/weekly-digest").json() == {"sent": 1, "failed": 0}
+    assert sent[0][0] == "digest@test.dev" and "https://jobs.example/1" in sent[0][1]
+    assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # the same job is not sent twice
+
+    link = sent[0][1].split("Stop these emails: ")[1].strip()
+    query = link.split("/api/unsubscribe")[1]
+    tampered = query[:-1] + ("1" if query[-1] == "0" else "0")
+    assert api.get(f"/api/unsubscribe{tampered}").status_code == 400
+    assert api.get(f"/api/unsubscribe{query}").status_code == 200
+    assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False

@@ -1,0 +1,134 @@
+import React, { useEffect, useState } from "react";
+import { BookOpen, CheckCircle2, ExternalLink, Hammer } from "lucide-react";
+import { learningAPI } from "../services/api";
+
+const detail = (err, fallback) => (typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback);
+// The AI names resources but never writes URLs (it invents them), so each name opens a web search.
+const searchUrl = (title) => `https://duckduckgo.com/?q=${encodeURIComponent(title)}`;
+
+function SkillCard({ item, source, onChange, onNotice }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const togglePlan = async () => {
+    if (open || item.plan) return setOpen(!open);
+    setLoading(true);
+    try {
+      const res = await learningAPI.plan(item.skill);
+      onChange({ ...item, plan: res.data });
+      setOpen(true);
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't make a plan right now. Try again in a moment.") });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggleLearned = async () => {
+    setSaving(true);
+    try {
+      const res = await learningAPI.setLearned(item.skill, !item.learned);
+      onChange({ ...item, learned: res.data.learned });
+      onNotice({
+        type: "success",
+        text: res.data.learned
+          ? `Counted "${item.skill}" in your match scores (${res.data.rescored} job${res.data.rescored === 1 ? "" : "s"} updated). Add it to your resume too.`
+          : `"${item.skill}" is no longer counted in your scores.`,
+      });
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't save that. Try again.") });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const plan = item.plan;
+  return (
+    <article className={`lrn-skill${item.learned ? " learned" : ""}`}>
+      <div className="lrn-skill-head">
+        <div>
+          <h3>{item.skill}</h3>
+          <p className="lrn-muted">
+            {item.jobs > 0 ? `Wanted by ${item.jobs} of your tracked jobs`
+              : item.learned ? "Marked as learned" : source === "resume" ? "Suggested from your resume" : "No longer missing"}
+          </p>
+        </div>
+        <div className="lrn-actions">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={togglePlan} disabled={loading} aria-expanded={open}>
+            <BookOpen size={14} /> {loading ? "Making plan…" : open ? "Hide plan" : "Study plan"}
+          </button>
+          <button type="button" className={`btn btn-sm ${item.learned ? "btn-success" : "btn-ghost"}`} onClick={toggleLearned}
+            disabled={saving} aria-pressed={item.learned}>
+            <CheckCircle2 size={14} /> {item.learned ? "Learned" : "Mark as learned"}
+          </button>
+        </div>
+      </div>
+      {open && plan && (
+        <div className="lrn-plan">
+          <p>{plan.why}</p>
+          <h4>Steps</h4>
+          <ol>{plan.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+          <h4>Free resources</h4>
+          <ul className="lrn-resources">
+            {plan.resources.map((r, i) => (
+              <li key={i}>
+                <a href={searchUrl(r.title)} target="_blank" rel="noreferrer">{r.title} <ExternalLink size={12} /></a>
+                <span className="lrn-kind">{r.kind}</span>
+              </li>
+            ))}
+          </ul>
+          <h4><Hammer size={14} /> Weekend project: {plan.project.title}</h4>
+          <p>{plan.project.description}</p>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export default function LearningPlan({ onNotice }) {
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    learningAPI.get().then(
+      (res) => setData(res.data),
+      (err) => { setData({ skills: [] }); onNotice({ type: "error", text: detail(err, "Couldn't load your learning plan.") }); },
+    );
+  }, []);
+
+  if (!data) return <div className="spinner" style={{ margin: "3rem auto" }} />;
+  const replace = (item) => setData((d) => ({ ...d, skills: d.skills.map((s) => (s.skill === item.skill ? item : s)) }));
+
+  return (
+    <div className="lrn">
+      <h2>Learning plan</h2>
+      <p className="lrn-muted" style={{ marginBottom: "1.5rem" }}>
+        {data.source === "tracker"
+          ? "The skills your tracked jobs ask for that your resume doesn't show, most wanted first."
+          : "Skills worth adding next. Track a few jobs to see exactly what your target roles want."}
+        {" "}Mark a skill as learned to count it in your match scores.
+      </p>
+      {data.skills.length === 0
+        ? <p className="lrn-muted">Nothing missing yet. Upload a resume and save some jobs to your tracker.</p>
+        : data.skills.map((item) => <SkillCard key={item.skill} item={item} source={data.source} onChange={replace} onNotice={onNotice} />)}
+
+      <style>{`
+        .lrn h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 0.25rem; }
+        .lrn-muted { color: var(--text-muted); font-size: 0.8125rem; margin: 0; }
+        .lrn-skill { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: var(--radius-lg); padding: 1rem 1.25rem; margin-bottom: 0.75rem; }
+        .lrn-skill.learned { border-color: rgba(22, 163, 74, 0.35); }
+        .lrn-skill-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+        .lrn-skill h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.125rem; }
+        .lrn-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+        .lrn-plan { border-top: 1px solid var(--border-primary); margin-top: 1rem; padding-top: 1rem; font-size: 0.875rem; line-height: 1.6; }
+        .lrn-plan p { margin: 0 0 0.5rem; }
+        .lrn-plan h4 { font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.375rem; display: flex; align-items: center; gap: 0.375rem; }
+        .lrn-plan ol { padding-left: 1.25rem; margin: 0; }
+        .lrn-resources { list-style: none; padding: 0; margin: 0; }
+        .lrn-resources li { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
+        .lrn-resources a { color: var(--primary-ink); font-weight: 500; display: inline-flex; align-items: center; gap: 0.25rem; }
+        .lrn-kind { font-size: 0.6875rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+      `}</style>
+    </div>
+  );
+}

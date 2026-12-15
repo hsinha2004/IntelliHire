@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save } from "lucide-react";
+import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
 import { applicationsAPI } from "../services/api";
 import { MatchRing } from "./MatchRing";
 
@@ -47,6 +47,86 @@ function CopyButton({ text, label, onNotice }) {
       )}>
       <Copy size={14} /> Copy
     </button>
+  );
+}
+
+/** Text practice interview: AI questions from the job and the candidate's gaps, feedback per answer. */
+function InterviewSection({ app, setApp, dirty, onNotice }) {
+  const [starting, setStarting] = useState(false);
+  const [drafts, setDrafts] = useState({});
+  const [busyIndex, setBusyIndex] = useState(null);
+  const questions = app.interview?.questions || [];
+
+  const start = async () => {
+    setStarting(true);
+    try {
+      const res = await applicationsAPI.startInterview(app.id);
+      setApp((a) => ({ ...a, interview: res.data }));
+      setDrafts({});
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't start the interview. Try again in a moment.") });
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const answer = async (i) => {
+    setBusyIndex(i);
+    try {
+      const res = await applicationsAPI.answerInterview(app.id, i, drafts[i]);
+      setApp((a) => {
+        const qs = [...a.interview.questions];
+        qs[i] = { ...qs[i], ...res.data };
+        return { ...a, interview: { ...a.interview, questions: qs } };
+      });
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't get feedback. Try again in a moment.") });
+    } finally {
+      setBusyIndex(null);
+    }
+  };
+
+  const answered = questions.filter((q) => q.feedback);
+  const avg = answered.length ? (answered.reduce((s, q) => s + q.feedback.score, 0) / answered.length).toFixed(1) : null;
+
+  return (
+    <section>
+      <div className="trk-row" style={{ justifyContent: "space-between" }}>
+        <h3>Practice interview{avg && <span className="trk-muted" style={{ fontWeight: 500 }}> · average {avg}/10</span>}</h3>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={start} disabled={starting || dirty}
+          title={dirty ? "Save your changes first" : undefined}>
+          <MessageSquare size={14} /> {starting ? "Writing questions…" : questions.length ? "New set of questions" : "Start practice"}
+        </button>
+      </div>
+      {!questions.length && <p className="trk-muted">Five questions built from this job and your skill gaps. Answer in writing and get feedback on each answer.</p>}
+      <ol className="trk-questions">
+        {questions.map((q, i) => (
+          <li key={i}>
+            <p className="trk-q">{q.question} <span className="skill-tag" style={{ fontSize: "0.6875rem", padding: "0.125rem 0.5rem" }}>{q.focus}</span></p>
+            {q.feedback ? (
+              <div className="trk-feedback">
+                <p className="trk-muted">Your answer: {q.answer}</p>
+                <p><strong>{q.feedback.score}/10</strong></p>
+                {q.feedback.strengths.length > 0 && <p><strong>Good:</strong> {q.feedback.strengths.join(" ")}</p>}
+                {q.feedback.improvements.length > 0 && <p><strong>Improve:</strong> {q.feedback.improvements.join(" ")}</p>}
+                <details><summary>Stronger answer</summary><p>{q.feedback.sample_answer}</p></details>
+              </div>
+            ) : (
+              <>
+                <label className="sr-only" htmlFor={`trk-ans-${i}`}>Your answer to question {i + 1}</label>
+                <textarea id={`trk-ans-${i}`} className="form-textarea" style={{ minHeight: 90 }} maxLength={4000}
+                  placeholder="Type your answer as you would say it…"
+                  value={drafts[i] || ""} onChange={(e) => setDrafts({ ...drafts, [i]: e.target.value })} />
+                <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: "0.5rem" }}
+                  disabled={!drafts[i]?.trim() || busyIndex !== null} onClick={() => answer(i)}>
+                  {busyIndex === i ? "Reviewing…" : "Get feedback"}
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -188,6 +268,8 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
                 </details>
               ))}
             </section>
+
+            <InterviewSection app={app} setApp={setApp} dirty={dirty} onNotice={onNotice} />
           </>
         )}
       </div>
@@ -379,6 +461,12 @@ export default function ApplicationTracker({ onNotice }) {
         .trk-bullets li { margin-bottom: 0.75rem; }
         .trk-bullets p { margin: 0; }
         .trk-old { color: var(--text-muted); text-decoration: line-through; }
+        .trk-questions { padding-left: 1.25rem; margin: 0.75rem 0 0; font-size: 0.875rem; line-height: 1.6; }
+        .trk-questions > li { margin-bottom: 1.25rem; }
+        .trk-q { font-weight: 600; margin: 0 0 0.5rem; }
+        .trk-feedback { background: var(--bg-secondary); border-radius: var(--radius-md); padding: 0.75rem 1rem; }
+        .trk-feedback p { margin: 0 0 0.375rem; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       `}</style>
     </div>
   );

@@ -34,6 +34,8 @@ import {
 } from "../lib/motion";
 import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI } from "../services/api";
 import ApplicationTracker from "../components/ApplicationTracker";
+import LearningPlan from "../components/LearningPlan";
+import WeeklyEmailToggle from "../components/WeeklyEmailToggle";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { FloatingHint } from "../components/FloatingHint";
 import { Notice } from "../components/Notice";
@@ -397,6 +399,7 @@ const CandidateDashboard = () => {
               { id: "live_jobs", label: "Live Jobs", disabled: !analysis },
               { id: "ai_feedback", label: "AI Feedback", disabled: false },
               { id: "tracker", label: "Tracker", disabled: false },
+              { id: "learn", label: "Learn", disabled: false },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1075,6 +1078,7 @@ const CandidateDashboard = () => {
               </div>
             ) : (
               <div className="live-jobs-container">
+                <WeeklyEmailToggle onNotice={setNotice} />
                 {renderSimulationBlock()}
                 <div className="filters-bar" style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', alignItems: 'flex-end', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '1.5rem' }}>
                   <div className="filter-group">
@@ -1217,6 +1221,12 @@ const CandidateDashboard = () => {
         {activeTab === "tracker" && (
           <motion.div key="tracker" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
             <ApplicationTracker onNotice={setNotice} />
+          </motion.div>
+        )}
+
+        {activeTab === "learn" && (
+          <motion.div key="learn" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
+            <LearningPlan onNotice={setNotice} />
           </motion.div>
         )}
 

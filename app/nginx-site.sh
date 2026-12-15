@@ -20,7 +20,11 @@ APP='
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
-    location ~ ^/api/(resumes/[^/]+/feedback|applications/[^/]+/tailor)$ {
+    # Only the server itself may trigger jobs such as the weekly email.
+    location /api/internal/ {
+        return 404;
+    }
+    location ~ ^/api/(resumes/[^/]+/feedback|applications/[^/]+/(tailor|interview|interview/[0-9]+/answer)|learning-plan/plan)$ {
         limit_req zone=ai burst=3 nodelay;
         proxy_pass http://backend:8001;
         proxy_set_header Host $host;

@@ -16,6 +16,9 @@ The interface is built with React and Framer Motion: staggered layout transition
 - **Live Job Matching**: Find internships and jobs matched to your profile using deep AI similarity scoring.
 - **Application Tracker**: A Saved → Applied → Interview → Offer → Rejected board. Save live jobs or paste any job; each gets a match score, and the score history is charted as you update your resume.
 - **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Groq). The last 5 versions are kept.
+- **Mock Interview**: Five AI questions per tracked job, built from the job and your skill gaps, with feedback and a stronger sample answer for each written answer.
+- **Learning Plan**: The skills your tracked jobs want most, each with a free study plan and a weekend project. "Mark as learned" counts the skill in your match scores.
+- **Weekly Job Email** (opt-in): every Monday, new live jobs ranked against your resume, with one-click unsubscribe.
 - **Password Reset by Email**: One-hour, single-use links; resetting signs out every other session.
 
 ### For Recruiters
@@ -50,7 +53,7 @@ intellihire/
 │   ├── main.py              # Wires the route modules under /api
 │   ├── core.py              # DB, auth, AI quota, Groq and email helpers
 │   ├── nlp.py               # Skill extraction and matching pipeline
-│   ├── routes/              # auth, resumes, jobs, live_jobs, applications
+│   ├── routes/              # auth, resumes, jobs, live_jobs, applications, learning, digest
 │   ├── backup.py            # Streams a DB + uploads backup as tar.gz
 │   ├── test_matching.py     # Scoring and auth tests
 │   ├── test_api.py          # Tracker, tailoring and password reset tests (needs MongoDB)
@@ -64,7 +67,7 @@ intellihire/
 │   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
 │   └── package.json
 ├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
-├── ops/                     # deploy.sh, backup.sh for the server
+├── ops/                     # deploy.sh, backup.sh, weekly-email.sh for the server
 ├── .github/workflows/       # CI on every push, uptime check every 30 min
 └── README.md
 ```
@@ -119,8 +122,9 @@ Or run the whole stack with Docker: `docker compose --profile local-db up --buil
 
 - **Deploy:** on the server, `~/IntelliHire/ops/deploy.sh` pulls `main`, rebuilds and restarts the containers.
 - **Backups:** `ops/backup.sh` writes `~/backups/intellihire-<date>.tar.gz` (MongoDB collections as BSON plus uploaded PDFs) and keeps the newest 7. Run it nightly from root's crontab: `30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh >> /home/ubuntu/backups/backup.log 2>&1`.
+- **Weekly email:** `ops/weekly-email.sh` asks the running backend to email opted-in candidates (it needs the `SMTP_*` settings). Root's crontab, Mondays 03:30 UTC: `30 3 * * 1 /home/ubuntu/IntelliHire/ops/weekly-email.sh >> /home/ubuntu/backups/weekly-email.log 2>&1`. The endpoint only answers requests from inside the container.
 - **Restore:** `tar xzf intellihire-<date>.tar.gz`, then `mongorestore --uri "$MONGO_URI" dump/` and copy `uploads/` into the backend's uploads volume.
-- **Rate limits:** nginx allows 10 auth requests/min, 6 AI requests/min and 10 API requests/s per IP; extra requests get HTTP 429.
+- **Rate limits:** nginx allows 10 auth requests/min, 6 AI requests/min (feedback, tailoring, interview, study plans) and 10 API requests/s per IP; extra requests get HTTP 429.
 - **Uptime:** the `uptime` GitHub workflow checks the site every 30 minutes and fails (emailing the repo owner) when it is down. GitHub pauses scheduled workflows after 60 days without commits.
 
 ## NLP Pipeline & Logic
