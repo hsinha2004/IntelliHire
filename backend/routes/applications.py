@@ -120,6 +120,9 @@ def get_application(app_id: str, user: dict = Depends(current_user)):
 def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if changes.get("url") and changes["url"] != app.get("url") and applications_collection.find_one(
+            {"user_id": user["id"], "url": changes["url"], "_id": {"$ne": app["_id"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="This job is already in your tracker")
     now = datetime.utcnow()
     update = {"$set": {**changes, "updated_at": now}}
     if changes.get("status") and changes["status"] != app["status"]:
