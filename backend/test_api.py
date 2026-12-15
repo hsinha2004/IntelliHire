@@ -284,8 +284,9 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
         ok: bool
 
     class Reply:
-        def __init__(self, body): self.body = body
-        def raise_for_status(self): pass
+        def __init__(self, body, status_code=200): self.body, self.status_code = body, status_code
+        def raise_for_status(self):
+            if self.status_code >= 400: raise RuntimeError(self.status_code)
         def json(self): return self.body
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")
@@ -296,6 +297,16 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     with pytest.raises(HTTPException) as e:
         core.ai_json("hi", Out)
     assert e.value.status_code == 502
+
+    # A momentary 503 "overloaded" is retried once; a second 503 gives up.
+    monkeypatch.setattr(core.time, "sleep", lambda s: None)
+    replies = [Reply({}, 503), Reply(answer)]
+    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: replies.pop(0))
+    assert core.ai_json("hi", Out).ok is True and replies == []
+    replies = [Reply({}, 503), Reply({}, 503), Reply(answer)]
+    with pytest.raises(HTTPException):
+        core.ai_json("hi", Out)
+    assert len(replies) == 1
 
 
 def test_live_jobs_drop_senior_roles_and_unsafe_links(monkeypatch):
