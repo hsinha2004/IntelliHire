@@ -94,11 +94,11 @@ Return this exact JSON schema:
       "section": "<Section name>",
       "score": <integer 0-100>,
       "issues": ["<issue as complete sentence>"],
-      "rewritten": "<fully rewritten section with active verbs and metrics>",
+      "rewritten": "<fully rewritten section with active verbs; metrics only from the resume, else [X] placeholders>",
       "bullet_rewrites": [
         {{
           "original": "<exact original bullet>",
-          "rewritten": "<improved bullet with action verb + result + metric>",
+          "rewritten": "<improved bullet: action verb + result + metric from the resume, or an [X] placeholder>",
           "reason": "<one sentence explaining improvement>"
         }}
       ]
@@ -117,6 +117,7 @@ Rules:
 - match_score and match_label: only when job given, else null
 - overall_score = weighted average of section scores
 - ats_tips: always 3-5 items
+- Never invent numbers, metrics, employers, tools or achievements the resume does not state. Where a metric would help but the resume has none, write a placeholder such as "[X]%" or "[N] users" for the candidate to fill in
 - Do NOT output markdown, code fences, or any text outside the JSON
 """
 
