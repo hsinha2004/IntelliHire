@@ -132,8 +132,8 @@ function Section2() {
   const scoreText = useTransform(score, v => `${Math.round(v)}%`);
 
   return (
-    <section ref={ref} className="lp-scene" style={{ position:"relative", height:"300vh" }}>
-      <div style={{ position:"sticky", top:72, height:"calc(100vh - 72px)", display:"flex", alignItems:"center" }}>
+    <section ref={ref} className="lp-scene" style={{ position:"relative", height: reduce ? "auto" : "300vh" }}>
+      <div style={{ position: reduce ? "relative" : "sticky", top:72, height: reduce ? "auto" : "calc(100vh - 72px)", padding: reduce ? "48px 0" : 0, display:"flex", alignItems:"center" }}>
         <div className="lp-scene-grid" style={{ maxWidth:1200, width:"100%", margin:"0 auto", padding:"0 40px", display:"grid", gridTemplateColumns:"minmax(260px, 360px) 1fr", gap:48, alignItems:"center" }}>
 
           <div className="lp-scene-copy">
@@ -303,7 +303,7 @@ export default function LandingPage() {
               whileHover={{y:-4,boxShadow:"0 12px 40px rgba(0,0,0,0.1)"}}
               style={{background:"rgba(255,255,255,0.72)",backdropFilter:"blur(16px)",border:"1px solid rgba(255,255,255,0.5)",boxShadow:"0 8px 32px rgba(0,0,0,0.08)",padding:"24px 20px",borderRadius:14,cursor:"default",transition:"box-shadow 0.3s"}}>
               <h3 style={{fontSize:15,fontWeight:700,color:"#111",margin:"0 0 6px"}}>{f.t}</h3>
-              <p style={{fontSize:12,color:"#666",lineHeight:1.6,margin:0}}>{f.d}</p>
+              <p style={{fontSize:14,color:"#5c5c5c",lineHeight:1.6,margin:0}}>{f.d}</p>
             </motion.div>
           ))}
         </div>
@@ -322,7 +322,7 @@ export default function LandingPage() {
               style={{background:"rgba(255,255,255,0.72)",backdropFilter:"blur(16px)",border:"1px solid rgba(255,255,255,0.5)",boxShadow:"0 8px 32px rgba(0,0,0,0.08)",padding:"28px 20px",borderRadius:14,textAlign:"center"}}>
               <span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:44,height:44,borderRadius:10,background:"#1a1a1a",color:"#fff",fontSize:15,fontWeight:700,marginBottom:14}}>{s.n}</span>
               <h3 style={{fontSize:15,fontWeight:700,color:"#111",margin:"0 0 6px"}}>{s.t}</h3>
-              <p style={{fontSize:12,color:"#666",lineHeight:1.6,margin:0}}>{s.d}</p>
+              <p style={{fontSize:14,color:"#5c5c5c",lineHeight:1.6,margin:0}}>{s.d}</p>
             </motion.div>
           ))}
         </div>
@@ -340,11 +340,8 @@ export default function LandingPage() {
 
       {/* ════ FOOTER ════ */}
       <footer className="lp-section" style={{maxWidth:1200,margin:"0 auto",padding:"32px 40px 24px",position:"relative",zIndex:10,borderTop:"1px solid rgba(0,0,0,0.06)"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:24,marginBottom:24}}>
-          <div><span style={{fontSize:15,fontWeight:700,color:"#111"}}>IntelliHire</span><p style={{fontSize:12,color:"#4f4f4f",maxWidth:220,margin:"6px 0 0"}}>AI-powered recruitment platform for modern hiring teams.</p></div>
-          <div style={{display:"flex",gap:40}}>
-            {[{h:"Product",l:["Features","Pricing"]},{h:"Company",l:["About","Contact"]}].map((c,i)=>(<div key={i}><h4 style={{fontSize:11,fontWeight:600,color:"#111",margin:"0 0 6px"}}>{c.h}</h4>{c.l.map((x,j)=><a key={j} href="/" style={{display:"block",fontSize:12,color:"#4f4f4f",textDecoration:"none",marginBottom:3}}>{x}</a>)}</div>))}
-          </div>
+        <div style={{marginBottom:24}}>
+          <span style={{fontSize:15,fontWeight:700,color:"#111"}}>IntelliHire</span><p style={{fontSize:13,color:"#4f4f4f",maxWidth:260,margin:"6px 0 0"}}>AI-powered recruitment platform for modern hiring teams.</p>
         </div>
         <p style={{fontSize:11,color:"#555",textAlign:"center",margin:0}}>© 2026 IntelliHire. All rights reserved.</p>
       </footer>

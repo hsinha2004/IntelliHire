@@ -962,9 +962,8 @@ const RecruiterDashboard = () => {
                         <div style={{ display: "flex", gap: "0.5rem" }}>
                           <button 
                             onClick={() => viewCv(candidate.resume_id)}
-                            style={{ display: "flex", alignItems: "center", gap: "0.4rem", padding: "0.4rem 0.8rem", borderRadius: "var(--radius-md)", background: "var(--bg-tertiary)", color: "var(--text-primary)", border: "1px solid var(--border-primary)", cursor: "pointer", transition: "all 0.2s" }}
-                            onMouseOver={e => e.currentTarget.style.background = "var(--bg-secondary)"}
-                            onMouseOut={e => e.currentTarget.style.background = "var(--bg-tertiary)"}
+                            style={{ display: "flex", alignItems: "center", gap: "0.4rem", padding: "0.4rem 0.8rem", borderRadius: "var(--radius-md)", color: "var(--text-primary)", border: "1px solid var(--border-primary)", cursor: "pointer", transition: "all 0.2s" }}
+                            className="view-cv-btn"
                           >
                             <FileText size={16} /> View CV
                           </button>
@@ -1534,6 +1533,9 @@ const RecruiterDashboard = () => {
         }
 
         /* Responsive */
+        .view-cv-btn { background: var(--bg-tertiary); }
+        .view-cv-btn:hover, .view-cv-btn:focus-visible { background: var(--bg-secondary); }
+
         @media (max-width: 1024px) {
           .stats-grid {
             grid-template-columns: repeat(2, 1fr);
