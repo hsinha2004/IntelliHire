@@ -14,7 +14,7 @@ from typing import Optional, Type, TypeVar
 from bson import ObjectId
 from dotenv import load_dotenv
 from fastapi import Depends, Header, HTTPException, UploadFile
-from groq import Groq
+import httpx
 from pydantic import BaseModel, ValidationError
 from pymongo import MongoClient
 
@@ -171,20 +171,23 @@ def ai_quota(user: dict):
         ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
         raise
 
-def groq_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
-    """Asks Groq for a JSON object and validates it against `model`; 502 when the answer is unusable."""
-    api_key = os.environ.get("GROQ_API_KEY")
+AI_MODEL = "gemini-3.5-flash"
+AI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{AI_MODEL}:generateContent"
+
+def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
+    """Asks Gemini for a JSON object and validates it against `model`; 502 when the answer is unusable."""
+    api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY is not set")
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not set")
     try:
-        completion = Groq(api_key=api_key).chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=temperature,
-            response_format={"type": "json_object"},
-        )
-        return model(**json.loads(completion.choices[0].message.content.strip()))
-    except (json.JSONDecodeError, ValidationError, TypeError) as e:
+        r = httpx.post(AI_URL, headers={"x-goog-api-key": api_key}, timeout=60, json={  # header, so the key never lands in URL logs
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
+        })
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return model(**json.loads(text.strip()))
+    except (json.JSONDecodeError, ValidationError, TypeError, KeyError, IndexError) as e:  # KeyError: answer blocked or empty
         print(f"AI response was malformed: {e}")
         raise HTTPException(status_code=502, detail="The AI returned an unusable answer, please try again")
     except Exception as e:

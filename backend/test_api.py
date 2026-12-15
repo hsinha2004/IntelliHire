@@ -93,7 +93,7 @@ def test_scoring_history_and_tailoring(monkeypatch):
     assert len(api.get(f"/api/applications/{app['id']}", headers=me).json()["score_history"]) == 2
 
     fake = applications.TailoredResume(summary="s", bullets=[], keywords_to_add=[], cover_letter="c")
-    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: fake)
+    monkeypatch.setattr(applications, "ai_json", lambda *a, **k: fake)
     monkeypatch.setattr(core, "AI_DAILY_LIMIT", 6)
     for _ in range(6):
         assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 200
@@ -104,11 +104,11 @@ def test_scoring_history_and_tailoring(monkeypatch):
     # A failed generation does not use up the quota.
     def broken(*a, **k):
         raise core.HTTPException(status_code=502, detail="down")
-    monkeypatch.setattr(applications, "groq_json", broken)
+    monkeypatch.setattr(applications, "ai_json", broken)
     monkeypatch.setattr(core, "AI_DAILY_LIMIT", 8)
     for _ in range(3):
         assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 502
-    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: fake)
+    monkeypatch.setattr(applications, "ai_json", lambda *a, **k: fake)
     assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 200
 
 
@@ -172,12 +172,12 @@ def test_mock_interview(monkeypatch):
     app = api.post("/api/applications", headers=me, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()
 
     plan = applications.InterviewPlan(questions=[{"question": f"Q{i}?", "focus": "python"} for i in range(5)])
-    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: plan)
+    monkeypatch.setattr(applications, "ai_json", lambda *a, **k: plan)
     r = api.post(f"/api/applications/{app['id']}/interview", headers=me)
     assert r.status_code == 200 and len(r.json()["questions"]) == 5
 
     fb = applications.AnswerFeedback(score=7, strengths=["clear"], improvements=["add a metric"], sample_answer="...")
-    monkeypatch.setattr(applications, "groq_json", lambda *a, **k: fb)
+    monkeypatch.setattr(applications, "ai_json", lambda *a, **k: fb)
     r = api.post(f"/api/applications/{app['id']}/interview/1/answer", headers=me, json={"answer": "I built an API."})
     assert r.json()["feedback"]["score"] == 7
     assert api.post(f"/api/applications/{app['id']}/interview/9/answer", headers=me, json={"answer": "x"}).status_code == 404
@@ -198,7 +198,7 @@ def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
     calls = []
     plan = learning.SkillPlan(why="w", steps=["a", "b"], resources=[{"title": "PostgreSQL official tutorial", "kind": "docs"}],
                               project={"title": "p", "description": "d"})
-    monkeypatch.setattr(learning, "groq_json", lambda *a, **k: calls.append(1) or plan)
+    monkeypatch.setattr(learning, "ai_json", lambda *a, **k: calls.append(1) or plan)
     assert api.post("/api/learning-plan/plan", headers=me, json={"skill": "PostgreSQL"}).json()["why"] == "w"
     api.post("/api/learning-plan/plan", headers=me, json={"skill": "postgresql"})
     assert len(calls) == 1  # cached for everyone after the first call
@@ -255,3 +255,25 @@ def test_weekly_digest(monkeypatch):
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
     assert api.post("/api/email/unsubscribe", data=stop).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
+
+
+def test_ai_json_reads_gemini_answer(monkeypatch):
+    from fastapi import HTTPException
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        ok: bool
+
+    class Reply:
+        def __init__(self, body): self.body = body
+        def raise_for_status(self): pass
+        def json(self): return self.body
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    answer = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply(answer))
+    assert core.ai_json("hi", Out).ok is True
+    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply({"candidates": [{"finishReason": "SAFETY"}]}))  # blocked: no content
+    with pytest.raises(HTTPException) as e:
+        core.ai_json("hi", Out)
+    assert e.value.status_code == 502
