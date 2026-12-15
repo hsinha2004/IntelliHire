@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
 import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { MatchRing } from "./MatchRing";
@@ -132,6 +132,7 @@ function InterviewSection({ app, setApp, dirty, onNotice }) {
 function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
   const [app, setApp] = useState(null);
   const [draft, setDraft] = useState({ notes: "", description: "" });
+  const modalRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [tailoring, setTailoring] = useState(false);
 
@@ -140,9 +141,20 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
       (res) => { setApp(res.data); setDraft({ notes: res.data.notes || "", description: res.data.description || "" }); },
       (err) => { onNotice({ type: "error", text: detail(err, "Couldn't open this job.") }); onClose(); },
     );
-    const onKey = (e) => e.key === "Escape" && onClose();
+    const opener = document.activeElement;
+    modalRef.current?.focus();
+    const onKey = (e) => {
+      if (e.key === "Escape") return onClose();
+      if (e.key !== "Tab" || !modalRef.current) return;
+      // keep Tab inside the dialog
+      const f = modalRef.current.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])');
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); opener?.focus?.(); };
   }, [id]);
 
   const save = async (changes) => {
@@ -187,7 +199,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
 
   return (
     <div className="trk-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="trk-modal" role="dialog" aria-modal="true" aria-labelledby="trk-modal-title">
+      <div className="trk-modal" role="dialog" aria-modal="true" aria-labelledby="trk-modal-title" tabIndex={-1} ref={modalRef}>
         {!app ? <div className="spinner" style={{ margin: "3rem auto" }} /> : (
           <>
             <div className="trk-modal-head">
@@ -448,6 +460,7 @@ export default function ApplicationTracker({ onNotice }) {
         .trk-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; }
         .trk-select { font: inherit; font-size: 0.75rem; padding: 0.25rem 0.375rem; border: 1px solid var(--border-secondary); border-radius: var(--radius-sm, 6px); background: var(--bg-card); color: var(--text-secondary); }
         .trk-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; justify-content: center; align-items: flex-start; padding: 5vh 1rem; z-index: 1050; overflow-y: auto; }
+        .trk-modal:focus { outline: none; }
         .trk-modal { background: var(--bg-card); border-radius: var(--radius-xl); width: min(720px, 100%); padding: 1.75rem; box-shadow: var(--shadow-lg); }
         .trk-modal-head { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
         .trk-modal-head h2 { font-size: 1.375rem; font-weight: 700; margin: 0 0 0.25rem; }

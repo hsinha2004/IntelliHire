@@ -60,6 +60,7 @@ const CandidateDashboard = () => {
   const [recommendations, setRecommendations] = useState([]);
   const [skillProfile, setSkillProfile] = useState(null);
   const [activeTab, setActiveTab] = useState("overview");
+  const [isDragging, setIsDragging] = useState(false);
   const [simulatedSkills, setSimulatedSkills] = useState([]);
   const [showSimulation, setShowSimulation] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
@@ -329,7 +330,7 @@ const CandidateDashboard = () => {
         <div className="simulation-header">
           <div>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Lightbulb size={20} color="#a855f7" />
+              <Lightbulb size={20} color="var(--lilac-dark)" aria-hidden="true" />
               What-If Skill Simulation
             </h3>
             <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem" }}>Toggle your learning gaps to dynamically boost your job match score</p>
@@ -356,9 +357,9 @@ const CandidateDashboard = () => {
                   type="checkbox"
                   checked={simulatedSkills.includes(skill)}
                   onChange={() => handleSkillSimulation(skill)}
-                  style={{ accentColor: "#a855f7", cursor: "pointer" }}
+                  style={{ accentColor: "var(--primary-ink)", cursor: "pointer" }}
                 />
-                <span style={{ fontSize: "0.875rem", fontWeight: 500, color: simulatedSkills.includes(skill) ? "#fff" : "var(--text-secondary)" }}>{skill}</span>
+                <span style={{ fontSize: "0.875rem", fontWeight: 500, color: simulatedSkills.includes(skill) ? "var(--primary-ink)" : "var(--text-secondary)" }}>{skill}</span>
               </label>
             ))}
           </div>
@@ -390,7 +391,7 @@ const CandidateDashboard = () => {
       <div className="container">
         {/* Tabs */}
         <LayoutGroup>
-          <div className="dashboard-tabs">
+          <div className="dashboard-tabs" role="tablist" aria-label="Dashboard sections">
             {[
               { id: "overview", label: "Overview", disabled: false },
               { id: "upload", label: "Upload Resume", disabled: false },
@@ -403,6 +404,8 @@ const CandidateDashboard = () => {
             ].map((tab) => (
               <button
                 key={tab.id}
+                role="tab"
+                aria-selected={activeTab === tab.id}
                 onClick={() => !tab.disabled && setActiveTab(tab.id)}
                 disabled={tab.disabled}
                 style={{
@@ -438,7 +441,7 @@ const CandidateDashboard = () => {
                     style={{
                       position: "absolute", bottom: -1, left: "10%",
                       width: "80%", height: "2px",
-                      background: "linear-gradient(90deg, #E8521A, #9b8ec4)",
+                      background: "var(--primary-ink)",
                       borderRadius: "2px", zIndex: 1,
                     }}
                     transition={{ type: "spring", damping: 30, stiffness: 350 }}
@@ -563,18 +566,24 @@ const CandidateDashboard = () => {
         {activeTab === "upload" && (
           <motion.div key="upload" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
             <div className="upload-section">
-              <div
-                className={`file-upload ${isUploading ? "uploading" : ""}`}
-                onClick={() =>
-                  !isUploading && document.getElementById("resume-input").click()
-                }
+              <label
+                htmlFor="resume-input"
+                className={`file-upload ${isUploading ? "uploading" : ""} ${isDragging ? "dragging" : ""}`}
+                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  if (!isUploading) handleFileUpload({ target: { files: e.dataTransfer.files } });
+                }}
+                style={{ display: "block" }}
               >
                 <input
                   type="file"
                   id="resume-input"
                   accept=".pdf"
                   onChange={handleFileUpload}
-                  style={{ display: "none" }}
+                  className="sr-only"
                   disabled={isUploading}
                 />
                 <div className="upload-icon">
@@ -587,7 +596,7 @@ const CandidateDashboard = () => {
                 <h3>{isUploading ? "Analyzing Resume..." : "Upload Your Resume"}</h3>
                 <p>Drag and drop your PDF resume here, or click to browse</p>
                 <span className="upload-hint">Supports PDF files up to 10MB</span>
-              </div>
+              </label>
 
               {uploadError && (
                 <div className="upload-error">
@@ -630,9 +639,9 @@ const CandidateDashboard = () => {
                           <button
                             onClick={() => handleDeleteResume(r.resume_id)}
                             disabled={isDeleting === r.resume_id}
-                            style={{ background: "transparent", border: "none", color: "var(--error)", cursor: isDeleting === r.resume_id ? "not-allowed" : "pointer", padding: "0.75rem", borderRadius: "var(--radius-md)", opacity: isDeleting === r.resume_id ? 0.5 : 1, transition: "background 0.2s" }}
-                            onMouseOver={e => !isDeleting && (e.currentTarget.style.background = "rgba(239, 68, 68, 0.15)")}
-                            onMouseOut={e => !isDeleting && (e.currentTarget.style.background = "transparent")}
+                            className="icon-btn-danger"
+                            aria-label="Delete resume"
+                            style={{ border: "none", color: "var(--error)", cursor: isDeleting === r.resume_id ? "not-allowed" : "pointer", padding: "0.75rem", borderRadius: "var(--radius-md)", opacity: isDeleting === r.resume_id ? 0.5 : 1, transition: "background 0.2s" }}
                             title="Delete Resume"
                           >
                             {isDeleting === r.resume_id ? <RefreshCw size={22} className="animate-spin" /> : <Trash2 size={22} />}
@@ -696,108 +705,30 @@ const CandidateDashboard = () => {
               </div>
 
               {/* Skill Strength */}
-              <div className="skills-card wide" style={{ 
-                background: 'var(--bg-card)', 
-                border: 'none', 
-                boxShadow: '0 10px 40px rgba(0,0,0,0.3)',
-                padding: '2rem'
-              }}>
-                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                  <BarChart3 size={24} color="var(--primary)" style={{ filter: 'drop-shadow(0 0 8px rgba(59,130,246,0.5))' }} />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700, letterSpacing: '0.5px' }}>Skill Strength Analysis</h3>
+              <div className="skills-card wide" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
+                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
+                  <BarChart3 size={24} color="var(--primary-ink)" aria-hidden="true" />
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Skill Strength Analysis</h3>
                 </div>
                 <div className="skill-bars" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                   {skillStrengthData.slice(0, 10).map((skill, index) => {
                     const isHigh = skill.strength > 80;
                     const isMed = skill.strength > 60;
-                    
-                    const barColor = isHigh 
-                      ? 'linear-gradient(90deg, #0f766e, #2dd4bf)' 
-                      : isMed 
-                        ? 'linear-gradient(90deg, #1e3a8a, #3b82f6)' 
-                        : 'linear-gradient(90deg, #4c1d95, #8b5cf6)';
-                        
-                    const glowColor = isHigh 
-                      ? 'rgba(45, 212, 191, 0.5)' 
-                      : isMed 
-                        ? 'rgba(59, 130, 246, 0.5)' 
-                        : 'rgba(139, 92, 246, 0.5)';
+                    const barColor = isHigh ? 'var(--success)' : isMed ? 'var(--primary)' : 'var(--lilac)';
 
                     return (
-                      <div key={index} className="premium-skill-bar" style={{
-                        background: 'transparent',
-                        padding: '0.75rem 0',
-                        borderRadius: '0',
-                        border: 'none',
-                        transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
-                      }}
-                      onMouseOver={(e) => {
-                        e.currentTarget.style.background = 'rgba(255,255,255,0.02)';
-                        e.currentTarget.style.transform = 'translateX(8px)';
-                      }}
-                      onMouseOut={(e) => {
-                        e.currentTarget.style.background = 'transparent';
-                        e.currentTarget.style.transform = 'translateX(0)';
-                      }}>
+                      <div key={index} className="premium-skill-bar" style={{ padding: '0.75rem 0' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', alignItems: 'center' }}>
-                          <span style={{ 
-                            fontWeight: '600', 
-                            color: 'var(--text-primary)',
-                            textTransform: 'uppercase',
-                            letterSpacing: '1.5px',
-                            fontSize: '0.85rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '12px'
-                          }}>
-                            <div style={{ 
-                              width: '8px', 
-                              height: '8px', 
-                              borderRadius: '50%',
-                              background: isHigh ? '#2dd4bf' : isMed ? '#3b82f6' : '#8b5cf6',
-                              boxShadow: `0 0 12px ${glowColor}`
-                            }}></div>
+                          <span style={{ fontWeight: 600, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: barColor }} />
                             {skill.name}
                           </span>
-                          <span style={{ 
-                            fontWeight: '700', 
-                            color: isHigh ? '#0f766e' : isMed ? '#1e3a8a' : '#4c1d95',
-                            fontSize: '1.1rem',
-                            fontFamily: 'monospace',
-                            letterSpacing: '1px'
-                          }}>
+                          <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '1.1rem', fontVariantNumeric: 'tabular-nums' }}>
                             {skill.strength}%
                           </span>
                         </div>
-                        
-                        <div style={{ 
-                          height: '8px', 
-                          background: 'rgba(0,0,0,0.5)', 
-                          borderRadius: '4px',
-                          overflow: 'hidden',
-                          boxShadow: 'inset 0 2px 5px rgba(0,0,0,0.8)',
-                          position: 'relative'
-                        }}>
-                          <div style={{ 
-                            width: `${skill.strength}%`, 
-                            height: '100%',
-                            background: barColor,
-                            borderRadius: '4px',
-                            boxShadow: `0 0 15px ${glowColor}`,
-                            position: 'relative',
-                            transition: 'width 1.5s cubic-bezier(0.22, 1, 0.36, 1)'
-                          }}>
-                            {/* Glowing leading edge */}
-                            <div style={{
-                              position: 'absolute',
-                              right: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: '30px',
-                              background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.9))',
-                              borderRadius: '0 4px 4px 0'
-                            }} />
-                          </div>
+                        <div style={{ height: 8, background: 'var(--bg-tertiary)', borderRadius: 4, overflow: 'hidden' }}>
+                          <div style={{ width: `${skill.strength}%`, height: '100%', background: barColor, borderRadius: 4, transition: 'width 1.5s cubic-bezier(0.22, 1, 0.36, 1)' }} />
                         </div>
                       </div>
                     );
@@ -806,64 +737,34 @@ const CandidateDashboard = () => {
               </div>
 
               {/* Skill Gaps */}
-              <div className="skills-card" style={{ 
-                background: 'var(--bg-card)', 
-                border: 'none', 
-                boxShadow: '0 10px 40px rgba(0,0,0,0.3)',
-                padding: '2rem'
-              }}>
-                <div className="card-header" style={{ marginBottom: '1rem', paddingBottom: '1rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                  <AlertCircle size={24} color="#f43f5e" style={{ filter: 'drop-shadow(0 0 8px rgba(244,63,94,0.5))' }} />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700, letterSpacing: '0.5px' }}>Skill Gaps based on Job Description</h3>
+              <div className="skills-card" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
+                <div className="card-header" style={{ marginBottom: '1rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
+                  <AlertCircle size={24} color="var(--error)" aria-hidden="true" />
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Skill Gaps based on Job Description</h3>
                 </div>
-                <p className="card-description" style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '1rem' }}>
+                <label htmlFor="target-jd" className="card-description" style={{ display: 'block', marginBottom: '1rem' }}>
                   Paste a target job description below to discover specific missing skills.
-                </p>
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
-                  <input 
-                    type="text" 
-                    placeholder="Paste job description or requirements here..." 
+                </label>
+                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+                  <input
+                    id="target-jd"
+                    type="text"
+                    className="form-input"
+                    placeholder="Paste job description or requirements here..."
                     value={targetJobDescription}
                     onChange={(e) => setTargetJobDescription(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleAnalyzeJobGaps();
                     }}
-                    style={{ flex: 1, padding: '0.75rem 1rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid rgba(255,255,255,0.1)', color: 'white', fontSize: '0.95rem' }}
+                    style={{ flex: '1 1 240px', width: 'auto' }}
                   />
-                  <button 
-                    onClick={handleAnalyzeJobGaps}
-                    disabled={isAnalyzingGaps}
-                    style={{ padding: '0.75rem 1.25rem', background: 'linear-gradient(90deg, #f43f5e, #e11d48)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, boxShadow: '0 4px 15px rgba(244, 63, 94, 0.3)', transition: 'all 0.2s', opacity: isAnalyzingGaps ? 0.7 : 1 }}
-                  >
+                  <button type="button" className="btn btn-primary" onClick={handleAnalyzeJobGaps} disabled={isAnalyzingGaps}>
                     {isAnalyzingGaps ? 'Analyzing...' : 'Analyze Gaps'}
                   </button>
                 </div>
                 <div className="skills-list" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                   {analysis.skill_gaps.map((gap, index) => (
-                    <span key={index} className="premium-gap-tag" style={{
-                      background: 'rgba(244, 63, 94, 0.1)',
-                      border: '1px solid rgba(244, 63, 94, 0.3)',
-                      color: '#fecdd3',
-                      padding: '8px 16px',
-                      borderRadius: '20px',
-                      fontSize: '0.9rem',
-                      fontWeight: '600',
-                      letterSpacing: '0.5px',
-                      boxShadow: '0 4px 15px rgba(244, 63, 94, 0.15)',
-                      textTransform: 'capitalize',
-                      transition: 'all 0.3s ease',
-                      cursor: 'default'
-                    }}
-                    onMouseOver={(e) => {
-                      e.currentTarget.style.transform = 'translateY(-2px)';
-                      e.currentTarget.style.boxShadow = '0 6px 20px rgba(244, 63, 94, 0.3)';
-                      e.currentTarget.style.background = 'rgba(244, 63, 94, 0.2)';
-                    }}
-                    onMouseOut={(e) => {
-                      e.currentTarget.style.transform = 'translateY(0)';
-                      e.currentTarget.style.boxShadow = '0 4px 15px rgba(244, 63, 94, 0.15)';
-                      e.currentTarget.style.background = 'rgba(244, 63, 94, 0.1)';
-                    }}>
+                    <span key={index} className="skill-tag missing" style={{ textTransform: 'capitalize' }}>
                       {gap}
                     </span>
                   ))}
@@ -871,90 +772,39 @@ const CandidateDashboard = () => {
               </div>
 
               {/* Learning Path */}
-              <div className="skills-card wide" style={{ 
-                background: 'var(--bg-card)', 
-                border: 'none', 
-                boxShadow: '0 10px 40px rgba(0,0,0,0.3)',
-                padding: '2rem'
-              }}>
-                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                  <BookOpen size={24} color="#8b5cf6" style={{ filter: 'drop-shadow(0 0 8px rgba(139,92,246,0.5))' }} />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700, letterSpacing: '0.5px' }}>Recommended Tech Tree</h3>
+              <div className="skills-card wide" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
+                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
+                  <BookOpen size={24} color="var(--lilac-dark)" aria-hidden="true" />
+                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Recommended Tech Tree</h3>
                 </div>
-                
+
                 <div className="premium-learning-path" style={{ position: 'relative', paddingLeft: '24px' }}>
-                  {/* Vertical glowing line connecting nodes */}
-                  <div style={{
-                    position: 'absolute',
-                    top: '16px',
-                    bottom: '30px',
-                    left: '24px',
-                    width: '3px',
-                    background: 'linear-gradient(180deg, #8b5cf6, rgba(139, 92, 246, 0.1))',
-                    boxShadow: '0 0 10px rgba(139, 92, 246, 0.8)',
-                    transform: 'translateX(-50%)',
-                    borderRadius: '2px'
-                  }}></div>
+                  <div aria-hidden="true" style={{ position: 'absolute', top: 16, bottom: 30, left: 0, width: 2, background: 'var(--border-secondary)', transform: 'translateX(-50%)' }} />
+                  <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
 
                   {analysis.learning_path.slice(0, 8).map((skill, index) => (
-                    <div key={index} className="premium-learning-step" style={{
-                      position: 'relative',
-                      display: 'flex',
-                      alignItems: 'center',
-                      marginBottom: '1rem',
-                      background: 'transparent',
-                      padding: '0.75rem 0 0.75rem 1.5rem',
-                      borderRadius: '0',
-                      border: 'none',
-                      transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
-                    }}
-                    onMouseOver={(e) => {
-                      e.currentTarget.style.transform = 'translateX(8px)';
-                      e.currentTarget.style.background = 'rgba(255,255,255,0.02)';
-                    }}
-                    onMouseOut={(e) => {
-                      e.currentTarget.style.transform = 'translateX(0)';
-                      e.currentTarget.style.background = 'transparent';
-                    }}>
-                      {/* Connected Timeline Node Bulb */}
-                      <div className="step-number" style={{
-                        position: 'absolute',
-                        left: '-24px',
-                        transform: 'translateX(-50%)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '30px',
-                        height: '30px',
-                        background: '#0f172a',
-                        border: '2px solid #a855f7',
-                        color: '#ddd6fe',
-                        borderRadius: '50%',
-                        fontWeight: 'bold',
-                        fontSize: '0.9rem',
-                        boxShadow: '0 0 15px rgba(168, 85, 247, 0.8), inset 0 0 5px rgba(168, 85, 247, 0.5)',
-                        zIndex: 2,
-                        transition: 'all 0.3s ease'
+                    <li key={index} className="premium-learning-step" style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '1rem', padding: '0.75rem 0 0.75rem 1.5rem' }}>
+                      <div className="step-number" aria-hidden="true" style={{
+                        position: 'absolute', left: '-24px', transform: 'translateX(-50%)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        width: 30, height: 30, background: 'var(--bg-card)',
+                        border: '2px solid var(--lilac-dark)', color: 'var(--lilac-dark)',
+                        borderRadius: '50%', fontWeight: 700, fontSize: '0.9rem', zIndex: 2,
                       }}>
                         {index + 1}
                       </div>
 
                       <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        <span className="step-skill" style={{
-                          color: 'var(--text-primary)',
-                          fontWeight: '700',
-                          fontSize: '1.1rem',
-                          letterSpacing: '0.5px',
-                          textTransform: 'uppercase'
-                        }}>
+                        <span className="step-skill" style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: '1.1rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
                           {skill}
                         </span>
-                        <span style={{ color: '#94a3b8', fontSize: '0.8rem', marginTop: '6px', letterSpacing: '0.5px' }}>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '6px' }}>
                           Priority Sequence • {index === 0 ? 'Urgent Need' : index < 3 ? 'High Priority' : 'Progressive'}
                         </span>
                       </div>
-                    </div>
+                    </li>
                   ))}
+                  </ol>
                 </div>
               </div>
             </motion.div>
@@ -1023,7 +873,7 @@ const CandidateDashboard = () => {
                       )}
                     </div>
 
-                    <div className="job-actions" style={{ marginTop: "1.5rem", display: "flex", justifyContent: "flex-end", alignItems: "center", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "1rem" }}>
+                    <div className="job-actions" style={{ marginTop: "1.5rem", display: "flex", justifyContent: "flex-end", alignItems: "center", borderTop: "1px solid var(--border-primary)", paddingTop: "1rem" }}>
                       {analysis?.applied_jobs?.includes(job.job_id) ? (
                         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -1055,7 +905,7 @@ const CandidateDashboard = () => {
                       ) : (
                         <button 
                           onClick={() => handleApplyToJob(job.job_id)}
-                          style={{ padding: "0.5rem 1.5rem", background: "var(--primary-ink)", color: "white", border: "none", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s", fontWeight: 600, boxShadow: "0 4px 15px rgba(139, 92, 246, 0.3)" }}
+                          style={{ padding: "0.5rem 1.5rem", background: "var(--primary-ink)", color: "white", border: "none", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s", fontWeight: 600 }}
                         >
                           <Briefcase size={16} /> Apply Now
                         </button>
@@ -1080,10 +930,11 @@ const CandidateDashboard = () => {
               <div className="live-jobs-container">
                 <WeeklyEmailToggle onNotice={setNotice} />
                 {renderSimulationBlock()}
-                <div className="filters-bar" style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', alignItems: 'flex-end', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '1.5rem' }}>
+                <div className="filters-bar" style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', alignItems: 'flex-end', borderTop: '1px solid var(--border-primary)', paddingTop: '1.5rem' }}>
                   <div className="filter-group">
-                    <label style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', color: 'var(--text-secondary)' }}>Job market</label>
+                    <label htmlFor="live-jobs-market" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', color: 'var(--text-secondary)' }}>Job market</label>
                     <select
+                      id="live-jobs-market"
                       value={liveJobsLocation}
                       onChange={(e) => setLiveJobsLocation(e.target.value)}
                       style={{ padding: '0.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-primary)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
@@ -1200,9 +1051,8 @@ const CandidateDashboard = () => {
                               href={job.url} 
                               target="_blank" 
                               rel="noreferrer"
-                              style={{ padding: '0.5rem 1rem', background: 'var(--bg-tertiary)', color: 'var(--text-primary)', borderRadius: 'var(--radius-md)', fontSize: '0.875rem', fontWeight: 500, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem', transition: 'all 0.2s' }}
-                              onMouseOver={e => Object.assign(e.currentTarget.style, { background: 'var(--primary-ink)', color: 'white' })}
-                              onMouseOut={e => Object.assign(e.currentTarget.style, { background: 'var(--bg-tertiary)', color: 'var(--text-primary)' })}
+                              className="apply-link"
+                              style={{ padding: '0.5rem 1rem', borderRadius: 'var(--radius-md)', fontSize: '0.875rem', fontWeight: 500, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem', transition: 'all 0.2s' }}
                             >
                               Apply Now <ExternalLink size={14} />
                             </a>
@@ -1392,8 +1242,13 @@ const CandidateDashboard = () => {
           transition: all var(--transition-fast);
         }
 
+        .icon-btn-danger { background: transparent; }
+        .icon-btn-danger:hover:not(:disabled), .icon-btn-danger:focus-visible { background: rgba(220, 38, 38, 0.1); }
+        .apply-link { background: var(--bg-tertiary); color: var(--text-primary); }
+        .apply-link:hover, .apply-link:focus-visible { background: var(--primary-ink); color: var(--text-inverse); }
+
         .action-card:hover {
-          border-color: rgba(255,255,255,0.2);
+          border-color: var(--border-secondary);
           background: var(--bg-secondary);
         }
 

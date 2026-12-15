@@ -71,7 +71,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
 
   const isJobSelected = selectedJobId && selectedJobId !== "";
   const score = data ? (isJobSelected && data.match_score !== null ? data.match_score : data.overall_score) || 0 : 0;
-  const arcColor = score >= 75 ? "#E8521A" : score >= 50 ? "#9b8ec4" : "#d4a5a0";
+  const arcColor = score >= 75 ? "#B83E17" : score >= 50 ? "#6f62a0" : "#8c5a52";
   const scoreLabel = isJobSelected 
     ? (data?.match_label || (score >= 75 ? 'Strong Match' : score >= 50 ? 'Good Match' : 'Poor Match'))
     : (score >= 75 ? 'Strong' : score >= 50 ? 'Average' : 'Needs Work');
@@ -125,7 +125,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
         style={{
           padding: "7px 14px", borderRadius: 9999, fontSize: 13, fontWeight: 500, cursor: "pointer",
           border: isSelected ? "none" : "1px solid rgba(0,0,0,0.12)",
-          background: isSelected ? "#E8521A" : "white",
+          background: isSelected ? "var(--primary-ink)" : "white",
           color: isSelected ? "white" : "rgba(0,0,0,0.6)",
           boxShadow: isSelected ? "0 2px 8px rgba(232,82,26,0.3)" : "none",
           transition: "all 0.2s ease", fontFamily: "inherit", whiteSpace: "nowrap"
@@ -192,7 +192,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
             whileTap={!loading ? { scale: 0.98 } : {}}
             transition={springs?.snappy}
             style={{
-              background: loading ? "rgba(232,82,26,0.5)" : "linear-gradient(135deg, #E8521A, #f07a52)",
+              background: loading ? "rgba(184,62,23,0.5)" : "var(--primary-ink)",
               color: "white", border: "none", borderRadius: 10, padding: "13px 24px", fontSize: 15, fontWeight: 600,
               cursor: loading ? "not-allowed" : "pointer", width: "100%",
               boxShadow: loading ? "none" : "0 4px 16px rgba(232,82,26,0.3)",
@@ -304,7 +304,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
               <motion.div style={{ display: "flex", flexDirection: "column", gap: 12 }} variants={staggerContainer(0.05, 0.10)} initial="hidden" animate="show">
                 {data.sections?.map((s, i) => {
                   const sectionScore = s.score;
-                  const secScoreColor = sectionScore >= 75 ? "#E8521A" : sectionScore >= 50 ? "#9b8ec4" : "#d4a5a0";
+                  const secScoreColor = sectionScore >= 75 ? "#B83E17" : sectionScore >= 50 ? "#6f62a0" : "#8c5a52";
                   const activeTab = activeTabs[i] || "issues";
                   const issueCount = s.issues?.length || 0;
 
@@ -459,7 +459,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
                 <motion.div style={{ display: "flex", flexDirection: "column", gap: 0 }} variants={staggerContainer(0.05, 0.1)} initial="hidden" animate="show">
                   {data.ats_tips.map((tip, i) => (
                     <motion.div key={i} variants={staggerItem} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "14px 0", borderBottom: i !== data.ats_tips.length - 1 ? "1px solid rgba(0,0,0,0.05)" : "none" }}>
-                      <div style={{ width: 28, height: 28, borderRadius: "50%", background: "linear-gradient(135deg, #E8521A, #f07a52)", color: "white", fontSize: 12, fontWeight: 700, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                      <div style={{ width: 28, height: 28, borderRadius: "50%", background: "var(--primary-ink)", color: "white", fontSize: 12, fontWeight: 700, display: "grid", placeItems: "center", flexShrink: 0 }}>
                         {i + 1}
                       </div>
                       <p style={{ margin: 0, fontSize: 14, color: "rgba(0,0,0,0.7)", lineHeight: 1.6 }}>{tip}</p>

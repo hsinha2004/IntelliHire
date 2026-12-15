@@ -24,6 +24,9 @@
   --warning: #d97706;
   --error: #dc2626;
   --info: #2563eb;
+  --success-ink: #15803d;
+  --warning-ink: #b45309;
+  --error-ink: #b91c1c;
 
   /* Backgrounds — warm off-whites */
   --bg-primary: #FAFAF8;
@@ -78,8 +81,8 @@
   --transition-slow: 350ms ease-out;
 
   /* Glassmorphism */
-  --glass-border: rgba(255, 255, 255, 0.4);
-  --glass-bg: rgba(255, 255, 255, 0.25);
+  --glass-border: rgba(255, 255, 255, 0.5);
+  --glass-bg: rgba(255, 255, 255, 0.3);
   --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.07);
 }
 
@@ -269,14 +272,6 @@ a:hover {
   transition: all var(--transition-fast);
 }
 
-.form-input:focus,
-.form-select:focus,
-.form-textarea:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(232, 82, 26, 0.1);
-}
-
 .form-input::placeholder,
 .form-textarea::placeholder {
   color: var(--text-muted);
@@ -310,17 +305,17 @@ a:hover {
 
 .badge-success {
   background: rgba(22, 163, 74, 0.1);
-  color: var(--success);
+  color: var(--success-ink);
 }
 
 .badge-warning {
   background: rgba(217, 119, 6, 0.1);
-  color: var(--warning);
+  color: var(--warning-ink);
 }
 
 .badge-error {
   background: rgba(220, 38, 38, 0.1);
-  color: var(--error);
+  color: var(--error-ink);
 }
 
 /* ── Progress Bar ── */
@@ -443,12 +438,6 @@ a:hover {
   background: var(--text-muted);
 }
 
-/* ── Selection ── */
-::selection {
-  background: var(--lilac-bg);
-  color: var(--text-primary);
-}
-
 /* ── Focus ring — lilac ── */
 .form-input:focus,
 .form-select:focus,
@@ -505,7 +494,8 @@ a:hover {
   background: var(--bg-card);
 }
 
-.file-upload:hover {
+.file-upload:hover,
+.file-upload.dragging {
   border-color: var(--primary);
   background: rgba(232, 82, 26, 0.03);
 }
@@ -513,6 +503,21 @@ a:hover {
 .file-upload.active {
   border-color: var(--success);
   background: rgba(22, 163, 74, 0.03);
+}
+
+/* keyboard: the real input is visually hidden inside the label */
+.file-upload:focus-within {
+  outline: 2px solid var(--primary-ink);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ── Stat Card (row version) ── */
@@ -565,13 +570,13 @@ a:hover {
 .skill-tag.matched {
   background: rgba(22, 163, 74, 0.08);
   border-color: var(--success);
-  color: var(--success);
+  color: var(--success-ink);
 }
 
 .skill-tag.missing {
   background: rgba(220, 38, 38, 0.08);
   border-color: var(--error);
-  color: var(--error);
+  color: var(--error-ink);
 }
 
 /* ── Scroll Reveal Utility ── */
@@ -591,12 +596,6 @@ a:hover {
 .reveal-delay-3 { transition-delay: 0.3s; }
 .reveal-delay-4 { transition-delay: 0.4s; }
 .reveal-delay-5 { transition-delay: 0.5s; }
-
-:root {
-  --glass-border: rgba(255, 255, 255, 0.5);
-  --glass-bg: rgba(255, 255, 255, 0.3);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.07);
-}
 
 .landing-mesh-bg {
   background-color: #f4f6f9;
