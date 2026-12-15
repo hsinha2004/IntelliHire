@@ -427,10 +427,10 @@ const CandidateDashboard = () => {
           {analysis && (
             <div className="cc-grid-2 cc-section">
               <div className="cc-figures" style={{ alignSelf: "start" }}>
-                <div className="cc-figure"><b>{skillProfile?.total_resumes || 0}</b><span>Resumes uploaded</span></div>
-                <div className="cc-figure"><b>{skillProfile?.all_skills?.length || 0}</b><span>Skills found</span></div>
-                <div className="cc-figure"><b>{avgStrength ?? "—"}</b><span>Average strength</span></div>
-                <div className="cc-figure"><b>{recommendations.length}</b><span>Job matches</span></div>
+                <div className="cc-figure"><b><Flap value={skillProfile?.total_resumes || 0} /></b><span>Resumes uploaded</span></div>
+                <div className="cc-figure"><b><Flap value={skillProfile?.all_skills?.length || 0} /></b><span>Skills found</span></div>
+                <div className="cc-figure"><b><Flap value={avgStrength ?? "—"} /></b><span>Average strength</span></div>
+                <div className="cc-figure"><b><Flap value={recommendations.length} /></b><span>Job matches</span></div>
               </div>
               <section className="cc-panel" aria-labelledby="next-h">
                 <h2 id="next-h">Learn next</h2>
@@ -510,7 +510,7 @@ const CandidateDashboard = () => {
                 <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
                   <span style={{ fontWeight: 600, color: "var(--cc-ink)", textTransform: "capitalize" }}>{s.name}</span>
                   <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
-                    <span style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
+                    <span className="cc-bar-fill" style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
                   </span>
                   <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{s.strength}</span>
                 </div>

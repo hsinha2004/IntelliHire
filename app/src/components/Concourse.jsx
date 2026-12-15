@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Moon, Sun } from "lucide-react";
 import logoImg from "../assets/logo.png";
 import "../concourse.css";
@@ -12,11 +12,12 @@ const FLAP_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
  * passing through a random glyph like a split-flap leaf. Reduced motion: the new value appears at once.
  * Screen readers get the final value only.
  */
-export function Flap({ value, cells = false, className = "" }) {
+export function Flap({ value, cells = false, className = "", from }) {
   const target = String(value ?? "");
   const reduce = useReducedMotion();
-  const [shown, setShown] = useState(target);
-  const shownRef = useRef(target);
+  // `from` lets a value flip in on first render (e.g. from "" on page load)
+  const [shown, setShown] = useState(from ?? target);
+  const shownRef = useRef(from ?? target);
 
   useEffect(() => {
     const from = shownRef.current;
@@ -51,18 +52,43 @@ export function Flap({ value, cells = false, className = "" }) {
 /** Score class on the board: the colour carries the band, the number carries the value. */
 export const scoreTone = (s) => (s == null ? "dim" : s >= 75 ? "hi" : s >= 50 ? "mid" : "lo");
 
-/** The dashboards' header: brand, section tabs, the signed-in user and sign out. */
-export function DashShell({ tabs, active, onChange, userName, children }) {
-  const navigate = useNavigate();
-  // saved choice wins; first visit follows the device setting
+const ThemeContext = createContext({ dark: false, toggle: () => {} });
+
+/** Wraps the whole app in the Concourse world and owns light/dark. Saved choice wins; a first visit follows the device. */
+export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState(() =>
     localStorage.getItem("cc-theme") || (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   const dark = theme === "dark";
-  const toggleTheme = () => {
+  const toggle = () => {
     const next = dark ? "light" : "dark";
     localStorage.setItem("cc-theme", next);
     setTheme(next);
   };
+  return (
+    <ThemeContext.Provider value={{ dark, toggle }}>
+      <div className="cc" data-theme={theme}>{children}</div>
+    </ThemeContext.Provider>
+  );
+}
+
+/** Sun/moon switch, used in every header. */
+export function ThemeToggle({ className = "cc-theme" }) {
+  const { dark, toggle } = useContext(ThemeContext);
+  return (
+    <button type="button" className={className} onClick={toggle} aria-pressed={dark} aria-label="Dark mode" title={dark ? "Switch to light mode" : "Switch to dark mode"}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span key={dark ? "sun" : "moon"} style={{ display: "inline-flex" }}
+          initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>
+          {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </motion.span>
+      </AnimatePresence>
+    </button>
+  );
+}
+
+/** The dashboards' header: brand, section tabs, the signed-in user and sign out. */
+export function DashShell({ tabs, active, onChange, userName, children }) {
+  const navigate = useNavigate();
   const signOut = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
@@ -83,7 +109,7 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
   };
 
   return (
-    <div className="cc" data-theme={theme}>
+    <div className="cc-dash">
       <header className="cc-top">
         <div className="cc-top-in">
           <a className="cc-brand" href="/"><img src={logoImg} alt="" />IntelliHire</a>
@@ -102,19 +128,26 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
                 onClick={() => onChange(t.id)}
               >
                 {t.label}
+                {active === t.id && <motion.span className="cc-tab-line" layoutId="cc-tab-line" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
               </button>
             ))}
           </nav>
           <div className="cc-who">
             <span>{userName}</span>
-            <button type="button" className="cc-theme" onClick={toggleTheme} aria-pressed={dark} aria-label="Dark mode" title={dark ? "Switch to light mode" : "Switch to dark mode"}>
-              {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-            </button>
+            <ThemeToggle />
             <button type="button" onClick={signOut}>Sign out</button>
           </div>
         </div>
       </header>
-      <main className="cc-main" role="tabpanel" aria-labelledby={`tab-${active}`}>{children}</main>
+      <main className="cc-main" role="tabpanel" aria-labelledby={`tab-${active}`}>
+        {/* each tab slides in; the previous one fades out first */}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={active} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+            {children}
+          </motion.div>
+        </AnimatePresence>
+      </main>
     </div>
   );
 }

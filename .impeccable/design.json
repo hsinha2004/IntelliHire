@@ -68,14 +68,34 @@
     ],
     "motion": [
       {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Every entrance and transition."
+      },
+      {
         "name": "flap",
-        "value": "45ms per character, left to right, random glyphs; instant under reduced motion",
+        "value": "45ms per character, left to right; instant under reduced motion",
         "purpose": "Board values arriving or changing."
       },
       {
-        "name": "dialog-fade",
-        "value": "opacity 150ms",
-        "purpose": "Dialog overlay enter/exit."
+        "name": "tab-switch",
+        "value": "exit 200ms opacity→0 y→-6px, enter opacity 0→1 y 10→0",
+        "purpose": "Dashboard tab panels."
+      },
+      {
+        "name": "row-in",
+        "value": "320ms translateX(-6px)→0, 35ms stagger, max ~250ms",
+        "purpose": "Board rows mounting."
+      },
+      {
+        "name": "hover",
+        "value": "150ms colour/border/background",
+        "purpose": "Interactive state changes."
+      },
+      {
+        "name": "theme",
+        "value": "250ms background/border/colour",
+        "purpose": "Light/dark switch."
       }
     ],
     "breakpoints": [
@@ -159,8 +179,8 @@
     "donts": [
       "Don't use amber as a fill or decoration",
       "Don't hide a button's text label without an aria-label",
-      "Don't animate anything but the flap",
-      "Don't hard-code light-surface colours; use tokens so dark mode holds"
+      "Don't hard-code light-surface colours; use tokens so dark mode holds",
+      "Don't add decorative loops; motion answers an event"
     ]
   }
 }

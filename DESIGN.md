@@ -83,7 +83,7 @@ components:
 
 # Design System: IntelliHire
 
-Scope: the Candidate and Recruiter dashboards (`/candidate`, `/recruiter`). Everything lives under the `.cc` class in `app/src/concourse.css`. The landing, login and register pages keep their own older look and are not covered here.
+Scope: every page. `ThemeProvider` (in `components/Concourse.jsx`) wraps the whole app in one `.cc` root that carries the theme; the styles live in `app/src/concourse.css`. The landing page is a Persuade surface in the same world. The sign-in, register and password-reset pages and the dashboards are Operate surfaces.
 
 ## Overview
 
@@ -132,6 +132,19 @@ A sun/moon button in the header (`.cc-theme`, `aria-pressed`) switches `data-the
 - The Overview tab shows the best-matches board, then a figure strip (`.cc-figures`) plus a "Learn next" panel in a two-column grid (`.cc-grid-2`).
 - **Phones (≤760px):** the tab strip moves to its own row and scrolls sideways, with the selected tab kept in view. Board columns marked `.opt` hide. Icon-only board buttons keep an `aria-label`. On the recruiter candidate board, row actions move from the row into the expanded detail. A board may scroll inside its frame, but the page must never scroll sideways.
 
+### Public pages
+- **Header** (`.cc-nav`): white panel bar, 64px tall (56px on phones). It holds the brand, condensed-caps links (the active one gets an amber underline), a "Get started" primary button and the theme toggle. On phones the links fold into a menu button.
+- **Landing**: the hero pairs the headline with an *example* departure board that flips between sample matches every ~5s (it stops under reduced motion), captioned as an example. The scroll scene keeps its 3D resume, recoloured: an amber scan beam, ink chips for matched skills, and a match card drawn as a small board. "How it works" is a board, and the closing call to action is a board panel.
+- **Auth pages** share `authStyles` (in `pages/Login.jsx`): a 460px panel headed by a board band. That band is the page's `h1`, with the title flipping in from blank.
+
+## Motion
+- **Signature:** the flap (below).
+- **Tabs:** the panel fades out (−6px), then the next fades in (+10px), at 200ms with `cubic-bezier(0.16, 1, 0.3, 1)`. The amber underline slides between tabs as a shared layout element.
+- **Boards:** rows ease in from the left, staggered 35ms, capped at about 250ms. Panels rise 8px. Strength bars grow from the left. Overview figures flip as data arrives.
+- **Feedback:** hover and colour changes take 150ms, buttons press to 0.97, and a theme switch cross-fades surfaces over 250ms. Dialogs rise 12px and fade in.
+- **Landing:** sections rise into view once; the scroll scene is scrubbed by scroll.
+- **Reduced motion:** Framer's `MotionConfig reducedMotion="user"` drops transforms, and a CSS media query removes every animation and transition inside `.cc`. The hero board stops cycling, and the scroll scene shows its finished state.
+
 ## Elevation & Depth
 
 Flat. Panels have a 1px line and no shadow. The only depth is the board's steel frame and the faint split line through each flap cell. Dialogs sit on a dark overlay.
@@ -175,4 +188,5 @@ Small, firm radii: 2px for flap cells, 5px for board buttons, 6–8px for contro
 - Don't add shadows, gradients or glass to panels; the steel frame is the only ornament.
 - Don't hide a button's text label without giving the button an `aria-label`.
 - Don't hard-code a light-surface colour (`white`, `#fff`, `rgba(0,0,0,…)` text). Use a token, or dark mode breaks.
-- Don't animate anything except the flap. No floating icons, no count-up numbers.
+- Don't add decorative loops (floating icons, pulsing glows). Motion answers something that happened: a tab changed, data arrived, a value updated.
+- Don't animate layout properties (width, height, top); use transform and opacity.

@@ -3,14 +3,14 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { authAPI, errorMessage as errorText } from "../services/api";
 import { authStyles } from "./Login";
+import { Flap } from "../components/Concourse";
 
 const AuthCard = ({ title, subtitle, error, children }) => (
   <div className="auth-page">
-    <div className="auth-container">
       <div className="auth-form-container">
+        <h1 className="auth-band"><small>IntelliHire</small><Flap value={title} from="" /></h1>
         <div className="auth-form-wrapper">
           <div className="form-header">
-            <h2>{title}</h2>
             <p>{subtitle}</p>
           </div>
           {error && (
@@ -28,7 +28,6 @@ const AuthCard = ({ title, subtitle, error, children }) => (
           </div>
         </div>
       </div>
-    </div>
     <style>{authStyles}</style>
   </div>
 );
