@@ -33,7 +33,7 @@ The interface is built with React and Framer Motion: staggered layout transition
 ### Backend
 - **FastAPI**: Modern, lightning-fast web framework
 - **PyMongo**: NoSQL Database management with MongoDB
-- **Google Gemini API** (`gemini-3.5-flash`, free tier): LLM for resume critique, rewriting, interviews and study plans
+- **Google Gemini API** (`gemini-3.5-flash-lite`, free tier: 500 requests a day): LLM for resume critique, rewriting, interviews and study plans
 - **EasyOCR / PyMuPDF (fitz)**: Advanced optical character recognition and PDF rendering
 - **Sentence-Transformers (BERT)**: Deep learning cosine similarity and embedding generation
 - **pdfplumber**: High-speed digital PDF text extraction

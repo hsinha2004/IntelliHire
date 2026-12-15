@@ -176,7 +176,9 @@ def ai_quota(user: dict):
         ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
         raise
 
-AI_MODEL = "gemini-3.5-flash"
+# Flash-Lite: ~4 s per resume review vs ~30 s on Flash, and the free tier allows 500 requests/day vs 20.
+# shortcut: free-tier limits are per Google project, shared by all users; set up billing past ~500 AI calls a day.
+AI_MODEL = "gemini-3.5-flash-lite"
 AI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{AI_MODEL}:generateContent"
 
 def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
