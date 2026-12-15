@@ -40,7 +40,7 @@ const Navbar = () => {
       ) : (
         <>
           <NavLink to="/login" className="cc-nav-link">Sign in</NavLink>
-          <Link to="/register" className="btn btn-primary btn-sm cc-nav-cta">Get started</Link>
+          <Link to="/register" className="btn btn-primary btn-sm cc-nav-cta">Create account</Link>
         </>
       )}
     </>

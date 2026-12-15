@@ -17,20 +17,15 @@ const css = `
   .lp-board { position: relative; }
   .lp-board td.city { color: var(--cc-letter-dim); }
   .lp-h2 { font-size: clamp(2rem, 3.4vw, 2.6rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--cc-ink); }
-  .lp-kicker { display: block; font: 600 13px/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-amber-ink); margin-bottom: 12px; }
   .lp-section { padding-top: 72px; padding-bottom: 72px; }
-  .lp-features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 32px; }
-  .lp-feature { background: var(--cc-panel); border: 1px solid var(--cc-line); border-radius: 10px; padding: 22px 22px 24px; transition: border-color 0.2s ease, transform 0.2s ease; }
-  .lp-feature:hover { border-color: var(--cc-ink); transform: translateY(-2px); }
-  .lp-feature b { font: 600 14px/1 var(--cc-cond); letter-spacing: 0.1em; color: var(--cc-muted); }
-  .lp-feature h3 { font-size: 17px; font-weight: 700; margin: 12px 0 6px; color: var(--cc-ink); }
-  .lp-feature p { font-size: 15px; line-height: 1.6; color: var(--cc-ink-2); margin: 0; }
-  .lp-steps-board { list-style: none; margin: 0; padding: 0; }
-  .lp-steps-board li { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: baseline; padding: 16px 18px; border-bottom: 1px solid #262626; }
-  .lp-steps-board li:last-child { border-bottom: none; }
-  .lp-steps-board .n { font: 700 22px/1 var(--cc-cond); color: var(--cc-board-amber); }
-  .lp-steps-board .t { font: 700 21px/1.1 var(--cc-cond); letter-spacing: 0.03em; text-transform: uppercase; color: var(--cc-letter); }
-  .lp-steps-board .d { font-size: 15px; line-height: 1.55; color: var(--cc-letter-dim); }
+  /* what it does, split by who it is for: the split is the information, so no cards */
+  .lp-sides { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 48px; margin-top: 36px; }
+  .lp-side h3 { font-size: 20px; font-weight: 700; margin: 0; padding-bottom: 14px; border-bottom: 2px solid var(--cc-ink); color: var(--cc-ink); }
+  .lp-side ul { list-style: none; margin: 0; padding: 0; display: grid; column-gap: 40px; }
+  .lp-side.seek ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-side li { padding: 18px 0 20px; border-bottom: 1px solid var(--cc-line); }
+  .lp-side h4 { font-size: 16.5px; font-weight: 700; margin: 0 0 6px; color: var(--cc-ink); }
+  .lp-side p { font-size: 15px; line-height: 1.6; color: var(--cc-ink-2); margin: 0; max-width: 34em; }
   .lp-cta { background: var(--cc-board); border-radius: 10px; padding: 48px 40px; box-shadow: 0 0 0 8px var(--cc-steel); margin: 8px; }
   .lp-cta h2 { font: 700 clamp(2rem, 4vw, 3rem)/1.05 var(--cc-cond); text-transform: uppercase; letter-spacing: 0.02em; color: var(--cc-letter); margin: 0 0 12px; }
   .lp-cta p { font-size: 16px; color: var(--cc-letter-dim); max-width: 34em; margin: 0 0 26px; }
@@ -41,7 +36,7 @@ const css = `
   @media (max-width: 960px) {
     .lp-wrap { padding: 0 20px; }
     .lp-hero { grid-template-columns: 1fr; min-height: 0; gap: 36px; padding-top: 32px; }
-    .lp-features { grid-template-columns: repeat(2, 1fr); }
+    .lp-sides { grid-template-columns: 1fr; gap: 40px; }
     .lp-scene-grid { grid-template-columns: 1fr !important; gap: 8px !important; padding: 0 20px !important; }
     .lp-steps { flex-direction: row !important; gap: 12px !important; }
     .lp-steps p { display: none; }
@@ -49,10 +44,8 @@ const css = `
     .lp-stage { transform: scale(0.8); transform-origin: top center; margin: 0 0 -112px calc(50% - 350px); }
   }
   @media (max-width: 640px) {
-    .lp-features { grid-template-columns: 1fr; }
+    .lp-side.seek ul { grid-template-columns: 1fr; }
     .lp-board .city { display: none; }
-    .lp-steps-board li { grid-template-columns: 44px 1fr; }
-    .lp-steps-board .d { grid-column: 2; }
     .lp-cta { padding: 32px 22px; }
     .lp-stage { transform: scale(0.5); margin-bottom: -280px; }
   }
@@ -85,7 +78,7 @@ function HeroBoard() {
       <div className="board-frame" aria-hidden="true">
         <div className="board-scroll">
           <table className="board">
-            <caption>Now matching · sample resume</caption>
+            <caption>Example matches</caption>
             <thead><tr><th>Match</th><th>Role</th><th className="city">City</th><th>Gaps</th></tr></thead>
             <tbody>
               {HERO_SETS[set].map((row, i) => (
@@ -105,8 +98,24 @@ function HeroBoard() {
   );
 }
 
-const rise = { initial: { opacity: 0, y: 18 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: "-60px" } };
 const ease = [0.16, 1, 0.3, 1];
+
+// What the product does, split by the two people it serves. Every line describes a shipped feature.
+const SIDES = [
+  { h: "If you're looking for a job", cls: "seek", items: [
+    { t: "Skills read from your resume", d: "Text and scanned PDFs both work; scanned pages go through OCR." },
+    { t: "Matches you can check", d: "Every score lists the required skills you have and the ones you're missing." },
+    { t: "Resume feedback", d: "Section scores, rewritten bullet points and ATS tips for the job you pick." },
+    { t: "A plan for the gaps", d: "Missing skills become a learning plan, and skills you learn raise your scores." },
+    { t: "Live openings", d: "Current jobs from Remotive, Himalayas, Jobicy and Adzuna, ranked against your resume." },
+    { t: "An application tracker", d: "Every application in one place, with tailored bullets and a practice interview for each." },
+  ] },
+  { h: "If you're hiring", cls: "hire", items: [
+    { t: "Ranked applicants", d: "Applicants are ranked by required-skill coverage plus how closely each resume reads like the job." },
+    { t: "Bulk upload", d: "Add up to 20 PDFs at a time; they're ranked with everyone who applied." },
+    { t: "Clear decisions", d: "Shortlist, accept or reject, and the candidate sees the status on their dashboard." },
+  ] },
+];
 
 /* ── Scroll-driven 3D scene: a resume tilts, gets scanned, explodes into layers, skills lift out and match ── */
 const RESUME_SKILLS = [
@@ -115,8 +124,8 @@ const RESUME_SKILLS = [
 ];
 const STEPS = [
   { t:"Reads every line", d:"Text PDFs are parsed directly; scanned ones go through OCR." },
-  { t:"Pulls out the skills", d:"Each skill is mapped to a shared ontology, so synonyms count." },
-  { t:"Scores the match", d:"Semantic similarity plus required-skill coverage, explained." },
+  { t:"Pulls out the skills", d:"Each skill gets one name, so synonyms count." },
+  { t:"Scores the match", d:"Required skills you have, plus how closely your resume reads like the job." },
 ];
 const RING_C = 2 * Math.PI * 42;
 
@@ -216,14 +225,14 @@ function Section2() {
                   <div style={{ width:36, height:36, borderRadius:"50%", background:"linear-gradient(135deg,#BFC2BD,#E3E4E0)" }}/>
                   <div>
                     <div style={{ fontSize:13, fontWeight:700, color:"#222" }}>Sarah Martinez</div>
-                    <div style={{ fontSize:11, color:"#5c5c5c" }}>Senior ML Engineer</div>
+                    <div style={{ fontSize:11, color:"#5c5c5c" }}>Final-year CS student</div>
                   </div>
                 </div>
               </Layer>
 
               <Layer explode={explode} z={95} top={96} height={80}>
                 <div style={{ fontSize:10, fontWeight:700, color:"#5c5c5c", textTransform:"uppercase", letterSpacing:"0.1em" }}>Experience</div>
-                <div style={{ fontSize:11, fontWeight:600, color:"#333", marginTop:4 }}>TechCorp · 2021 – now</div>
+                <div style={{ fontSize:11, fontWeight:600, color:"#333", marginTop:4 }}>ML intern, TechCorp, 2025</div>
                 {line("100%")}{line("86%")}{line("64%")}
               </Layer>
 
@@ -236,13 +245,13 @@ function Section2() {
 
               <Layer explode={explode} z={25} top={312} height={60}>
                 <div style={{ fontSize:10, fontWeight:700, color:"#5c5c5c", textTransform:"uppercase", letterSpacing:"0.1em" }}>Education</div>
-                <div style={{ fontSize:11, fontWeight:600, color:"#333", marginTop:4 }}>B.S. Computer Science</div>
+                <div style={{ fontSize:11, fontWeight:600, color:"#333", marginTop:4 }}>B.Tech Computer Science</div>
               </Layer>
             </motion.div>
 
             {/* match card swings in once the skills are lifted */}
             <motion.div style={{ position:"absolute", right:0, top:60, width:240, background:"#121212", color:"#F4F4F0", borderRadius:6, padding:18, boxShadow:"0 0 0 7px #8E9399, 0 24px 60px rgba(0,0,0,0.28)", transformOrigin:"100% 50%", transform:cardTransform, opacity:cardOpacity }}>
-              <div style={{ font:"600 13px/1 'Barlow Condensed',sans-serif", letterSpacing:"0.14em", textTransform:"uppercase", color:"#F2A900" }}>ML Engineer · Match</div>
+              <div style={{ font:"600 13px/1 'Barlow Condensed',sans-serif", letterSpacing:"0.14em", textTransform:"uppercase", color:"#F2A900" }}>ML Engineer match</div>
               <div style={{ position:"relative", width:110, height:110, margin:"14px auto 12px" }}>
                 <svg width="110" height="110" viewBox="0 0 100 100" style={{ transform:"rotate(-90deg)" }}>
                   <circle cx="50" cy="50" r="42" fill="none" stroke="#2A2A2A" strokeWidth="8"/>
@@ -271,9 +280,9 @@ export default function LandingPage() {
       <section className="lp-wrap lp-hero">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}>
           <h1>Hiring, without the guesswork.</h1>
-          <p className="lead">Transform your recruitment process with intelligent models that understand skills, experience, and candidate potential.</p>
+          <p className="lead">Upload your resume and see which jobs fit, which skills you are missing, and what to learn next. Recruiters get applicants ranked against each job, with the reasons shown.</p>
           <div className="lp-ctas">
-            <Link to="/register" className="btn btn-primary">Get started →</Link>
+            <Link to="/register" className="btn btn-primary">Create account</Link>
             <Link to="/login" className="btn btn-secondary">Sign in</Link>
           </div>
         </motion.div>
@@ -284,54 +293,33 @@ export default function LandingPage() {
 
       <Section2 />
 
-      <section className="lp-wrap lp-section" aria-labelledby="lp-features-h">
-        <h2 id="lp-features-h" className="lp-h2" style={{ margin: 0 }}>Built for precision.</h2>
-        <div className="lp-features">
-          {[
-            { t: "Resume Skill Extraction", d: "AI-powered analysis that automatically extracts and categorizes skills from resumes with high accuracy." },
-            { t: "AI Candidate Ranking", d: "Ranks applicants by semantic similarity to the job description plus a weighted match on required skills." },
-            { t: "AI Resume Feedback", d: "Section-by-section scores, rewritten bullet points and ATS tips, tailored to the job you target." },
-            { t: "Skill Gap Analysis", d: "Identify missing skills and get personalized learning recommendations for career growth." },
-            { t: "Reads Scanned Resumes", d: "Image-only PDFs fall back to OCR, so scanned and photographed resumes are analysed too." },
-            { t: "Live Job Search", d: "Pulls current openings from Remotive, Himalayas, Jobicy and Adzuna and ranks them against your resume." },
-          ].map((f, i) => (
-            <motion.div key={f.t} className="lp-feature" {...rise} transition={{ duration: 0.5, delay: (i % 3) * 0.07, ease }}>
-              <b>{String(i + 1).padStart(2, "0")}</b>
-              <h3>{f.t}</h3>
-              <p>{f.d}</p>
-            </motion.div>
+      <section className="lp-wrap lp-section" aria-labelledby="lp-does-h">
+        <h2 id="lp-does-h" className="lp-h2" style={{ margin: 0 }}>What IntelliHire does</h2>
+        <div className="lp-sides">
+          {SIDES.map((side) => (
+            <div key={side.h} className={`lp-side ${side.cls}`}>
+              <h3>{side.h}</h3>
+              <ul>
+                {side.items.map((f) => <li key={f.t}><h4>{f.t}</h4><p>{f.d}</p></li>)}
+              </ul>
+            </div>
           ))}
         </div>
       </section>
 
-      <section className="lp-wrap" aria-labelledby="lp-how-h" style={{ paddingBottom: 72 }}>
-        <h2 id="lp-how-h" className="lp-h2" style={{ margin: "0 0 28px" }}>How it works</h2>
-        <motion.div className="board-frame" {...rise} transition={{ duration: 0.5, ease }}>
-          <div className="board-scroll">
-            <ol className="lp-steps-board">
-              {[
-                { t: "Upload Resume", d: "Candidates upload their resumes in PDF format." },
-                { t: "AI Analysis", d: "Our NLP pipeline extracts skills and analyzes experience." },
-                { t: "Get Matched", d: "Find the perfect job or ideal candidates instantly." },
-              ].map((s, i) => (
-                <li key={s.t}><span className="n">{String(i + 1).padStart(2, "0")}</span><span className="t">{s.t}</span><span className="d">{s.d}</span></li>
-              ))}
-            </ol>
-          </div>
-        </motion.div>
-      </section>
-
       <section className="lp-wrap" style={{ paddingBottom: 72 }}>
-        <motion.div className="lp-cta" {...rise} transition={{ duration: 0.55, ease }}>
-          <h2>Ready to transform your hiring?</h2>
-          <p>Post a job or upload a resume and see ranked, explained matches in minutes.</p>
-          <Link to="/register">Get started free →</Link>
-        </motion.div>
+        <div className="lp-cta">
+          <h2>See where your resume stands</h2>
+          <p>Upload a PDF and get jobs ranked against it, with the missing skills named.</p>
+          <Link to="/register">Create account</Link>
+        </div>
       </section>
 
-      <footer className="lp-wrap lp-foot">
-        <span><strong>IntelliHire</strong> · AI-powered recruitment platform for modern hiring teams.</span>
-        <span>© 2026 IntelliHire. All rights reserved.</span>
+      <footer className="lp-wrap">
+        <div className="lp-foot">
+          <span><strong>IntelliHire</strong> ranks jobs against your resume and shows what is missing.</span>
+          <span>© 2026 IntelliHire. All rights reserved.</span>
+        </div>
       </footer>
     </div>
   );
