@@ -33,7 +33,7 @@ def email_link(purpose: str, user_id: str) -> str:
 
 def checked_user_id(purpose: str, u: str, sig: str):
     """The user id from a signed email link; 400 when the link was not made by us."""
-    if not hmac.compare_digest(sig, sign(purpose, u)):
+    if not hmac.compare_digest(sig.encode(), sign(purpose, u).encode()):  # bytes: a str with non-ASCII raises TypeError
         raise HTTPException(status_code=400, detail="This link is not valid")
     return oid(u)
 
@@ -67,9 +67,13 @@ def set_preferences(body: Preferences, user: dict = Depends(current_user)):
         raise HTTPException(status_code=503, detail="Email is not set up on this server yet")
     last = user.get("weekly_confirm_sent_at")
     if not last or datetime.utcnow() - last > CONFIRM_RESEND:
-        send_email(user["email"], "Confirm your weekly IntelliHire job email",
-                   f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
-                   f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
+        try:
+            send_email(user["email"], "Confirm your weekly IntelliHire job email",
+                       f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
+                       f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
+        except Exception as e:
+            print(f"Confirmation email failed: {e}")
+            raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
         users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_confirm_sent_at": datetime.utcnow()}})
     return {"weekly_email": False, "pending": True, "email_available": True}
 

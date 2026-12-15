@@ -120,9 +120,13 @@ Rules:
 - Do NOT output markdown, code fences, or any text outside the JSON
 """
 
+MAX_RESUMES = 20  # each one is a PDF on the server's disk
+
 @router.post("/upload-resume/")
 def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_user)):
     """Upload and analyze resume"""
+    if resumes_collection.count_documents({"user_id": user["id"]}) >= MAX_RESUMES:
+        raise HTTPException(status_code=400, detail=f"You can keep up to {MAX_RESUMES} resumes. Delete an old one first.")
     content = read_pdf_upload(file)
     if content is None:
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")

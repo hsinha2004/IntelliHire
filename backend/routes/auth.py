@@ -74,6 +74,7 @@ def get_user(user_id: str, user: dict = Depends(current_user)):
 # ============== PASSWORD RESET ==============
 
 RESET_TTL = timedelta(hours=1)
+RESET_RESEND = timedelta(minutes=5)
 
 class ForgotPasswordRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -91,7 +92,8 @@ def forgot_password(body: ForgotPasswordRequest):
     if not email_configured():
         raise HTTPException(status_code=503, detail="Password reset by email is not set up on this server yet")
     user = users_collection.find_one({"email": clean_email(body.email)})
-    if user:
+    # At most one reset email per account every RESET_RESEND, so nobody can flood an inbox or burn the mail quota.
+    if user and user.get("reset_expires", datetime.min) <= datetime.utcnow() + RESET_TTL - RESET_RESEND:
         token = secrets.token_urlsafe(32)
         users_collection.update_one({"_id": user["_id"]}, {"$set": {
             "reset_token_hash": _token_hash(token),  # only the hash is stored, so a DB leak cannot reset passwords

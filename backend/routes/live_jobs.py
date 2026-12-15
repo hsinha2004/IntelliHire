@@ -2,7 +2,7 @@ import asyncio
 import os
 import re
 from datetime import datetime
-from typing import List
+from typing import List, Literal
 
 import httpx
 from fastapi import APIRouter, Depends
@@ -25,134 +25,63 @@ def is_fresher_role(title: str) -> bool:
     """False for senior/management titles (whole words only, so "Headless" or "Leading" do not count)."""
     return bool(title) and not SENIOR_TITLE.search(title.lower())
 
+# code from the country menu: (Himalayas country, Jobicy geo, words in a Remotive location that include it)
+COUNTRIES = {
+    "in": ("India", "india", "india|asia|apac|worldwide|anywhere"),
+    "us": ("United States", "usa", "usa|us|united states|americas|north america|worldwide|anywhere"),
+    "gb": ("United Kingdom", "uk", "uk|united kingdom|britain|europe|emea|worldwide|anywhere"),
+    "au": ("Australia", "australia", "australia|apac|oceania|worldwide|anywhere"),
+    "ca": ("Canada", "canada", "canada|americas|north america|worldwide|anywhere"),
+}
+
+def salary_range(lo, hi) -> str:
+    return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")
+
 async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:
     search_skills = skills[:5]
-    query_string = " ".join(search_skills) if search_skills else "developer"
+    query = " ".join(search_skills) if search_skills else "developer"
+    name, geo, words = COUNTRIES.get(location, COUNTRIES["in"])
 
-    adzuna_app_id = os.getenv("ADZUNA_APP_ID")
-    adzuna_app_key = os.getenv("ADZUNA_APP_KEY")
-    adzuna_url = f"https://api.adzuna.com/v1/api/jobs/{location}/search/1"
-    adzuna_params = {
-        "app_id": adzuna_app_id,
-        "app_key": adzuna_app_key,
-        "results_per_page": 30, # Fetch more to account for filtering
-        "what": query_string,
-        "content-type": "application/json"
-    }
+    # (source, url, params, key of the job list in the answer, item -> our job fields)
+    sources = [
+        ("remotive", "https://remotive.com/api/remote-jobs", {"search": query, "limit": 30}, "jobs", lambda i: {
+            "title": i.get("title"), "company": i.get("company_name"), "description": i.get("description"),
+            "url": i.get("url"), "location": i.get("candidate_required_location"), "salary": i.get("salary")}),
+        ("himalayas", "https://himalayas.app/jobs/api/search", {"q": query, "country": name}, "jobs", lambda i: {
+            "title": i.get("title"), "company": i.get("companyName"), "description": i.get("description"),
+            "url": i.get("applicationLink"), "location": ", ".join(i.get("locationRestrictions") or []) or "Worldwide",
+            "salary": salary_range(i.get("minSalary"), i.get("maxSalary"))}),
+        ("jobicy", "https://jobicy.com/api/v2/remote-jobs", {"tag": search_skills[0] if search_skills else "developer", "count": 30, "geo": geo}, "jobs", lambda i: {
+            "title": i.get("jobTitle"), "company": i.get("companyName"), "description": i.get("jobDescription"),
+            "url": i.get("url"), "location": i.get("jobGeo"), "salary": salary_range(i.get("annualSalaryMin"), i.get("annualSalaryMax"))}),
+    ]
+    app_id, app_key = os.getenv("ADZUNA_APP_ID"), os.getenv("ADZUNA_APP_KEY")
+    if app_id and app_key:  # Adzuna is optional: skipped when the keys are not configured
+        sources.insert(0, ("adzuna", f"https://api.adzuna.com/v1/api/jobs/{location}/search/1",
+                           {"app_id": app_id, "app_key": app_key, "results_per_page": 30, "what": query, "content-type": "application/json"},
+                           "results", lambda i: {
+            "title": i.get("title"), "company": (i.get("company") or {}).get("display_name"), "description": i.get("description"),
+            "url": i.get("redirect_url"), "location": (i.get("location") or {}).get("display_name"),
+            "salary": salary_range(i.get("salary_min"), i.get("salary_max"))}))
 
-    remotive_url = "https://remotive.com/api/remote-jobs"
-    remotive_params = {"search": query_string, "limit": 30}
-
-    himalayas_url = "https://himalayas.app/jobs/api"
-    himalayas_params = {"q": query_string, "limit": 30}
-
-    jobicy_url = "https://jobicy.com/api/v2/remote-jobs"
-    jobicy_params = {"tag": search_skills[0] if search_skills else "developer", "count": 30}
-
-    results = []
-
-    async def fetch_adzuna(client):
-        if not (adzuna_app_id and adzuna_app_key):
-            return  # Adzuna is optional: skip it when the keys are not configured
+    async def fetch(client, source, url, params, key, to_job) -> List[dict]:
         try:
-            resp = await client.get(adzuna_url, params=adzuna_params, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json().get("results", [])
-                for item in data:
-                    title = item.get("title", "")
-                    if not is_fresher_role(title): continue
-
-                    salary_min = item.get("salary_min", "")
-                    salary_max = item.get("salary_max", "")
-                    salary = f"${salary_min} - ${salary_max}" if salary_min and salary_max else str(salary_min or salary_max or "")
-                    company = item.get("company", {}).get("display_name", "")
-                    loc = item.get("location", {}).get("display_name", "")
-                    results.append({
-                        "title": title,
-                        "company": company,
-                        "description": clean_html(item.get("description", "")),
-                        "url": item.get("redirect_url", ""),
-                        "location": loc,
-                        "salary": salary.strip(),
-                        "source": "adzuna"
-                    })
-        except Exception:
-            pass
-
-    async def fetch_remotive(client):
-        try:
-            resp = await client.get(remotive_url, params=remotive_params, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json().get("jobs", [])
-                for item in data:
-                    title = item.get("title", "")
-                    if not is_fresher_role(title): continue
-
-                    results.append({
-                        "title": title,
-                        "company": item.get("company_name", ""),
-                        "description": clean_html(item.get("description", "")),
-                        "url": item.get("url", ""),
-                        "location": item.get("candidate_required_location", ""),
-                        "salary": item.get("salary", ""),
-                        "source": "remotive"
-                    })
-        except Exception:
-            pass
-
-    async def fetch_himalayas(client):
-        try:
-            resp = await client.get(himalayas_url, params=himalayas_params, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json().get("jobs", [])
-                for item in data:
-                    title = item.get("title", "")
-                    if not is_fresher_role(title): continue
-
-                    results.append({
-                        "title": title,
-                        "company": item.get("companyName", ""),
-                        "description": clean_html(item.get("description", "")),
-                        "url": item.get("applicationUrl", ""),
-                        "location": item.get("location", ""),
-                        "salary": "",
-                        "source": "himalayas"
-                    })
-        except Exception:
-            pass
-
-    async def fetch_jobicy(client):
-        try:
-            resp = await client.get(jobicy_url, params=jobicy_params, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json().get("jobs", [])
-                for item in data:
-                    title = item.get("jobTitle", "")
-                    if not is_fresher_role(title): continue
-
-                    s_min = item.get("annualSalaryMin", "")
-                    s_max = item.get("annualSalaryMax", "")
-                    salary = f"${s_min} - ${s_max}" if s_min and s_max else str(s_min or s_max or "")
-                    results.append({
-                        "title": title,
-                        "company": item.get("companyName", ""),
-                        "description": clean_html(item.get("jobDescription", "")),
-                        "url": item.get("url", ""),
-                        "location": item.get("jobGeo", ""),
-                        "salary": salary.strip(),
-                        "source": "jobicy"
-                    })
-        except Exception:
-            pass
+            resp = await client.get(url, params=params)
+            if resp.status_code != 200:
+                return []
+            jobs = []
+            for item in resp.json().get(key, []):
+                job = {k: str(v or "").strip() for k, v in to_job(item).items()}
+                # Remotive has no country filter: keep its jobs only when they are open to the country.
+                if is_fresher_role(job["title"]) and (source != "remotive" or re.search(rf"\b({words})\b", job["location"].lower())):
+                    jobs.append({**job, "description": clean_html(job["description"]), "source": source})
+            return jobs
+        except Exception:  # one broken board must not stop the others
+            return []
 
     async with httpx.AsyncClient(timeout=10) as client:
-        await asyncio.gather(
-            fetch_adzuna(client),
-            fetch_remotive(client),
-            fetch_himalayas(client),
-            fetch_jobicy(client),
-            return_exceptions=True
-        )
+        found = await asyncio.gather(*(fetch(client, *s) for s in sources))
+    results = [job for jobs in found for job in jobs]
 
     seen = set()
     deduped = []
@@ -161,7 +90,7 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
         if key not in seen:
             seen.add(key)
             # Only http(s) links: a javascript: URL from a job board would run code when clicked.
-            if not str(r["url"]).lower().startswith(("http://", "https://")):
+            if not r["url"].lower().startswith(("http://", "https://")):
                 r["url"] = ""
             deduped.append(r)
 
@@ -195,7 +124,7 @@ def rank_live_jobs(jobs: List[dict], resume_text: str, resume_skills: List[str])
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
-async def get_live_job_matches(resume_id: str, location: str = "in", limit: int = 20, user: dict = Depends(current_user)):
+async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
     skills = resume.get("skills", [])
     resume_text = resume.get("extracted_text", "")

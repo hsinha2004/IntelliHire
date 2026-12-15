@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import smtplib
 import time
 from datetime import datetime
@@ -63,10 +64,14 @@ def oid(id_str: str) -> ObjectId:
         raise HTTPException(status_code=400, detail="Invalid ID format")
     return ObjectId(id_str)
 
+MIN_FREE_DISK_BYTES = 2 * 1024**3  # keep room for backups, Docker and deploys
+
 def read_pdf_upload(file: UploadFile) -> bytes:
-    """Returns the upload's bytes, or None if it is not a PDF. Raises 413 past the size limit."""
+    """Returns the upload's bytes, or None if it is not a PDF. Raises 413 past the size limit, 507 when the disk is nearly full."""
     if not (file.filename or "").lower().endswith(".pdf"):
         return None
+    if shutil.disk_usage(UPLOAD_DIR).free < MIN_FREE_DISK_BYTES:
+        raise HTTPException(status_code=507, detail="The server is out of storage space, please try again later")
     content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"{file.filename} is larger than 10 MB")

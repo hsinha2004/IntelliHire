@@ -1,5 +1,6 @@
 """API tests against a real MongoDB, using the throwaway `intellihire_test` database.
 Local: `docker run -d -p 27017:27017 mongo:7`, then `python -m pytest` from backend/. Skipped when no MongoDB answers."""
+import asyncio
 import os
 import time
 
@@ -19,7 +20,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import core  # noqa: E402
 import main  # noqa: E402
-from routes import applications, auth, digest, learning  # noqa: E402
+import httpx  # noqa: E402
+
+from routes import applications, auth, digest, learning, live_jobs, resumes  # noqa: E402
 
 api = TestClient(main.app)
 JOB = ("We are hiring a backend engineer to build Python APIs with Docker and PostgreSQL on AWS. "
@@ -54,6 +57,10 @@ def test_tracker_crud_and_ownership(monkeypatch):
     app_id = r.json()["id"]
 
     assert api.post("/api/applications", headers=me, json={"title": "Dup", "company": "Acme", "url": "https://x.dev/1"}).status_code == 409
+    second = api.post("/api/applications", headers=me, json={"title": "Two", "company": "Acme", "url": "https://x.dev/2"}).json()["id"]
+    assert api.patch(f"/api/applications/{second}", headers=me, json={"url": "https://x.dev/1"}).status_code == 409
+    assert api.patch(f"/api/applications/{second}", headers=me, json={"url": "https://x.dev/2"}).status_code == 200
+    api.delete(f"/api/applications/{second}", headers=me)
 
     r = api.patch(f"/api/applications/{app_id}", headers=me, json={"status": "applied", "notes": "Sent via referral"})
     assert r.json()["status"] == "applied"
@@ -112,7 +119,7 @@ def test_scoring_history_and_tailoring(monkeypatch):
     assert api.post(f"/api/applications/{app['id']}/tailor", headers=me).status_code == 200
 
 
-def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to():
+def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to(monkeypatch):
     cand = register("e@test.dev")
     rec_a, rec_b = register("ra@test.dev", "recruiter"), register("rb@test.dev", "recruiter")
     resume_id = upload_resume(cand, "Jane Doe Python developer.")
@@ -123,6 +130,15 @@ def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to():
     api.post(f"/api/resumes/{resume_id}/apply/{job['job_id']}", headers=cand)
     assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_a).status_code == 200
     assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_b).status_code == 404
+
+    # Uploads stop before one account or a nearly full disk can take the server down.
+    monkeypatch.setattr(resumes, "MAX_RESUMES", 1)
+    doc = fitz.open()
+    doc.new_page()
+    assert api.post("/api/upload-resume/", headers=cand, files={"file": ("cv.pdf", doc.tobytes())}).status_code == 400
+    monkeypatch.setattr(resumes, "MAX_RESUMES", 20)
+    monkeypatch.setattr(core, "MIN_FREE_DISK_BYTES", 10**18)
+    assert api.post("/api/upload-resume/", headers=cand, files={"file": ("cv.pdf", doc.tobytes())}).status_code == 507
 
     # Job text is capped so one posting cannot stall scoring for everyone.
     huge = {"title": "Dev", "company": "A", "description": "x " * 20000}
@@ -153,6 +169,8 @@ def test_password_reset_signs_out_old_sessions(monkeypatch):
     assert sent == []  # same answer, but no email for unknown addresses
 
     api.post("/api/auth/forgot-password", json={"email": "d@test.dev"})
+    assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 200
+    assert len(sent) == 1  # one reset email per 5 minutes, so nobody can flood an inbox
     token = sent[0].split("token=")[1].split()[0]
     time.sleep(1.1)  # tokens carry whole seconds
     r = api.post("/api/auth/reset-password", json={"token": token, "password": "newpass99"})
@@ -251,6 +269,7 @@ def test_weekly_digest(monkeypatch):
     stop = link_form(sent[0][1], "unsubscribe")
     tampered = {**stop, "sig": stop["sig"][:-1] + ("1" if stop["sig"][-1] == "0" else "0")}
     assert api.post("/api/email/unsubscribe", data=tampered).status_code == 400
+    assert api.post("/api/email/unsubscribe", data={**stop, "sig": "é"}).status_code == 400
     assert api.get("/api/email/unsubscribe", params=stop).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
     assert api.post("/api/email/unsubscribe", data=stop).status_code == 200
@@ -277,3 +296,21 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     with pytest.raises(HTTPException) as e:
         core.ai_json("hi", Out)
     assert e.value.status_code == 502
+
+
+def test_live_jobs_drop_senior_roles_and_unsafe_links(monkeypatch):
+    async def fake_get(self, url, params=None, **kwargs):
+        where = "candidate_required_location"
+        jobs = [{"title": "Python Developer", "company_name": "A", "url": "javascript:alert(1)", where: "Worldwide"},
+                {"title": "Senior Python Developer", "company_name": "B", "url": "https://b.dev/1", where: "Worldwide"},
+                {"title": "Junior Developer", "company_name": None, "url": "https://c.dev/1", where: "APAC, India"},
+                {"title": "Backend Developer", "company_name": "D", "url": "https://d.dev/1", where: "USA"}]  # not open to India
+        return httpx.Response(200, json={"jobs": jobs} if "remotive" in url else {})
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
+
+    jobs = asyncio.run(live_jobs.fetch_live_jobs(["python"]))
+    assert [(j["title"], j["url"]) for j in jobs] == [("Python Developer", ""), ("Junior Developer", "https://c.dev/1")]
+
+    me = register("live@test.dev")
+    assert api.get("/api/resumes/0123456789abcdef01234567/live-jobs", headers=me, params={"location": "../x"}).status_code == 422
