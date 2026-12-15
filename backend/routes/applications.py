@@ -6,13 +6,19 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, ai_json, latest_resume, oid, parse_mongo_id,
-                  scoring_resume)
+from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
+
+from core import (ai_quota, applications_collection, current_user, ai_json, jobs_collection, latest_resume, oid,
+                  parse_mongo_id, resumes_collection, scoring_resume, users_collection)
 from nlp import nlp_pipeline
 
 router = APIRouter()
 
 Status = Literal["saved", "applied", "interview", "offer", "rejected"]
+# A portal job's stage follows the recruiter's decision; "withdrawn" means the candidate pulled the application.
+STAGE_FOR_DECISION = {"pending": "applied", "shortlisted": "interview", "accepted": "offer", "rejected": "rejected",
+                      "withdrawn": "saved"}
 MAX_TAILORED_VERSIONS = 5
 MAX_SCORE_HISTORY = 50
 MAX_APPLICATIONS = 200  # keeps each full re-score (rescore, "mark as learned") small
@@ -80,6 +86,82 @@ def apply_score(app: dict, resume: Optional[dict]) -> dict:
     return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
+def stage_change(status: str, now: datetime) -> dict:
+    return {"$set": {"status": status, "updated_at": now}, "$push": {"status_history": {"status": status, "at": now}}}
+
+
+def insert_application(user: dict, fields: dict) -> dict:
+    """Stores a new tracked job, scored against the user's resume."""
+    now = datetime.utcnow()
+    doc = {"description": "", "url": None, "location": None, "source": None, "notes": "", **fields,
+           "user_id": user["id"], "match": None, "score_history": [], "tailored": [],
+           "status_history": [{"status": fields["status"], "at": now}], "created_at": now, "updated_at": now}
+    update = apply_score(doc, scoring_resume(user))
+    if update:
+        doc["match"] = update["$set"]["match"]
+        doc["score_history"] = update["$push"]["score_history"]["$each"]
+    doc["_id"] = applications_collection.insert_one(doc).inserted_id
+    return doc
+
+
+def track_portal_application(user: dict, job: dict) -> None:
+    """Puts a job the candidate applied to on the portal into their tracker; the stage then follows the recruiter."""
+    job_id = str(job["_id"])
+    if applications_collection.find_one({"user_id": user["id"], "job_id": job_id}, {"_id": 1}):
+        return  # already tracked: sync_portal_stages moves it to Applied
+    if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
+        return  # the application itself still goes through; only the tracker is full
+    try:
+        insert_application(user, {"title": job["title"][:200], "company": job["company"][:200],
+                                  "description": job.get("description", ""), "location": job.get("location"),
+                                  "source": "portal", "job_id": job_id, "status": "applied", "decision": "pending"})
+    except DuplicateKeyError:
+        pass  # a second click got here first
+
+
+def backfill_portal_applications(user: dict) -> None:
+    """Once per user: portal applications made before the tracker followed them get added now."""
+    if user.get("tracker_backfilled"):
+        return
+    applied = set()
+    for r in resumes_collection.find({"user_id": user["id"]}, {"applied_jobs": 1}):
+        applied |= set(r.get("applied_jobs", []))
+    for job in jobs_collection.find({"_id": {"$in": [ObjectId(i) for i in applied if ObjectId.is_valid(i)]}},
+                                    {"title": 1, "company": 1, "description": 1, "location": 1}):
+        track_portal_application(user, job)
+    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"tracker_backfilled": True}})
+
+
+def sync_portal_stages(user: dict, apps: List[dict]) -> None:
+    """Moves each portal job's stage when the recruiter's decision changed since we last looked, and keeps the
+    decision on the row. A stage the candidate set by hand stays until the recruiter changes something."""
+    portal = [a for a in apps if a.get("job_id")]
+    if not portal:
+        return
+    ids = [a["job_id"] for a in portal]
+    decisions = {}
+    for r in resumes_collection.find({"user_id": user["id"], "applied_jobs": {"$in": ids}},
+                                     {"applied_jobs": 1, "application_status": 1}):
+        for jid in set(r.get("applied_jobs", [])) & set(ids):
+            decisions[jid] = r.get("application_status", {}).get(jid, "pending")
+    open_jobs = {str(j["_id"]) for j in jobs_collection.find(
+        {"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}}, {"_id": 1})}
+    now = datetime.utcnow()
+    for app in portal:
+        jid = app["job_id"]
+        decision = decisions.get(jid) or ("withdrawn" if jid in open_jobs else "closed")
+        if decision == app.get("decision"):
+            continue
+        update = {"$set": {"decision": decision}}
+        stage = STAGE_FOR_DECISION.get(decision)
+        if stage and stage != app["status"]:
+            update = stage_change(stage, now)
+            update["$set"]["decision"] = decision
+            app["status"], app["updated_at"] = stage, now
+        applications_collection.update_one({"_id": app["_id"]}, update)
+        app["decision"] = decision
+
+
 def public(app: dict, full: bool = False) -> dict:
     app = parse_mongo_id(dict(app))
     if not full:
@@ -90,7 +172,10 @@ def public(app: dict, full: bool = False) -> dict:
 
 @router.get("/applications")
 def list_applications(user: dict = Depends(current_user)):
-    apps = applications_collection.find({"user_id": user["id"]}, {"tailored": 0, "interview": 0}).sort("updated_at", -1)
+    backfill_portal_applications(user)
+    apps = list(applications_collection.find({"user_id": user["id"]}, {"tailored": 0, "interview": 0}))
+    sync_portal_stages(user, apps)
+    apps.sort(key=lambda a: a["updated_at"], reverse=True)
     return [public(a) for a in apps]
 
 
@@ -98,17 +183,14 @@ def list_applications(user: dict = Depends(current_user)):
 def create_application(body: ApplicationCreate, user: dict = Depends(current_user)):
     if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
         raise HTTPException(status_code=400, detail=f"You can track up to {MAX_APPLICATIONS} jobs. Remove some old ones first.")
-    if body.url and applications_collection.find_one({"user_id": user["id"], "url": body.url}, {"_id": 1}):
+    dup = body.url and applications_collection.find_one({"user_id": user["id"], "url": body.url})
+    if dup:
+        # Applying to a job that was only saved moves it to Applied instead of failing.
+        if body.status == "applied" and dup["status"] == "saved":
+            applications_collection.update_one({"_id": dup["_id"]}, stage_change("applied", datetime.utcnow()))
+            return public(applications_collection.find_one({"_id": dup["_id"]}, {"tailored": 0, "interview": 0}))
         raise HTTPException(status_code=409, detail="This job is already in your tracker")
-    now = datetime.utcnow()
-    doc = {**body.model_dump(), "user_id": user["id"], "match": None, "score_history": [], "tailored": [],
-           "status_history": [{"status": body.status, "at": now}], "created_at": now, "updated_at": now}
-    update = apply_score(doc, scoring_resume(user))
-    if update:
-        doc["match"] = update["$set"]["match"]
-        doc["score_history"] = update["$push"]["score_history"]["$each"]
-    doc["_id"] = applications_collection.insert_one(doc).inserted_id
-    return public(doc)
+    return public(insert_application(user, body.model_dump()))
 
 
 @router.get("/applications/{app_id}")

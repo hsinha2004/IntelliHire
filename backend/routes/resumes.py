@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core import (UPLOAD_DIR, ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
 from nlp import nlp_pipeline
-from routes.applications import BulletRewrite, score_against
+from routes.applications import BulletRewrite, score_against, track_portal_application
 
 router = APIRouter()
 
@@ -211,12 +211,14 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
 def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Apply to a job using a resume"""
     own_resume(resume_id, user)
-    if not jobs_collection.find_one({"_id": oid(job_id)}, {"_id": 1}):
+    job = jobs_collection.find_one({"_id": oid(job_id)}, {"title": 1, "company": 1, "description": 1, "location": 1})
+    if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id}})
     # Only a first application starts as pending, so withdrawing and re-applying keeps the recruiter's decision.
     resumes_collection.update_one({"_id": oid(resume_id), f"application_status.{job_id}": {"$exists": False}},
                                   {"$set": {f"application_status.{job_id}": "pending"}})
+    track_portal_application(user, job)
     return {"message": "Successfully applied to job", "applied": True}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")

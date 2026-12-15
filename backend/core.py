@@ -43,6 +43,11 @@ try:
     ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
 except Exception as e:
     print(f"Warning: could not set AI usage expiry: {e}")
+try:  # one tracker entry per portal job, so a double-click on Apply cannot add two
+    applications_collection.create_index([("user_id", 1), ("job_id", 1)], unique=True,
+                                         partialFilterExpression={"job_id": {"$type": "string"}})
+except Exception as e:
+    print(f"Warning: could not index tracked portal jobs: {e}")
 
 # Ensure upload directory exists
 UPLOAD_DIR = "./uploads"
