@@ -55,14 +55,8 @@ def register_user(user: UserCreate):
 def login_user(username: str = Form(...), password: str = Form(...)):
     """OAuth2-style form login: username=<email>&password=<password>"""
     user = users_collection.find_one({"email": clean_email(username)})
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    if not user.get("password_hash"):
-        # shortcut: accounts made before passwords existed claim theirs on first login; drop this once every old account has logged in.
-        if len(password) < 6:
-            raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
-        users_collection.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(password)}})
-    elif not verify_password(password, user["password_hash"]):
+    # An account without a password (made before passwords existed) can only get one through "Forgot password".
+    if not user or not user.get("password_hash") or not verify_password(password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
