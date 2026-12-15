@@ -2,19 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Flap } from "../components/Concourse";
 import { authStyles } from "./Login";
-import { 
-  User, 
-  Mail, 
-  Lock, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  Brain, 
-  AlertCircle,
-  CheckCircle2,
-  Briefcase,
-  UserCircle
-} from "lucide-react";
+import { Eye, EyeOff, AlertCircle } from "lucide-react";
 import { authAPI } from "../services/api";
 
 const Register = () => {
@@ -84,12 +72,6 @@ const Register = () => {
       setIsLoading(false);
     }
   };
-
-  const features = [
-    { icon: CheckCircle2, text: "Free forever plan" },
-    { icon: CheckCircle2, text: "No credit card required" },
-    { icon: CheckCircle2, text: "Cancel anytime" },
-  ];
 
   return (
     <div className="auth-page">

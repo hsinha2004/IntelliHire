@@ -83,6 +83,7 @@ def get_jobs(user: dict = Depends(current_recruiter)):
             "job_type": j.get("job_type"),
             "experience_required": j.get("experience_required"),
             "required_skills": j.get("required_skills", []),
+            "created_at": j.get("created_at"),
             "candidates_count": counts[str(j["_id"])]
         }
         for j in jobs
@@ -137,10 +138,19 @@ def delete_job(job_id: str, user: dict = Depends(current_recruiter)):
     return {"message": "Job deleted successfully"}
 
 
+MAX_FILES_PER_UPLOAD = 20
+MAX_UPLOADS_PER_JOB = 200  # each one is a PDF on the server's disk, like MAX_RESUMES for candidates
+
+
 @router.post("/jobs/{job_id}/upload-candidates")
 def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...), user: dict = Depends(current_recruiter)):
     """Upload multiple resumes directly attached to one of the recruiter's jobs"""
     own_job(job_id, user)
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(status_code=400, detail=f"Upload up to {MAX_FILES_PER_UPLOAD} resumes at a time.")
+    held = resumes_collection.count_documents({"job_id": job_id, "user_id": "recruiter_upload"})
+    if held + len(files) > MAX_UPLOADS_PER_JOB:
+        raise HTTPException(status_code=400, detail=f"A job can hold up to {MAX_UPLOADS_PER_JOB} uploaded resumes. It has {held}.")
     uploaded = []
 
     for file in files:

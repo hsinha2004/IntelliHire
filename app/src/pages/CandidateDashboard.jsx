@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
-import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI } from "../services/api";
+import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, errorMessage } from "../services/api";
 import ApplicationTracker from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import WeeklyEmailToggle from "../components/WeeklyEmailToggle";
@@ -120,7 +120,7 @@ const CandidateDashboard = () => {
         setRecommendations([]);
       }
     } catch (error) {
-      console.error("Error fetching dashboard data:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't load your dashboard. Check your connection and refresh.") });
     }
   };
 
@@ -222,13 +222,13 @@ const CandidateDashboard = () => {
     if (!targetJobDescription.trim() || !analysis?.resume_id) return;
     setIsAnalyzingGaps(true);
     try {
-      const response = await resumeAPI.getFeedback(analysis.resume_id, { job_description: targetJobDescription });
+      const response = await resumeAPI.getSkillGaps(analysis.resume_id, targetJobDescription);
       setAnalysis(prev => ({
         ...prev,
         skill_gaps: response.data.missing_skills || []
       }));
     } catch (error) {
-      console.error("Error analyzing gaps", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't check this job right now. Try again.") });
     } finally {
       setIsAnalyzingGaps(false);
     }

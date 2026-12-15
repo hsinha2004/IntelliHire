@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp } from "lucide-react";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
-import { jobsAPI, resumeAPI } from "../services/api";
+import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
 
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
@@ -62,7 +62,7 @@ const RecruiterDashboard = () => {
       const response = await jobsAPI.getAll();
       setJobs(response.data);
     } catch (error) {
-      console.error("Error fetching jobs:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't load your jobs. Refresh to try again.") });
     }
   };
 
@@ -73,7 +73,7 @@ const RecruiterDashboard = () => {
       setCandidates(response.data.candidates);
       setSelectedJob(jobs.find((j) => j.job_id === jobId));
     } catch (error) {
-      console.error("Error fetching candidates:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't load candidates for this job. Try again.") });
     } finally {
       setIsLoading(false);
     }
@@ -114,7 +114,7 @@ const RecruiterDashboard = () => {
       });
       fetchJobs();
     } catch (error) {
-      console.error("Error creating job:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't post this job. Check the fields; the description can be up to 20,000 characters.") });
     } finally {
       setIsLoading(false);
     }
@@ -147,7 +147,7 @@ const RecruiterDashboard = () => {
         setSelectedJob(updated.data);
       }
     } catch (error) {
-      console.error("Error updating job:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't save your changes. Check the fields; the description can be up to 20,000 characters.") });
     } finally {
       setIsLoading(false);
     }
@@ -165,7 +165,7 @@ const RecruiterDashboard = () => {
         }
         fetchJobs();
       } catch (error) {
-        console.error("Error deleting job:", error);
+        setNotice({ type: "error", text: errorMessage(error, "Couldn't delete this job. Try again.") });
       } finally {
         setIsLoading(false);
       }
@@ -179,7 +179,7 @@ const RecruiterDashboard = () => {
       tab.location.href = URL.createObjectURL(response.data);
     } catch (error) {
       tab.close();
-      console.error("Error opening CV:", error);
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't open this CV. Try again.") });
     }
   };
 

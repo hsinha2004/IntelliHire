@@ -145,6 +145,29 @@ def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to(monkeypatch):
     assert api.post("/api/jobs/", headers=rec_a, json=huge).status_code == 422
 
 
+def test_recruiter_decision_survives_reapply(monkeypatch):
+    cand, rec = register("g@test.dev"), register("rg@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()["job_id"]
+    assert api.get("/api/jobs/", headers=rec).json()[0]["created_at"]
+    gaps = api.post(f"/api/resumes/{resume_id}/skill-gaps", headers=cand, json={"job_description": JOB}).json()["missing_skills"]
+    assert "docker" in [s.lower() for s in gaps] and "python" not in [s.lower() for s in gaps]
+
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    assert api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec, json={"status": "rejected"}).status_code == 200
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    assert core.resumes_collection.find_one({"_id": core.oid(resume_id)})["application_status"][job_id] == "rejected"
+
+    # Recruiter uploads are capped like candidate uploads, so one account cannot fill the disk.
+    from routes import jobs
+    monkeypatch.setattr(jobs, "MAX_UPLOADS_PER_JOB", 0)
+    doc = fitz.open()
+    doc.new_page()
+    pdf = ("cv.pdf", doc.tobytes(), "application/pdf")
+    assert api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec, files={"files": pdf}).status_code == 400
+
+
 def test_email_is_case_insensitive():
     register("Mixed.Case@Test.dev")
     assert api.post("/api/auth/login", data={"username": "mixed.case@test.dev ", "password": "secret123"}).status_code == 200
