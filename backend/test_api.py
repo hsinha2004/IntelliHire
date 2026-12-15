@@ -136,6 +136,12 @@ def test_email_is_case_insensitive():
     assert r.status_code == 400
 
 
+def test_account_without_password_cannot_be_claimed_by_logging_in():
+    core.users_collection.insert_one({"email": "old@test.dev", "name": "Old", "role": "candidate"})
+    assert api.post("/api/auth/login", data={"username": "old@test.dev", "password": "anything123"}).status_code == 401
+    assert "password_hash" not in core.users_collection.find_one({"email": "old@test.dev"})
+
+
 def test_password_reset_signs_out_old_sessions(monkeypatch):
     old = register("d@test.dev")
     assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 503  # no SMTP configured
