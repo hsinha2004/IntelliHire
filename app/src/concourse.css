@@ -86,10 +86,9 @@
 .cc-tabs { display: flex; gap: 22px; overflow-x: auto; scrollbar-width: none; flex: 1; }
 .cc-tabs::-webkit-scrollbar { display: none; }
 .cc-tab { position: relative; background: none; border: none; padding: 0 2px; font: 600 15px/1 var(--cc-cond); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cc-muted); cursor: pointer; white-space: nowrap; display: flex; align-items: center; }
-.cc-tab::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: transparent; }
 .cc-tab:hover:not(:disabled) { color: var(--cc-ink); }
 .cc-tab[aria-selected="true"] { color: var(--cc-ink); }
-.cc-tab[aria-selected="true"]::after { background: var(--cc-amber); }
+.cc-tab-line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--cc-amber); border-radius: 2px 2px 0 0; }
 .cc-tab:disabled { color: var(--cc-tab-off); cursor: not-allowed; }
 .cc-tab:focus-visible { outline-offset: -2px; }
 .cc-who { display: flex; align-items: center; gap: 14px; flex-shrink: 0; font-size: 14px; color: var(--cc-muted); }
@@ -271,3 +270,60 @@
 .cc[data-theme="dark"] .cc-modal-overlay { background: rgba(0, 0, 0, 0.65); }
 .cc[data-theme="dark"] .btn-secondary:hover:not(:disabled) { border-color: var(--cc-muted); }
 .cc[data-theme="dark"] .cc-brand img { background: var(--cc-letter); border-radius: 50%; padding: 2px; }
+
+/* ── Motion ──────────────────────────────────────────────────────────────
+   One easing everywhere: quick out, soft landing. Rows arrive like a board updating,
+   panels settle, bars fill. Everything here switches off under reduced motion. */
+@keyframes cc-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cc-row { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+@keyframes cc-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.board tbody tr { animation: cc-row 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.board tbody tr:nth-child(2) { animation-delay: 35ms; }
+.board tbody tr:nth-child(3) { animation-delay: 70ms; }
+.board tbody tr:nth-child(4) { animation-delay: 105ms; }
+.board tbody tr:nth-child(5) { animation-delay: 140ms; }
+.board tbody tr:nth-child(6) { animation-delay: 175ms; }
+.board tbody tr:nth-child(7) { animation-delay: 210ms; }
+.board tbody tr:nth-child(n+8) { animation-delay: 245ms; }
+.board tbody tr.detail { animation-delay: 0ms; }
+
+.cc-panel, .cc-figures, .cc-empty { animation: cc-rise 0.36s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.cc-grid-2 > :nth-child(2) { animation-delay: 60ms; }
+.cc-bar-fill { transform-origin: left center; animation: cc-grow 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* hover and state changes */
+.board tbody tr, .bbtn, .bsel, .cc-seg button, .cc-who button, .cc-tab, .cc .btn, .rowlink, .btag, .ltag {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.bbtn:active:not(:disabled), .cc .btn:active:not(:disabled) { transform: scale(0.97); }
+
+/* theme switch: surfaces change colour together instead of snapping */
+.cc, .cc-top, .cc-panel, .cc-figure, .cc-modal, .board-frame, .cc .form-input, .cc .form-select, .cc .form-textarea, .cc .file-upload, .cc-nav {
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc *, .cc *::before, .cc *::after { animation: none !important; transition: none !important; }
+}
+
+/* ── Public header (landing, sign in, register) ── */
+.cc-nav { background: var(--cc-panel); border-bottom: 1px solid var(--cc-line); position: sticky; top: 0; z-index: 50; }
+.cc-nav-in { max-width: 1200px; margin: 0 auto; padding: 0 32px; height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.cc-nav .cc-brand { text-decoration: none; }
+.cc-nav-links { display: flex; align-items: center; gap: 22px; }
+.cc-nav-link { position: relative; background: none; border: none; padding: 8px 2px; font: 600 15px/1 var(--cc-cond); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cc-muted); text-decoration: none; cursor: pointer; }
+.cc-nav-link:hover { color: var(--cc-ink); }
+.cc-nav-link.active { color: var(--cc-ink); box-shadow: inset 0 -3px 0 var(--cc-amber); }
+.cc-nav-cta { text-decoration: none; }
+.cc-theme { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 8px; border: 1px solid var(--cc-line); border-radius: var(--radius-md); background: none; color: var(--cc-ink); cursor: pointer; }
+.cc-theme:hover { border-color: var(--cc-muted); }
+.cc-nav-phone { display: none; gap: 8px; }
+.cc-nav-menu { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 16px 16px; border-top: 1px solid var(--cc-line); }
+.cc-nav-menu .cc-nav-link { padding: 12px 0; }
+@media (min-width: 761px) { .cc-nav-menu { display: none; } }
+@media (max-width: 760px) {
+  .cc-nav-in { padding: 0 16px; height: 56px; }
+  .cc-nav-links { display: none; }
+  .cc-nav-phone { display: flex; }
+}

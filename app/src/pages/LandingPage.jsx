@@ -1,55 +1,113 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { motion, useInView, useScroll, useTransform, useSpring, useMotionTemplate, useMotionValue, useReducedMotion } from "framer-motion";
+import { motion, useScroll, useTransform, useSpring, useMotionTemplate, useMotionValue, useReducedMotion } from "framer-motion";
+import { Flap, scoreTone } from "../components/Concourse";
 
-const responsiveCss = `
+/* Landing page in the Concourse world: the hero is an example departure board, the scroll scene shows the
+   matching, and every surface reads theme tokens so dark mode holds. */
+const css = `
+  .lp { overflow-x: clip; }
+  .lp-wrap { max-width: 1200px; margin: 0 auto; padding: 0 40px; }
+  .lp-hero { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 56px; align-items: center; min-height: calc(100vh - 64px); padding-top: 40px; padding-bottom: 56px; }
+  .lp-hero h1 { font-size: clamp(2.6rem, 5vw, 4.4rem); font-weight: 700; line-height: 1.04; letter-spacing: -0.025em; margin: 0; color: var(--cc-ink); }
+  .lp-hero p.lead { font-size: 17.5px; line-height: 1.65; color: var(--cc-ink-2); max-width: 30em; margin: 22px 0 0; }
+  .lp-ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 32px; }
+  .lp-ctas .btn { padding: 13px 24px; font-size: 15.5px; text-decoration: none; }
+  .lp-note { margin: 12px 4px 0; font-size: 13.5px; color: var(--cc-muted); }
+  .lp-board { position: relative; }
+  .lp-board td.city { color: var(--cc-letter-dim); }
+  .lp-h2 { font-size: clamp(2rem, 3.4vw, 2.6rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--cc-ink); }
+  .lp-kicker { display: block; font: 600 13px/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-amber-ink); margin-bottom: 12px; }
+  .lp-section { padding-top: 72px; padding-bottom: 72px; }
+  .lp-features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 32px; }
+  .lp-feature { background: var(--cc-panel); border: 1px solid var(--cc-line); border-radius: 10px; padding: 22px 22px 24px; transition: border-color 0.2s ease, transform 0.2s ease; }
+  .lp-feature:hover { border-color: var(--cc-ink); transform: translateY(-2px); }
+  .lp-feature b { font: 600 14px/1 var(--cc-cond); letter-spacing: 0.1em; color: var(--cc-muted); }
+  .lp-feature h3 { font-size: 17px; font-weight: 700; margin: 12px 0 6px; color: var(--cc-ink); }
+  .lp-feature p { font-size: 15px; line-height: 1.6; color: var(--cc-ink-2); margin: 0; }
+  .lp-steps-board { list-style: none; margin: 0; padding: 0; }
+  .lp-steps-board li { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: baseline; padding: 16px 18px; border-bottom: 1px solid #262626; }
+  .lp-steps-board li:last-child { border-bottom: none; }
+  .lp-steps-board .n { font: 700 22px/1 var(--cc-cond); color: var(--cc-board-amber); }
+  .lp-steps-board .t { font: 700 21px/1.1 var(--cc-cond); letter-spacing: 0.03em; text-transform: uppercase; color: var(--cc-letter); }
+  .lp-steps-board .d { font-size: 15px; line-height: 1.55; color: var(--cc-letter-dim); }
+  .lp-cta { background: var(--cc-board); border-radius: 10px; padding: 48px 40px; box-shadow: 0 0 0 8px var(--cc-steel); margin: 8px; }
+  .lp-cta small { display: block; font: 600 13px/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-board-amber); margin-bottom: 16px; }
+  .lp-cta h2 { font: 700 clamp(2rem, 4vw, 3rem)/1.05 var(--cc-cond); text-transform: uppercase; letter-spacing: 0.02em; color: var(--cc-letter); margin: 0 0 12px; }
+  .lp-cta p { font-size: 16px; color: var(--cc-letter-dim); max-width: 34em; margin: 0 0 26px; }
+  .lp-cta a { display: inline-flex; align-items: center; gap: 8px; background: var(--cc-letter); color: #121212; border-radius: 6px; padding: 12px 22px; font-weight: 600; text-decoration: none; transition: background-color 0.15s ease; }
+  .lp-cta a:hover { background: #fff; }
+  .lp-foot { border-top: 1px solid var(--cc-line); padding-top: 28px; padding-bottom: 28px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 14px; color: var(--cc-muted); }
+  .lp-foot strong { color: var(--cc-ink); }
   @media (max-width: 960px) {
-    .lp-hero { flex-direction: column !important; padding: 32px 20px 0 !important; min-height: 0 !important; gap: 24px !important; }
-    .lp-hero-copy { width: 100% !important; padding-top: 24px !important; }
-    .lp-hero-art { flex: none !important; width: 100%; max-width: 560px; align-self: center; }
-    .lp-section { padding-left: 20px !important; padding-right: 20px !important; }
-    .lp-grid { grid-template-columns: repeat(2, 1fr) !important; }
+    .lp-wrap { padding: 0 20px; }
+    .lp-hero { grid-template-columns: 1fr; min-height: 0; gap: 36px; padding-top: 32px; }
+    .lp-features { grid-template-columns: repeat(2, 1fr); }
     .lp-scene-grid { grid-template-columns: 1fr !important; gap: 8px !important; padding: 0 20px !important; }
-    .lp-scene-copy h2 { font-size: 30px !important; margin-bottom: 16px !important; }
     .lp-steps { flex-direction: row !important; gap: 12px !important; }
     .lp-steps p { display: none; }
-    .lp-steps h3 { font-size: 14px !important; }
+    .lp-steps h3 { font-size: 15px !important; }
     .lp-stage { transform: scale(0.8); transform-origin: top center; margin: 0 0 -112px calc(50% - 350px); }
   }
   @media (max-width: 640px) {
-    .lp-hero-art { height: 440px !important; }
-    .lp-hero-art .lp-card-parse { display: none; }
-    .lp-hero-art .lp-card-match { left: 50% !important; margin-left: -130px; }
-    .lp-grid { grid-template-columns: 1fr !important; }
-    .lp-cta { padding: 40px 24px !important; }
+    .lp-features { grid-template-columns: 1fr; }
+    .lp-board .city { display: none; }
+    .lp-steps-board li { grid-template-columns: 44px 1fr; }
+    .lp-steps-board .d { grid-column: 2; }
+    .lp-cta { padding: 32px 22px; }
     .lp-stage { transform: scale(0.5); margin-bottom: -280px; }
   }
 `;
 
-const stagger = (sc=0.1,dc=0) => ({ hidden:{}, show:{ transition:{ staggerChildren:sc, delayChildren:dc }}});
-const fadeUp = { hidden:{ opacity:0, y:24 }, show:{ opacity:1, y:0, transition:{ duration:0.6, ease:[0.16,1,0.3,1] }}};
-const scalePop = { hidden:{ scale:0.85 }, show:{ scale:1, transition:{ duration:0.5, ease:[0.16,1,0.3,1] }}};
+// The hero board cycles through example matches for a sample resume.
+const HERO_SETS = [
+  [ { m: 86, r: "Data Analyst", c: "Bengaluru", s: "None missing", fresh: true },
+    { m: 78, r: "Backend Developer", c: "Pune", s: "1 to learn" },
+    { m: 71, r: "ML Engineer Intern", c: "Hyderabad", s: "2 to learn" },
+    { m: 64, r: "Frontend Developer", c: "Remote", s: "None missing" },
+    { m: 47, r: "QA Engineer", c: "Noida", s: "3 to learn" } ],
+  [ { m: 91, r: "Python Developer", c: "Remote", s: "None missing", fresh: true },
+    { m: 82, r: "Data Engineer", c: "Chennai", s: "1 to learn" },
+    { m: 69, r: "Cloud Associate", c: "Gurugram", s: "2 to learn" },
+    { m: 58, r: "Product Analyst", c: "Mumbai", s: "1 to learn" },
+    { m: 44, r: "DevOps Trainee", c: "Pune", s: "3 to learn" } ],
+];
 
-const glass = { background:"rgba(255,255,255,0.85)", backdropFilter:"blur(20px)", WebkitBackdropFilter:"blur(20px)", border:"1px solid rgba(255,255,255,0.9)", boxShadow:"0 20px 60px rgba(0,0,0,0.12), 0 4px 16px rgba(0,0,0,0.06)", borderRadius:20 };
-
-const P = ({children,bg="#fff",c="#555",b="1px solid #e0e0e0",fw=500,fs=12}) => (
-  <span style={{display:"inline-flex",alignItems:"center",padding:"4px 12px",borderRadius:9999,fontSize:fs,fontWeight:fw,whiteSpace:"nowrap",background:bg,color:c,border:b,lineHeight:1.3}}>{children}</span>
-);
-
-const Donut = () => {
-  const r=40, cx=50, cy=50, C=2*Math.PI*r;
+function HeroBoard() {
+  const reduce = useReducedMotion();
+  const [set, setSet] = useState(0);
+  useEffect(() => {
+    if (reduce) return undefined;
+    const id = setInterval(() => setSet((n) => (n + 1) % HERO_SETS.length), 5200);
+    return () => clearInterval(id);
+  }, [reduce]);
   return (
-    <svg width="100" height="100" viewBox="0 0 100 100" style={{display:"block",margin:"4px auto 8px"}}>
-      <circle cx={cx} cy={cy} r={r} fill="none" stroke="#e5e5e5" strokeWidth="8"/>
-      <motion.circle cx={cx} cy={cy} r={r} fill="none" stroke="#E8521A" strokeWidth="8" strokeLinecap="round"
-        strokeDasharray={C} initial={{strokeDashoffset:C}} animate={{strokeDashoffset:C-(0.87*C)}}
-        transition={{duration:1.4,ease:[0.16,1,0.3,1],delay:0.5}}
-        style={{transform:"rotate(-90deg)",transformOrigin:"center"}}/>
-      <text x={cx} y={cy-3} textAnchor="middle" fontSize="22" fontWeight="800" fill="#1a1a1a">87%</text>
-      <text x={cx} y={cy+11} textAnchor="middle" fontSize="11" fill="rgba(0,0,0,0.58)">match</text>
-    </svg>
+    <div className="lp-board">
+      <div className="board-frame" aria-hidden="true">
+        <div className="board-scroll">
+          <table className="board">
+            <caption>Now matching · sample resume</caption>
+            <thead><tr><th>Match</th><th>Role</th><th className="city">City</th><th>Gaps</th></tr></thead>
+            <tbody>
+              {HERO_SETS[set].map((row, i) => (
+                <tr key={i}>
+                  <td className={`num ${scoreTone(row.m)}`}><Flap value={row.m} from="" /></td>
+                  <td>{row.fresh && <span className="lamp" />}<Flap value={row.r} from="" /></td>
+                  <td className="city"><Flap value={row.c} from="" /></td>
+                  <td className="dim"><Flap value={row.s} from="" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p className="lp-note">An example board. Yours is ranked against your own resume, with the missing skills one tap away.</p>
+    </div>
   );
-};
+}
+
+const rise = { initial: { opacity: 0, y: 18 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: "-60px" } };
+const ease = [0.16, 1, 0.3, 1];
 
 /* ── Scroll-driven 3D scene: a resume tilts, gets scanned, explodes into layers, skills lift out and match ── */
 const RESUME_SKILLS = [
@@ -63,7 +121,7 @@ const STEPS = [
 ];
 const RING_C = 2 * Math.PI * 42;
 
-const paperBlock = { position:"absolute", left:20, right:20, background:"#fff", borderRadius:8, border:"1px solid rgba(0,0,0,0.07)", padding:"10px 12px", transformStyle:"preserve-3d" };
+const paperBlock = { position:"absolute", left:20, right:20, background:"#fff", color:"#121212", borderRadius:8, border:"1px solid rgba(0,0,0,0.07)", padding:"10px 12px", transformStyle:"preserve-3d" };
 const line = (w, o=0.08) => <div style={{ width:w, height:6, borderRadius:3, background:`rgba(0,0,0,${o})`, marginTop:6 }}/>;
 
 function Layer({ explode, z, top, height, children }) {
@@ -80,7 +138,7 @@ function Chip({ p, rotX, i, label, hit }) {
   const unX = useTransform([lift, rotX], ([t, r]) => -r*t);
   const transform = useMotionTemplate`translateZ(${z}px) rotateX(${unX}deg)`;
   const m = 0.68 + i*0.02;
-  const background = useTransform(p, [m, m + 0.06], ["#ffffff", hit ? "#B83E17" : "#ffffff"]);
+  const background = useTransform(p, [m, m + 0.06], ["#ffffff", hit ? "#121212" : "#ffffff"]);
   const color = useTransform(p, [m, m + 0.06], ["#333333", hit ? "#ffffff" : "#6b6b6b"]);
   return (
     <motion.span style={{ display:"inline-block", padding:"4px 9px", borderRadius:9999, fontSize:11, fontWeight:600, border:"1px solid rgba(0,0,0,0.12)", whiteSpace:"nowrap", transformOrigin:"50% 100%", transform, background, color, boxShadow:"0 2px 6px rgba(0,0,0,0.08)" }}>
@@ -91,15 +149,16 @@ function Chip({ p, rotX, i, label, hit }) {
 
 function StepCaption({ p, i, step }) {
   const a = i / 3, b = (i + 1) / 3;
-  const color = useTransform(p, [a - 0.04, a, b, b + 0.04], ["#6b6b6b", "#111111", "#111111", "#6b6b6b"]);
-  const bar = useTransform(p, [a - 0.04, a, b, b + 0.04], ["#e2e2e2", "#B83E17", "#B83E17", "#e2e2e2"]);
+  // opacity, not colour, so the caption works in both themes
+  const opacity = useTransform(p, [a - 0.04, a, b, b + 0.04], [0.5, 1, 1, 0.5]);
+  const bar = useTransform(p, [a - 0.04, a, b, b + 0.04], [0.18, 1, 1, 0.18]);
   return (
     <li style={{ display:"flex", gap:14 }}>
-      <motion.span style={{ width:3, flexShrink:0, borderRadius:2, background:bar }}/>
-      <div>
-        <motion.h3 style={{ fontSize:18, fontWeight:700, margin:0, color }}>{step.t}</motion.h3>
-        <motion.p style={{ fontSize:14, lineHeight:1.6, margin:"4px 0 0", color }}>{step.d}</motion.p>
-      </div>
+      <motion.span style={{ width:3, flexShrink:0, borderRadius:2, background:"var(--cc-amber)", opacity:bar }}/>
+      <motion.div style={{ opacity }}>
+        <h3 style={{ fontSize:18, fontWeight:700, margin:0, color:"var(--cc-ink)" }}>{step.t}</h3>
+        <p style={{ fontSize:15, lineHeight:1.6, margin:"4px 0 0", color:"var(--cc-ink-2)" }}>{step.d}</p>
+      </motion.div>
     </li>
   );
 }
@@ -132,12 +191,12 @@ function Section2() {
   const scoreText = useTransform(score, v => `${Math.round(v)}%`);
 
   return (
-    <section ref={ref} className="lp-scene" style={{ position:"relative", height: reduce ? "auto" : "300vh" }}>
-      <div style={{ position: reduce ? "relative" : "sticky", top:72, height: reduce ? "auto" : "calc(100vh - 72px)", padding: reduce ? "48px 0" : 0, display:"flex", alignItems:"center" }}>
+    <section ref={ref} className="lp-scene" aria-labelledby="lp-scene-h" style={{ position:"relative", height: reduce ? "auto" : "300vh" }}>
+      <div style={{ position: reduce ? "relative" : "sticky", top:64, height: reduce ? "auto" : "calc(100vh - 64px)", padding: reduce ? "48px 0" : 0, display:"flex", alignItems:"center" }}>
         <div className="lp-scene-grid" style={{ maxWidth:1200, width:"100%", margin:"0 auto", padding:"0 40px", display:"grid", gridTemplateColumns:"minmax(260px, 360px) 1fr", gap:48, alignItems:"center" }}>
 
           <div className="lp-scene-copy">
-            <h2 style={{ fontSize:40, fontWeight:800, color:"#111", lineHeight:1.1, letterSpacing:"-0.03em", margin:"0 0 32px" }}>From resume to ranked match.</h2>
+            <h2 id="lp-scene-h" className="lp-h2" style={{ margin:"0 0 32px" }}>From resume to ranked match.</h2>
             <ol className="lp-steps" style={{ listStyle:"none", padding:0, margin:0, display:"flex", flexDirection:"column", gap:24 }}>
               {STEPS.map((s, i) => <StepCaption key={i} p={p} i={i} step={s}/>)}
             </ol>
@@ -147,16 +206,16 @@ function Section2() {
             {/* 3D resume group — every level keeps preserve-3d; no opacity/filter/overflow here or the depth flattens */}
             <motion.div style={{ position:"absolute", left:110, top:70, width:300, height:400, transformStyle:"preserve-3d", transform:groupTransform }}>
               {/* floor shadow */}
-              <motion.div style={{ position:"absolute", inset:"8% 4%", borderRadius:24, background:"rgba(60,40,90,0.35)", filter:"blur(28px)", transform:"translateZ(-60px)", scale:floorScale }}/>
+              <motion.div style={{ position:"absolute", inset:"8% 4%", borderRadius:24, background:"rgba(0,0,0,0.32)", filter:"blur(28px)", transform:"translateZ(-60px)", scale:floorScale }}/>
               {/* paper base */}
               <div style={{ position:"absolute", inset:0, background:"#fbfaf8", borderRadius:12, border:"1px solid rgba(0,0,0,0.08)", boxShadow:"0 1px 2px rgba(0,0,0,0.06)", transformStyle:"preserve-3d" }}>
                 {/* scan beam — a leaf, so its opacity can't flatten anything */}
-                <motion.div style={{ position:"absolute", left:0, right:0, top:scanTop, height:3, background:"#E8521A", boxShadow:"0 0 18px 4px rgba(232,82,26,0.45)", opacity:scanOpacity, transform:"translateZ(2px)" }}/>
+                <motion.div style={{ position:"absolute", left:0, right:0, top:scanTop, height:3, background:"#F2A900", boxShadow:"0 0 18px 4px rgba(242,169,0,0.5)", opacity:scanOpacity, transform:"translateZ(2px)" }}/>
               </div>
 
               <Layer explode={explode} z={130} top={20} height={64}>
                 <div style={{ display:"flex", gap:10, alignItems:"center" }}>
-                  <div style={{ width:36, height:36, borderRadius:"50%", background:"linear-gradient(135deg,#d6d0e6,#ece8f4)" }}/>
+                  <div style={{ width:36, height:36, borderRadius:"50%", background:"linear-gradient(135deg,#BFC2BD,#E3E4E0)" }}/>
                   <div>
                     <div style={{ fontSize:13, fontWeight:700, color:"#222" }}>Sarah Martinez</div>
                     <div style={{ fontSize:11, color:"#5c5c5c" }}>Senior ML Engineer</div>
@@ -184,19 +243,19 @@ function Section2() {
             </motion.div>
 
             {/* match card swings in once the skills are lifted */}
-            <motion.div style={{ position:"absolute", right:0, top:60, width:240, background:"#fff", borderRadius:16, padding:20, border:"1px solid rgba(0,0,0,0.06)", boxShadow:"0 24px 60px rgba(40,20,80,0.16), 0 4px 14px rgba(0,0,0,0.06)", transformOrigin:"100% 50%", transform:cardTransform, opacity:cardOpacity }}>
-              <div style={{ fontSize:14, fontWeight:700, color:"#111" }}>ML Engineer · Match</div>
+            <motion.div style={{ position:"absolute", right:0, top:60, width:240, background:"#121212", color:"#F4F4F0", borderRadius:6, padding:18, boxShadow:"0 0 0 7px #8E9399, 0 24px 60px rgba(0,0,0,0.28)", transformOrigin:"100% 50%", transform:cardTransform, opacity:cardOpacity }}>
+              <div style={{ font:"600 13px/1 'Barlow Condensed',sans-serif", letterSpacing:"0.14em", textTransform:"uppercase", color:"#F2A900" }}>ML Engineer · Match</div>
               <div style={{ position:"relative", width:110, height:110, margin:"14px auto 12px" }}>
                 <svg width="110" height="110" viewBox="0 0 100 100" style={{ transform:"rotate(-90deg)" }}>
-                  <circle cx="50" cy="50" r="42" fill="none" stroke="#ececec" strokeWidth="8"/>
-                  <motion.circle cx="50" cy="50" r="42" fill="none" stroke="#B83E17" strokeWidth="8" strokeLinecap="round" strokeDasharray={RING_C} style={{ strokeDashoffset:ringOffset }}/>
+                  <circle cx="50" cy="50" r="42" fill="none" stroke="#2A2A2A" strokeWidth="8"/>
+                  <motion.circle cx="50" cy="50" r="42" fill="none" stroke="#8FDA99" strokeWidth="8" strokeLinecap="butt" strokeDasharray={RING_C} style={{ strokeDashoffset:ringOffset }}/>
                 </svg>
-                <motion.span style={{ position:"absolute", inset:0, display:"flex", alignItems:"center", justifyContent:"center", fontSize:26, fontWeight:800, color:"#111", fontVariantNumeric:"tabular-nums" }}>{scoreText}</motion.span>
+                <motion.span style={{ position:"absolute", inset:0, display:"flex", alignItems:"center", justifyContent:"center", font:"700 30px/1 'Barlow Condensed',sans-serif", color:"#F4F4F0", fontVariantNumeric:"tabular-nums" }}>{scoreText}</motion.span>
               </div>
               <div style={{ display:"flex", flexWrap:"wrap", gap:5 }}>
-                {RESUME_SKILLS.filter(s => s.hit).map(s => <P key={s.l} bg="#fff4ef" c="#B83E17" b="1px solid rgba(184,62,23,0.25)" fs={11}>{s.l}</P>)}
+                {RESUME_SKILLS.filter(s => s.hit).map(s => <span key={s.l} className="btag have" style={{ margin:0, fontSize:11.5 }}>{s.l}</span>)}
               </div>
-              <div style={{ fontSize:12, color:"#5c5c5c", marginTop:10 }}>Missing: <span style={{ color:"#111", fontWeight:600 }}>Kubernetes</span></div>
+              <div style={{ fontSize:12.5, color:"#A9ABA6", marginTop:10 }}>Missing: <span style={{ color:"#FF7A6E", fontWeight:600 }}>Kubernetes</span></div>
             </motion.div>
           </div>
 
@@ -207,143 +266,75 @@ function Section2() {
 }
 
 export default function LandingPage() {
-  const heroRef = useRef(null);
-  const heroInView = useInView(heroRef, { once:true });
-
   return (
-    <div style={{width:"100%",position:"relative",overflowX:"clip",fontFamily:"'Inter',sans-serif",background:"radial-gradient(ellipse at top left,rgba(255,220,200,0.6),transparent 50%),radial-gradient(ellipse at bottom right,rgba(155,142,196,0.3),transparent 50%),#f8f8fc"}}>
+    <div className="lp">
+      <style>{css}</style>
 
-      <style>{responsiveCss}</style>
-      {/* ════ HERO ════ */}
-      <section ref={heroRef} className="lp-hero" style={{maxWidth:1200,margin:"0 auto",padding:"60px 40px 0",display:"flex",alignItems:"flex-start",gap:40,minHeight:"calc(100vh - 72px)",position:"relative",zIndex:10}}>
-        {/* Left */}
-        <motion.div className="lp-hero-copy" style={{width:"45%",flexShrink:0,paddingTop:60}} variants={stagger(0.1,0)} initial="hidden" animate={heroInView?"show":"hidden"}>
-          <motion.h1 variants={fadeUp} style={{fontSize:"clamp(3rem,5vw,4.5rem)",fontWeight:800,color:"#1a1a1a",lineHeight:1.1,letterSpacing:"-0.03em",margin:"0 0 0"}}>Hiring, without<br/>the guesswork.</motion.h1>
-          <motion.p variants={fadeUp} style={{fontSize:16,color:"rgba(0,0,0,0.66)",lineHeight:1.7,maxWidth:420,marginTop:20}}>Transform your recruitment process with intelligent models that understand skills, experience, and candidate potential.</motion.p>
-          <motion.div variants={fadeUp} style={{display:"flex",gap:12,marginTop:36}}>
-            <motion.div whileHover={{scale:1.02,boxShadow:"0 8px 24px rgba(0,0,0,0.2)"}} whileTap={{scale:0.98}}>
-              <Link to="/register" style={{display:"inline-flex",alignItems:"center",gap:8,background:"#1a1a1a",color:"#fff",borderRadius:8,padding:"14px 28px",fontSize:15,fontWeight:600,textDecoration:"none",border:"none"}}>Get Started →</Link>
-            </motion.div>
-            <motion.div whileHover={{borderColor:"rgba(0,0,0,0.5)"}}>
-              <Link to="/login" style={{display:"inline-flex",alignItems:"center",background:"transparent",border:"1.5px solid rgba(0,0,0,0.2)",color:"rgba(0,0,0,0.75)",borderRadius:8,padding:"14px 28px",fontSize:15,fontWeight:500,textDecoration:"none"}}>Sign In</Link>
-            </motion.div>
-          </motion.div>
+      <section className="lp-wrap lp-hero">
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}>
+          <h1>Hiring, without the guesswork.</h1>
+          <p className="lead">Transform your recruitment process with intelligent models that understand skills, experience, and candidate potential.</p>
+          <div className="lp-ctas">
+            <Link to="/register" className="btn btn-primary">Get started →</Link>
+            <Link to="/login" className="btn btn-secondary">Sign in</Link>
+          </div>
         </motion.div>
-
-        {/* Right */}
-        <div className="lp-hero-art" aria-hidden="true" style={{flex:1,position:"relative",height:520,marginTop:10}}>
-          {/* Card 1 — Match Score */}
-          <motion.div initial={{opacity:0,x:-40,y:20}} animate={heroInView?{opacity:1,x:0,y:0}:{}} transition={{duration:0.8,ease:[0.16,1,0.3,1]}}
-            className="lp-card-match" style={{...glass,position:"absolute",left:0,top:20,width:260,padding:20,willChange:"transform",transform:"perspective(1000px) rotateY(-8deg) rotateX(3deg)",zIndex:10}}>
-            <motion.div animate={{y:[0,-12,0]}} transition={{duration:4,repeat:Infinity,ease:"easeInOut"}} whileHover={{rotateY:"-4deg",rotateX:"1deg",scale:1.02}}>
-              <p style={{fontSize:15,fontWeight:700,color:"#1a1a1a",margin:"0 0 4px"}}>Match Score</p>
-              <Donut/>
-              <p style={{fontSize:11,fontWeight:700,color:"rgba(0,0,0,0.58)",textTransform:"uppercase",letterSpacing:"0.07em",margin:"16px 0 8px"}}>Matched skills</p>
-              <motion.div style={{display:"flex",flexWrap:"wrap",gap:6}} variants={stagger(0.08,0.8)} initial="hidden" animate={heroInView?"show":"hidden"}>
-                <motion.span variants={scalePop}><P bg="#1a1a1a" c="#fff" b="none" fw={600}>Python</P></motion.span>
-                <motion.span variants={scalePop}><P>Machine Learning</P></motion.span>
-                <motion.span variants={scalePop}><P>SQL</P></motion.span>
-                <motion.span variants={scalePop}><P>Docker</P></motion.span>
-              </motion.div>
-              <span style={{fontSize:12,color:"rgba(0,0,0,0.58)",marginTop:6,display:"block"}}>+4 more</span>
-            </motion.div>
-          </motion.div>
-
-          {/* Card 2 — Resume Parsing */}
-          <motion.div initial={{opacity:0,x:40,y:20}} animate={heroInView?{opacity:1,x:0,y:0}:{}} transition={{duration:0.8,delay:0.15,ease:[0.16,1,0.3,1]}}
-            className="lp-card-parse" style={{...glass,position:"absolute",right:0,top:40,width:300,willChange:"transform",transform:"perspective(1000px) rotateY(6deg) rotateX(2deg)",zIndex:5}}>
-            <motion.div animate={{y:[0,-8,0]}} transition={{duration:5,repeat:Infinity,ease:"easeInOut",delay:0.5}}>
-              <div style={{padding:"14px 16px 8px",borderBottom:"1px solid rgba(0,0,0,0.06)"}}>
-                <p style={{fontSize:14,fontWeight:700,color:"#1a1a1a",margin:0}}>Resume parsing</p>
-              </div>
-              <div style={{padding:"10px 16px",display:"flex",flexWrap:"wrap",gap:"4px 6px",alignItems:"center",lineHeight:1.7}}>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>Built a churn model in</span>
-                <P bg="var(--primary-ink)" c="#fff" b="none" fw={600} fs={11}>Python</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>with</span>
-                <P bg="var(--lilac-dark)" c="#fff" b="none" fw={600} fs={11}>Machine Learning</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>pipelines; cleaned 2M rows using</span>
-                <P bg="#1a1a1a" c="#fff" b="none" fw={600} fs={11}>Pandas</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>and</span>
-                <P bg="var(--primary-ink)" c="#fff" b="none" fw={600} fs={11}>SQL</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>then shipped the API in</span>
-                <P bg="var(--lilac-dark)" c="#fff" b="none" fw={600} fs={11}>Docker</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>on</span>
-                <P bg="#1a1a1a" c="#fff" b="none" fw={600} fs={11}>AWS</P>
-                <span style={{fontSize:11,color:"rgba(0,0,0,0.6)"}}>and cut report time by 40%.</span>
-              </div>
-              <div style={{padding:"8px 16px 14px",borderTop:"1px solid rgba(0,0,0,0.06)"}}>
-                <p style={{fontSize:13,fontWeight:700,color:"#1a1a1a",margin:"0 0 6px"}}>Skills</p>
-                <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-                  {["Python","Machine Learning","PyTorch","SQL","Docker","Pandas","AWS","Git"].map((t,i)=>(
-                    <span key={i} style={{padding:"3px 8px",borderRadius:6,fontSize:11,border:"1px solid rgba(0,0,0,0.12)",color:"rgba(0,0,0,0.65)"}}>{t}</span>
-                  ))}
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        </div>
+        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.1, ease }}>
+          <HeroBoard />
+        </motion.div>
       </section>
 
-      {/* ════ SECTION 2 ════ */}
-      <Section2/>
+      <Section2 />
 
-      {/* ════ FEATURES ════ */}
-      <section className="lp-section" style={{maxWidth:1200,margin:"0 auto",padding:"60px 40px 80px",position:"relative",zIndex:10}}>
-        <h2 style={{fontSize:40,fontWeight:800,color:"#111",lineHeight:1.1,margin:"0 0 40px",letterSpacing:"-0.03em"}}>Built for precision.</h2>
-        <div className="lp-grid" style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:16}}>
+      <section className="lp-wrap lp-section" aria-labelledby="lp-features-h">
+        <h2 id="lp-features-h" className="lp-h2" style={{ margin: 0 }}>Built for precision.</h2>
+        <div className="lp-features">
           {[
-            {t:"Resume Skill Extraction",d:"AI-powered analysis that automatically extracts and categorizes skills from resumes with high accuracy."},
-            {t:"AI Candidate Ranking",d:"Ranks applicants by semantic similarity to the job description plus a weighted match on required skills."},
-            {t:"AI Resume Feedback",d:"Section-by-section scores, rewritten bullet points and ATS tips, tailored to the job you target."},
-            {t:"Skill Gap Analysis",d:"Identify missing skills and get personalized learning recommendations for career growth."},
-            {t:"Reads Scanned Resumes",d:"Image-only PDFs fall back to OCR, so scanned and photographed resumes are analysed too."},
-            {t:"Live Job Search",d:"Pulls current openings from Remotive, Himalayas, Jobicy and Adzuna and ranks them against your resume."},
-          ].map((f,i)=>(
-            <motion.div key={i} initial={{y:20}} whileInView={{y:0}} viewport={{once:true,margin:"-50px"}} transition={{duration:0.5,delay:i*0.08}}
-              whileHover={{y:-4,boxShadow:"0 12px 40px rgba(0,0,0,0.1)"}}
-              style={{background:"rgba(255,255,255,0.72)",backdropFilter:"blur(16px)",border:"1px solid rgba(255,255,255,0.5)",boxShadow:"0 8px 32px rgba(0,0,0,0.08)",padding:"24px 20px",borderRadius:14,cursor:"default",transition:"box-shadow 0.3s"}}>
-              <h3 style={{fontSize:15,fontWeight:700,color:"#111",margin:"0 0 6px"}}>{f.t}</h3>
-              <p style={{fontSize:14,color:"#5c5c5c",lineHeight:1.6,margin:0}}>{f.d}</p>
+            { t: "Resume Skill Extraction", d: "AI-powered analysis that automatically extracts and categorizes skills from resumes with high accuracy." },
+            { t: "AI Candidate Ranking", d: "Ranks applicants by semantic similarity to the job description plus a weighted match on required skills." },
+            { t: "AI Resume Feedback", d: "Section-by-section scores, rewritten bullet points and ATS tips, tailored to the job you target." },
+            { t: "Skill Gap Analysis", d: "Identify missing skills and get personalized learning recommendations for career growth." },
+            { t: "Reads Scanned Resumes", d: "Image-only PDFs fall back to OCR, so scanned and photographed resumes are analysed too." },
+            { t: "Live Job Search", d: "Pulls current openings from Remotive, Himalayas, Jobicy and Adzuna and ranks them against your resume." },
+          ].map((f, i) => (
+            <motion.div key={f.t} className="lp-feature" {...rise} transition={{ duration: 0.5, delay: (i % 3) * 0.07, ease }}>
+              <b>{String(i + 1).padStart(2, "0")}</b>
+              <h3>{f.t}</h3>
+              <p>{f.d}</p>
             </motion.div>
           ))}
         </div>
       </section>
 
-      {/* ════ HOW IT WORKS ════ */}
-      <section className="lp-section" style={{maxWidth:1200,margin:"0 auto",padding:"0 40px 80px",position:"relative",zIndex:10}}>
-        <h2 style={{fontSize:40,fontWeight:800,color:"#111",lineHeight:1.1,margin:"0 0 40px",letterSpacing:"-0.03em"}}>How it works</h2>
-        <div className="lp-grid" style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:20}}>
-          {[
-            {n:"01",t:"Upload Resume",d:"Candidates upload their resumes in PDF format."},
-            {n:"02",t:"AI Analysis",d:"Our NLP pipeline extracts skills and analyzes experience."},
-            {n:"03",t:"Get Matched",d:"Find the perfect job or ideal candidates instantly."},
-          ].map((s,i)=>(
-            <motion.div key={i} initial={{y:20}} whileInView={{y:0}} viewport={{once:true}} transition={{duration:0.5,delay:i*0.1}}
-              style={{background:"rgba(255,255,255,0.72)",backdropFilter:"blur(16px)",border:"1px solid rgba(255,255,255,0.5)",boxShadow:"0 8px 32px rgba(0,0,0,0.08)",padding:"28px 20px",borderRadius:14,textAlign:"center"}}>
-              <span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:44,height:44,borderRadius:10,background:"#1a1a1a",color:"#fff",fontSize:15,fontWeight:700,marginBottom:14}}>{s.n}</span>
-              <h3 style={{fontSize:15,fontWeight:700,color:"#111",margin:"0 0 6px"}}>{s.t}</h3>
-              <p style={{fontSize:14,color:"#5c5c5c",lineHeight:1.6,margin:0}}>{s.d}</p>
-            </motion.div>
-          ))}
-        </div>
-      </section>
-
-      {/* ════ CTA ════ */}
-      <section className="lp-section" style={{maxWidth:1200,margin:"0 auto",padding:"0 40px 80px",position:"relative",zIndex:10}}>
-        <motion.div initial={{y:24}} whileInView={{y:0}} viewport={{once:true}} transition={{duration:0.6}}
-          className="lp-cta" style={{padding:"56px 40px",borderRadius:20,textAlign:"center",background:"rgba(17,17,17,0.95)",border:"1px solid rgba(255,255,255,0.08)",boxShadow:"0 20px 60px rgba(0,0,0,0.2)"}}>
-          <h2 style={{fontSize:32,fontWeight:800,color:"#fff",margin:"0 0 10px"}}>Ready to transform your hiring?</h2>
-          <p style={{fontSize:14,color:"rgba(255,255,255,0.72)",maxWidth:440,margin:"0 auto 24px"}}>Post a job or upload a resume and see ranked, explained matches in minutes.</p>
-          <Link to="/register" style={{display:"inline-flex",alignItems:"center",gap:8,background:"#fff",color:"#111",borderRadius:8,padding:"12px 24px",fontSize:13,fontWeight:600,textDecoration:"none"}}>Get Started Free →</Link>
+      <section className="lp-wrap" aria-labelledby="lp-how-h" style={{ paddingBottom: 72 }}>
+        <h2 id="lp-how-h" className="lp-h2" style={{ margin: "0 0 28px" }}>How it works</h2>
+        <motion.div className="board-frame" {...rise} transition={{ duration: 0.5, ease }}>
+          <div className="board-scroll">
+            <ol className="lp-steps-board">
+              {[
+                { t: "Upload Resume", d: "Candidates upload their resumes in PDF format." },
+                { t: "AI Analysis", d: "Our NLP pipeline extracts skills and analyzes experience." },
+                { t: "Get Matched", d: "Find the perfect job or ideal candidates instantly." },
+              ].map((s, i) => (
+                <li key={s.t}><span className="n">{String(i + 1).padStart(2, "0")}</span><span className="t">{s.t}</span><span className="d">{s.d}</span></li>
+              ))}
+            </ol>
+          </div>
         </motion.div>
       </section>
 
-      {/* ════ FOOTER ════ */}
-      <footer className="lp-section" style={{maxWidth:1200,margin:"0 auto",padding:"32px 40px 24px",position:"relative",zIndex:10,borderTop:"1px solid rgba(0,0,0,0.06)"}}>
-        <div style={{marginBottom:24}}>
-          <span style={{fontSize:15,fontWeight:700,color:"#111"}}>IntelliHire</span><p style={{fontSize:13,color:"#4f4f4f",maxWidth:260,margin:"6px 0 0"}}>AI-powered recruitment platform for modern hiring teams.</p>
-        </div>
-        <p style={{fontSize:11,color:"#555",textAlign:"center",margin:0}}>© 2026 IntelliHire. All rights reserved.</p>
+      <section className="lp-wrap" style={{ paddingBottom: 72 }}>
+        <motion.div className="lp-cta" {...rise} transition={{ duration: 0.55, ease }}>
+          <small>Next departure</small>
+          <h2>Ready to transform your hiring?</h2>
+          <p>Post a job or upload a resume and see ranked, explained matches in minutes.</p>
+          <Link to="/register">Get started free →</Link>
+        </motion.div>
+      </section>
+
+      <footer className="lp-wrap lp-foot">
+        <span><strong>IntelliHire</strong> · AI-powered recruitment platform for modern hiring teams.</span>
+        <span>© 2026 IntelliHire. All rights reserved.</span>
       </footer>
     </div>
   );

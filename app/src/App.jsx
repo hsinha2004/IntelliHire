@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import Navbar from "./components/Navbar";
+import { ThemeProvider } from "./components/Concourse";
 import LandingPage from "./pages/LandingPage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -71,7 +72,7 @@ function AnimatedRoutes() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.3 }}
+        transition={{ duration: 0.2 }}
       >
         <Suspense fallback={null}>
         <Routes location={location}>
@@ -113,6 +114,7 @@ function App() {
   return (
     <MotionConfig reducedMotion="user">
       <Router>
+        <ThemeProvider>
         <div className="app">
           <Navbar />
           <main className="main-content">
@@ -131,7 +133,7 @@ function App() {
             }
 
             .loading-screen {
-              min-height: calc(100vh - 72px);
+              min-height: calc(100vh - 64px);
               display: flex;
               flex-direction: column;
               align-items: center;
@@ -147,6 +149,7 @@ function App() {
             }
           `}</style>
         </div>
+        </ThemeProvider>
       </Router>
     </MotionConfig>
   );

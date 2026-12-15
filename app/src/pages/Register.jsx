@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Flap } from "../components/Concourse";
+import { authStyles } from "./Login";
 import { 
   User, 
   Mail, 
@@ -91,19 +93,18 @@ const Register = () => {
 
   return (
     <div className="auth-page">
-      <div className="auth-container">
 
 
         {/* Right Side - Form */}
         <div className="auth-form-container">
+          <h1 className="auth-band"><small>IntelliHire</small><Flap value="Create account" from="" /></h1>
           <div className="auth-form-wrapper">
             <div className="form-header">
-              <h2>Create Account</h2>
               <p>Fill in your details to get started</p>
             </div>
 
             {error && (
-              <div className="error-message">
+              <div className="error-message" role="alert">
                 <AlertCircle size={18} />
                 <span>{error}</span>
               </div>
@@ -278,205 +279,8 @@ const Register = () => {
             </div>
           </div>
         </div>
-      </div>
 
-      <style>{`
-        .auth-page {
-          min-height: calc(100vh - 72px);
-          display: flex;
-        }
-
-        .auth-container {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 100%;
-          min-height: calc(100vh - 72px);
-          background: var(--bg-secondary);
-          padding: var(--space-xl);
-        }
-
-        .auth-form-container {
-          width: 100%;
-          max-width: 520px;
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-2xl);
-          padding: 48px;
-          box-shadow: var(--shadow-lg);
-        }
-
-        .auth-form-wrapper {
-          width: 100%;
-          max-width: 480px;
-        }
-
-        .form-header {
-          text-align: center;
-          margin-bottom: var(--space-xl);
-        }
-
-        .form-header h2 {
-          font-size: 2rem;
-          font-weight: 700;
-          margin-bottom: var(--space-sm);
-          color: var(--text-primary);
-          letter-spacing: -0.02em;
-        }
-
-        .form-header p {
-          color: var(--text-secondary);
-        }
-
-        .error-message {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          padding: var(--space-md);
-          background: rgba(220, 38, 38, 0.06);
-          border: 1px solid rgba(220, 38, 38, 0.15);
-          border-radius: var(--radius-lg);
-          color: var(--error);
-          font-size: 0.875rem;
-          margin-bottom: var(--space-lg);
-        }
-
-        .auth-form {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-lg);
-        }
-
-        .role-selection {
-          display: flex;
-          gap: var(--space-sm);
-          background: var(--bg-secondary);
-          padding: 4px;
-          border-radius: var(--radius-md);
-        }
-
-        .role-option {
-          flex: 1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: var(--space-sm) var(--space-md);
-          border-radius: var(--radius-sm);
-          cursor: pointer;
-          transition: all var(--transition-fast);
-          font-size: 0.875rem;
-          font-weight: 500;
-          color: var(--text-secondary);
-        }
-
-        .role-option input {
-          display: none;
-        }
-
-        .role-option.active {
-          background: var(--bg-card);
-          color: var(--text-primary);
-          box-shadow: var(--shadow-sm);
-        }
-
-        .form-input {
-          padding: 0.875rem 1rem;
-        }
-
-        .input-wrapper {
-          position: relative;
-        }
-
-        .password-toggle {
-          position: absolute;
-          right: 1rem;
-          top: 50%;
-          transform: translateY(-50%);
-          background: none;
-          border: none;
-          color: var(--text-muted);
-          cursor: pointer;
-          padding: var(--space-xs);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .password-toggle:hover {
-          color: var(--text-primary);
-        }
-
-        .form-row {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: var(--space-md);
-        }
-
-        .form-terms {
-          font-size: 0.875rem;
-        }
-
-        .terms-checkbox {
-          display: flex;
-          align-items: flex-start;
-          gap: var(--space-sm);
-          color: var(--text-secondary);
-          cursor: pointer;
-        }
-
-        .terms-checkbox input {
-          width: 16px;
-          height: 16px;
-          margin-top: 2px;
-          accent-color: var(--primary);
-          flex-shrink: 0;
-        }
-
-        .btn-full {
-          width: 100%;
-        }
-
-        .form-footer {
-          text-align: center;
-          margin-top: var(--space-xl);
-          padding-top: var(--space-xl);
-          border-top: 1px solid var(--border-primary);
-        }
-
-        .form-footer p {
-          color: var(--text-secondary);
-          font-size: 0.875rem;
-        }
-
-        .form-link {
-          color: var(--primary-ink);
-          font-weight: 600;
-        }
-
-        .form-link:hover {
-          text-decoration: underline;
-        }
-
-        @media (max-width: 1024px) {
-          .auth-form-container {
-            padding: var(--space-xl);
-          }
-        }
-
-        @media (max-width: 640px) {
-          .form-row {
-            grid-template-columns: 1fr;
-          }
-
-          .role-selection {
-            grid-template-columns: 1fr;
-          }
-
-          .auth-form-container {
-            padding: var(--space-md);
-          }
-        }
-      `}</style>
+      <style>{authStyles}</style>
     </div>
   );
 };
