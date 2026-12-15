@@ -100,21 +100,24 @@ export default function LearningPlan({ onNotice }) {
 
   return (
     <div className="lrn">
-      <h2>Learning plan</h2>
-      <p className="lrn-muted" style={{ marginBottom: "1.5rem" }}>
-        {data.source === "tracker"
-          ? "The skills your tracked jobs ask for that your resume doesn't show, most wanted first."
-          : "Skills worth adding next. Track a few jobs to see exactly what your target roles want."}
-        {" "}Mark a skill as learned to count it in your match scores.
-      </p>
+      <div className="cc-title">
+        <div>
+          <h1>Learn</h1>
+          <p>
+            {data.source === "tracker"
+              ? "The skills your tracked jobs ask for that your resume doesn't show, most wanted first."
+              : "Skills worth adding next. Track a few jobs to see exactly what your target roles want."}
+            {" "}Mark a skill as learned to count it in your match scores.
+          </p>
+        </div>
+      </div>
       {data.skills.length === 0
         ? <p className="lrn-muted">Nothing missing yet. Upload a resume and save some jobs to your tracker.</p>
         : data.skills.map((item) => <SkillCard key={item.skill} item={item} source={data.source} onChange={replace} onNotice={onNotice} />)}
 
       <style>{`
-        .lrn h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 0.25rem; }
-        .lrn-muted { color: var(--text-muted); font-size: 0.8125rem; margin: 0; }
-        .lrn-skill { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: var(--radius-lg); padding: 1rem 1.25rem; margin-bottom: 0.75rem; }
+        .lrn-muted { color: var(--text-muted); font-size: 0.875rem; margin: 0; }
+        .lrn-skill { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: var(--radius-xl); padding: 1rem 1.25rem; margin-bottom: 0.75rem; }
         .lrn-skill.learned { border-color: rgba(22, 163, 74, 0.35); }
         .lrn-skill-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
         .lrn-skill h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.125rem; }
@@ -126,7 +129,7 @@ export default function LearningPlan({ onNotice }) {
         .lrn-resources { list-style: none; padding: 0; margin: 0; }
         .lrn-resources li { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
         .lrn-resources a { color: var(--primary-ink); font-weight: 500; display: inline-flex; align-items: center; gap: 0.25rem; }
-        .lrn-kind { font-size: 0.6875rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+        .lrn-kind { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
       `}</style>
     </div>
   );

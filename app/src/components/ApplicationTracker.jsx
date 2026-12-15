@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
 import { applicationsAPI, errorMessage as detail } from "../services/api";
-import { MatchRing } from "./MatchRing";
+import { Flap, scoreTone } from "./Concourse";
+
+const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 
 const STATUSES = [
   { id: "saved", label: "Saved" },
@@ -295,7 +297,7 @@ export default function ApplicationTracker({ onNotice }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState(null);
-  const [dragOver, setDragOver] = useState(null);
+  const [stage, setStage] = useState("all");
 
   const load = () => applicationsAPI.list().then(
     (res) => setApps(res.data),
@@ -350,30 +352,33 @@ export default function ApplicationTracker({ onNotice }) {
   const scored = apps.filter((a) => a.match && a.status !== "rejected");
   const avg = scored.length ? Math.round(scored.reduce((s, a) => s + a.match.score, 0) / scored.length) : null;
 
+  const shown = stage === "all" ? apps : apps.filter((a) => a.status === stage);
+  const label = (id) => STATUSES.find((st) => st.id === id)?.label || id;
+
   return (
     <div className="trk">
-      <div className="trk-head">
+      <div className="cc-title">
         <div>
-          <h2>Application tracker</h2>
-          <p className="trk-muted">
-            {apps.length ? `${apps.length} job${apps.length === 1 ? "" : "s"} tracked` : "Save jobs from Live Jobs or add one by hand."}
-            {avg !== null && ` · average match ${avg}%`}
+          <h1>Tracker</h1>
+          <p>
+            {apps.length ? `${apps.length} job${apps.length === 1 ? "" : "s"} tracked` : "Save jobs from Live jobs, or add one by hand."}
+            {avg !== null && ` · average match ${avg}`}
           </p>
         </div>
-        <div className="trk-row">
+        <div className="cc-actions">
           {apps.length > 0 && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={rescore} disabled={busy}>
-              <RefreshCw size={14} /> Update scores with latest resume
+            <button type="button" className="btn btn-secondary" onClick={rescore} disabled={busy}>
+              <RefreshCw size={15} aria-hidden="true" /> Rescore with latest resume
             </button>
           )}
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
-            <Plus size={14} /> Add job
+          <button type="button" className="btn btn-primary" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
+            <Plus size={15} aria-hidden="true" /> Add job
           </button>
         </div>
       </div>
 
       {showForm && (
-        <form className="card trk-form" onSubmit={add}>
+        <form className="cc-panel trk-form" onSubmit={add}>
           <div className="trk-grid">
             <label className="trk-field"><span className="form-label">Job title *</span>
               <input className="form-input" required maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
@@ -393,40 +398,56 @@ export default function ApplicationTracker({ onNotice }) {
         </form>
       )}
 
-      <div className="trk-board">
-        {STATUSES.map((col) => {
-          const items = apps.filter((a) => a.status === col.id);
-          return (
-            <section
-              key={col.id}
-              className={`trk-col${dragOver === col.id ? " over" : ""}`}
-              aria-label={col.label}
-              onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
-              onDragLeave={() => setDragOver(null)}
-              onDrop={(e) => {
-                setDragOver(null);
-                const app = apps.find((a) => a.id === e.dataTransfer.getData("text/plain"));
-                if (app) move(app, col.id);
-              }}
-            >
-              <h3>{col.label} <span className="trk-count">{items.length}</span></h3>
-              {items.map((app) => (
-                <article key={app.id} className="trk-card" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", app.id)}>
-                  <button type="button" className="trk-card-open" onClick={() => setOpenId(app.id)}>
-                    <span className="trk-card-title">{app.title}</span>
-                    <span className="trk-muted">{app.company}</span>
-                  </button>
-                  <div className="trk-card-foot">
-                    <select className="trk-select" value={app.status} aria-label={`Status of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
-                      {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+      {apps.length > 0 && (
+        <div className="cc-toolbar">
+          <div className="cc-seg" role="group" aria-label="Show stage">
+            {[{ id: "all", label: "All" }, ...STATUSES].map((st) => (
+              <button key={st.id} type="button" aria-pressed={stage === st.id} onClick={() => setStage(st.id)}>
+                {st.label}<em>{st.id === "all" ? apps.length : apps.filter((a) => a.status === st.id).length}</em>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="board-frame">
+        <div className="board-scroll">
+          <table className="board">
+            <caption>Your applications</caption>
+            <thead>
+              <tr>
+                <th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">City</th>
+                <th scope="col" className="opt">Updated</th><th scope="col">Status</th><th scope="col" className="acts"><span className="sr-only">Move to stage</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.length === 0 && (
+                <tr className="empty"><td colSpan={6}>{apps.length ? `Nothing at ${label(stage)} right now.` : "No applications yet. Save a job from Live jobs or press Add job."}</td></tr>
+              )}
+              {shown.map((app) => (
+                <tr key={app.id}>
+                  <td className={`num ${scoreTone(app.match?.score)}`}>{app.match ? <Flap value={Math.round(app.match.score)} /> : "—"}</td>
+                  <td className="wrap">
+                    <button type="button" className="rowlink" onClick={() => setOpenId(app.id)}>
+                      <span className="main">{app.title}</span><span className="sub">{app.company}</span>
+                    </button>
+                  </td>
+                  <td className="opt wrap dim" style={{ maxWidth: 200 }}>{app.location || "—"}</td>
+                  <td className="opt dim">{app.updated_at ? fmtDate(app.updated_at) : ""}</td>
+                  <td className={STATUS_TONE[app.status] || ""}>
+                    {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
+                    <Flap value={label(app.status)} cells />
+                  </td>
+                  <td className="acts">
+                    <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
+                      {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
                     </select>
-                    {app.match && <MatchRing percentage={app.match.score} size={36} />}
-                  </div>
-                </article>
+                  </td>
+                </tr>
               ))}
-            </section>
-          );
-        })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {openId && (
@@ -440,25 +461,11 @@ export default function ApplicationTracker({ onNotice }) {
       )}
 
       <style>{`
-        .trk-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
-        .trk-head h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
         .trk-muted { color: var(--text-muted); font-size: 0.8125rem; margin: 0; }
         .trk-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-        .trk-form { margin-bottom: 1.5rem; }
+        .trk-form { margin-bottom: 1.25rem; }
         .trk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 1rem; }
         .trk-field { display: block; margin-bottom: 0.75rem; }
-        .trk-board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 0.75rem; overflow-x: auto; padding-bottom: 0.5rem; }
-        .trk-col { background: var(--bg-secondary); border: 1px dashed transparent; border-radius: var(--radius-lg); padding: 0.75rem; min-height: 220px; transition: border-color 0.15s, background 0.15s; }
-        .trk-col.over { border-color: var(--primary); background: rgba(232, 82, 26, 0.05); }
-        .trk-col h3 { font-size: 0.8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin: 0 0 0.75rem; display: flex; justify-content: space-between; }
-        .trk-count { color: var(--text-muted); font-weight: 500; }
-        .trk-card { background: var(--bg-card); border: 1px solid var(--border-primary); border-radius: var(--radius-md); padding: 0.75rem; margin-bottom: 0.5rem; box-shadow: var(--shadow-sm); cursor: grab; }
-        .trk-card:hover { border-color: var(--border-secondary); box-shadow: var(--shadow-md); }
-        .trk-card-open { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: none; border: none; padding: 0; cursor: pointer; font-family: inherit; color: inherit; }
-        .trk-card-title { font-weight: 600; font-size: 0.875rem; line-height: 1.35; }
-        .trk-card-open:hover .trk-card-title { color: var(--primary-ink); }
-        .trk-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; }
-        .trk-select { font: inherit; font-size: 0.75rem; padding: 0.25rem 0.375rem; border: 1px solid var(--border-secondary); border-radius: var(--radius-sm, 6px); background: var(--bg-card); color: var(--text-secondary); }
         .trk-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; justify-content: center; align-items: flex-start; padding: 5vh 1rem; z-index: 1050; overflow-y: auto; }
         .trk-modal:focus { outline: none; }
         .trk-modal { background: var(--bg-card); border-radius: var(--radius-xl); width: min(720px, 100%); padding: 1.75rem; box-shadow: var(--shadow-lg); }

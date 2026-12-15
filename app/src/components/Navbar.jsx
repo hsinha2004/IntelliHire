@@ -59,6 +59,9 @@ const Navbar = () => {
 
   const isActive = (path) => location.pathname === path;
 
+  // the dashboards draw their own header (DashShell)
+  if (/^\/(candidate|recruiter)/.test(location.pathname)) return null;
+
   return (
     <motion.nav
       className={`navbar ${scrolled ? "scrolled" : ""}`}

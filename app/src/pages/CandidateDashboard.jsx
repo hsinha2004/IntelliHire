@@ -1,55 +1,13 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Upload,
-  FileText,
-  TrendingUp,
-  Target,
-  BookOpen,
-  Zap,
-  CheckCircle2,
-  AlertCircle,
-  Brain,
-  BarChart3,
-  Briefcase,
-  Award,
-  Sparkles,
-  X,
-  ChevronRight,
-  Lightbulb,
-  RefreshCw,
-  Globe,
-  ExternalLink,
-  Trash2,
-  BookmarkPlus,
-} from "lucide-react";
-import { motion, AnimatePresence, LayoutGroup } from "framer-motion";
-import {
-  cardHover,
-  cardHoverSubtle,
-  staggerContainer,
-  staggerItem,
-  pageVariants,
-  viewport,
-} from "../lib/motion";
+import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
 import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI } from "../services/api";
 import ApplicationTracker from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import WeeklyEmailToggle from "../components/WeeklyEmailToggle";
 import ResumeFeedback from "../components/ResumeFeedback";
-import { FloatingHint } from "../components/FloatingHint";
 import { Notice } from "../components/Notice";
-import { ProgressStepper } from "../components/ProgressStepper";
-import { MatchRing } from "../components/MatchRing";
-import { SkillGapChart } from "../components/SkillGapChart";
-
-// Lets a clickable card work with Enter/Space like a button, ignoring keys from buttons inside it.
-const onActivateKey = (fn) => (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
-    e.preventDefault();
-    fn();
-  }
-};
+import { DashShell, Flap, scoreTone } from "../components/Concourse";
 
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
@@ -74,6 +32,7 @@ const CandidateDashboard = () => {
   const [liveJobsError, setLiveJobsError] = useState(null);
   const [resumesList, setResumesList] = useState([]);
   const [isDeleting, setIsDeleting] = useState(null);
+  const [openRow, setOpenRow] = useState(null);
   const navigate = useNavigate();
 
   const groupedSkills = useMemo(() => {
@@ -101,15 +60,6 @@ const CandidateDashboard = () => {
     // Only return groups that actually have skills
     return Object.fromEntries(Object.entries(groups).filter(([_, arr]) => arr.length > 0));
   }, [analysis?.skills]);
-
-  // Coordinates and organic SVG paths mapping to the visual positions
-  const cloudLayouts = [
-    { top: '5%', left: '5%', path: "M 50 50 C 40 30, 20 45, 20 25" },
-    { top: '5%', right: '5%', path: "M 50 50 C 60 30, 80 45, 80 25" },
-    { bottom: '5%', left: '5%', path: "M 50 50 C 40 70, 20 55, 20 75" },
-    { bottom: '5%', right: '5%', path: "M 50 50 C 60 70, 80 55, 80 75" },
-    { top: '35%', left: '0%', path: "M 50 50 Q 25 50, 10 50" }
-  ];
 
   const fetchLiveJobs = async () => {
     if (!analysis?.resume_id) return;
@@ -324,1365 +274,387 @@ const CandidateDashboard = () => {
   };
 
   const renderSimulationBlock = () => {
-    if (!analysis) return null;
+    if (!analysis?.skill_gaps?.length) return null;
     return (
-      <div className="simulation-section" style={{ marginBottom: "2rem" }}>
-        <div className="simulation-header">
+      <section className="cc-panel" style={{ marginBottom: 18 }} aria-labelledby="sim-h">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Lightbulb size={20} color="var(--lilac-dark)" aria-hidden="true" />
-              What-If Skill Simulation
-            </h3>
-            <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem" }}>Toggle your learning gaps to dynamically boost your job match score</p>
+            <h2 id="sim-h" style={{ margin: 0 }}>What if you learned…</h2>
+            <p className="cc-muted" style={{ margin: "2px 0 0", fontSize: 14 }}>Tick a missing skill to see how your match scores would move.</p>
           </div>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowSimulation(!showSimulation)}
-            style={{ padding: '0.4rem 0.8rem', background: "rgba(232, 82, 26, 0.08)", color: "var(--primary-ink)", border: "1px solid rgba(232, 82, 26, 0.2)" }}
-          >
-            {showSimulation ? "Hide" : "Show"} Simulation
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowSimulation(!showSimulation)} aria-expanded={showSimulation}>
+            {showSimulation ? "Hide" : "Try it"}
           </button>
         </div>
-
         {showSimulation && (
-          <div className="simulation-skills" style={{ marginTop: "1rem", display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-            {analysis.skill_gaps?.map((skill, index) => (
-              <label key={index} className="simulation-skill" style={{
-                display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.5rem 1rem", 
-                background: simulatedSkills.includes(skill) ? "rgba(232, 82, 26, 0.1)" : "var(--bg-secondary)", 
-                border: simulatedSkills.includes(skill) ? "1px solid var(--primary)" : "1px solid var(--border-primary)",
-                borderRadius: "20px", cursor: "pointer", transition: "all 0.2s"
-              }}>
-                <input
-                  type="checkbox"
-                  checked={simulatedSkills.includes(skill)}
-                  onChange={() => handleSkillSimulation(skill)}
-                  style={{ accentColor: "var(--primary-ink)", cursor: "pointer" }}
-                />
-                <span style={{ fontSize: "0.875rem", fontWeight: 500, color: simulatedSkills.includes(skill) ? "var(--primary-ink)" : "var(--text-secondary)" }}>{skill}</span>
+          <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {analysis.skill_gaps.map((skill) => (
+              <label key={skill} className={`ltag${simulatedSkills.includes(skill) ? " have" : ""}`} style={{ cursor: "pointer" }}>
+                <input type="checkbox" checked={simulatedSkills.includes(skill)} onChange={() => handleSkillSimulation(skill)} style={{ accentColor: "var(--cc-ink)" }} />
+                {skill}
               </label>
             ))}
           </div>
         )}
-      </div>
+      </section>
     );
   };
 
   const skillStrengthData = analysis
-    ? Object.entries(analysis.skill_strength)
+    ? Object.entries(analysis.skill_strength || {})
         .map(([name, strength]) => ({ name, strength }))
         .sort((a, b) => b.strength - a.strength)
     : [];
 
-  return (
-    <div className="dashboard">
-      {/* Header */}
-      <div className="dashboard-header">
-        <div className="container">
-          <div className="header-content">
-            <div>
-              <h1>Candidate Dashboard</h1>
-              <p>Welcome back, {user?.name || "Candidate"}</p>
-            </div>
-          </div>
-        </div>
-      </div>
+  const strengths = Object.values(skillProfile?.skill_strengths || {});
+  const avgStrength = strengths.length ? Math.round(strengths.reduce((a, b) => a + b, 0) / strengths.length) : null;
+  const firstName = (user?.name || "").split(" ")[0];
+  const appliedStatus = (jobId) => {
+    if (!analysis?.applied_jobs?.includes(jobId)) return null;
+    return analysis?.application_status?.[jobId] || "pending";
+  };
+  const STATUS_LABEL = { pending: "Applied", shortlisted: "Shortlisted", accepted: "Accepted", rejected: "Rejected" };
+  const STATUS_TONE = { pending: "", shortlisted: "amber", accepted: "green", rejected: "red" };
+  const toggleRow = (key) => setOpenRow(openRow === key ? null : key);
 
-      <div className="container">
-        {/* Tabs */}
-        <LayoutGroup>
-          <div className="dashboard-tabs" role="tablist" aria-label="Dashboard sections">
-            {[
-              { id: "overview", label: "Overview", disabled: false },
-              { id: "upload", label: "Upload Resume", disabled: false },
-              { id: "skills", label: "Skills Analysis", disabled: !analysis },
-              { id: "jobs", label: "Job Matches", disabled: recommendations.length === 0 },
-              { id: "live_jobs", label: "Live Jobs", disabled: !analysis },
-              { id: "ai_feedback", label: "AI Feedback", disabled: false },
-              { id: "tracker", label: "Tracker", disabled: false },
-              { id: "learn", label: "Learn", disabled: false },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                onClick={() => !tab.disabled && setActiveTab(tab.id)}
-                disabled={tab.disabled}
-                style={{
-                  position: "relative", padding: "0.5rem 1rem",
-                  background: "transparent", border: "none",
-                  cursor: tab.disabled ? "not-allowed" : "pointer",
-                  fontSize: "0.875rem",
-                  fontWeight: activeTab === tab.id ? 600 : 500,
-                  color: tab.disabled ? "rgba(0,0,0,0.38)" : activeTab === tab.id ? "var(--primary-ink)" : "rgba(0,0,0,0.62)",
-                  transition: "color 0.2s ease",
-                  display: "flex", alignItems: "center", gap: "6px",
-                  marginRight: "var(--space-lg)", whiteSpace: "nowrap",
-                  opacity: tab.disabled ? 0.4 : 1,
-                  fontFamily: "inherit",
-                }}
-              >
-                {activeTab === tab.id && (
-                  <motion.span
-                    layoutId="activeTabPill"
-                    style={{
-                      position: "absolute", inset: 0,
-                      background: "rgba(232,82,26,0.08)",
-                      borderRadius: "8px",
-                      border: "1px solid rgba(232,82,26,0.2)",
-                      zIndex: 0,
-                    }}
-                    transition={{ type: "spring", damping: 30, stiffness: 350 }}
-                  />
-                )}
-                {activeTab === tab.id && (
-                  <motion.span
-                    layoutId="activeTabLine"
-                    style={{
-                      position: "absolute", bottom: -1, left: "10%",
-                      width: "80%", height: "2px",
-                      background: "var(--primary-ink)",
-                      borderRadius: "2px", zIndex: 1,
-                    }}
-                    transition={{ type: "spring", damping: 30, stiffness: 350 }}
-                  />
-                )}
-                <span style={{ position: "relative", zIndex: 1 }}>{tab.label}</span>
+  const tabs = [
+    { id: "overview", label: "Overview" },
+    { id: "upload", label: "Resume" },
+    { id: "skills", label: "Skills", disabled: !analysis, why: "Upload a resume first" },
+    { id: "jobs", label: "Job matches", disabled: recommendations.length === 0, why: "No matches yet" },
+    { id: "live_jobs", label: "Live jobs", disabled: !analysis, why: "Upload a resume first" },
+    { id: "tracker", label: "Tracker" },
+    { id: "learn", label: "Learn" },
+    { id: "ai_feedback", label: "AI feedback" },
+  ];
+
+  // one row of the job-matches board, used on Overview and Job matches
+  const matchRow = (job, key, withDetail) => {
+    const score = Math.round(getMatchScore(job));
+    const base = Math.round(job.similarity_score || job.match_score || 0);
+    const status = appliedStatus(job.job_id);
+    const open = openRow === key;
+    return (
+      <React.Fragment key={key}>
+        <tr className={open ? "row-open" : undefined}>
+          <td className={`num ${scoreTone(score)}`}>
+            <Flap value={score} />{score !== base && <span className="sub amber">+{score - base} if learned</span>}
+          </td>
+          <td className="wrap">
+            {withDetail ? (
+              <button type="button" className="rowlink" aria-expanded={open} onClick={() => toggleRow(key)}>
+                <span className="main">{job.title}</span><span className="sub">{job.company}</span>
               </button>
-            ))}
-          </div>
-        </LayoutGroup>
-
-        {/* Overview Tab */}
-        <AnimatePresence mode="wait">
-        {activeTab === "overview" && (
-          <motion.div key="overview" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            {/* Progress Stepper */}
-            <ProgressStepper
-              hasResume={!!analysis}
-              hasSkills={analysis?.skills?.length > 0}
-              hasMatches={recommendations.length > 0}
-              hasFeedback={false}
-              onStepClick={(stepId) => setActiveTab(stepId)}
-            />
-
-            {/* Stats Row */}
-            <motion.div className="stats-row" variants={staggerContainer(0.1, 0.10)} initial="hidden" whileInView="show" viewport={viewport}>
-              <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <div className="stat-value">{skillProfile?.total_resumes || 0}</div>
-                <p>Resumes Uploaded</p>
-              </motion.div>
-              <div className="stat-divider"></div>
-              <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <div className="stat-value">{skillProfile?.all_skills?.length || 0}</div>
-                <p>Skills Identified</p>
-              </motion.div>
-              <div className="stat-divider"></div>
-              <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <div className="stat-value">
-                  {skillProfile?.all_skills?.length > 0
-                    ? Math.round(
-                        Object.values(skillProfile.skill_strengths || {}).reduce(
-                          (a, b) => a + b,
-                          0
-                        ) / Object.values(skillProfile.skill_strengths || {}).length
-                      )
-                    : 0}
-                %
-                </div>
-                <p>Avg. Skill Strength</p>
-              </motion.div>
-              <div className="stat-divider"></div>
-              <motion.div className="stat-item" variants={staggerItem} whileHover={cardHoverSubtle}>
-                <div className="stat-value">{recommendations.length}</div>
-                <p>Job Matches</p>
-              </motion.div>
-            </motion.div>
-
-            {/* Quick Actions */}
-            <div className="quick-actions">
-              <h2>Quick Actions</h2>
-              <motion.div className="actions-grid" variants={staggerContainer(0.1, 0.10)} initial="hidden" whileInView="show" viewport={viewport}>
-                <motion.div
-                  className="action-card"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setActiveTab("upload")}
-                  onKeyDown={onActivateKey(() => setActiveTab("upload"))}
-                  variants={staggerItem}
-                  whileHover={cardHover}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  <div className="action-icon">
-                    <Upload size={28} />
-                  </div>
-                  <h3>Upload Resume</h3>
-                  <p>Get AI-powered skill analysis</p>
-                </motion.div>
-                <motion.div
-                  className="action-card"
-                  role="button"
-                  tabIndex={0}
-                  aria-disabled={!analysis}
-                  onClick={() => analysis && setActiveTab("skills")}
-                  onKeyDown={onActivateKey(() => analysis && setActiveTab("skills"))}
-                  style={{ opacity: analysis ? 1 : 0.5 }}
-                  variants={staggerItem}
-                  whileHover={analysis ? cardHover : undefined}
-                  whileTap={analysis ? { scale: 0.98 } : undefined}
-                >
-                  <div className="action-icon">
-                    <BarChart3 size={28} />
-                  </div>
-                  <h3>View Skills</h3>
-                  <p>See your skill strengths and gaps</p>
-                </motion.div>
-                <motion.div
-                  className="action-card"
-                  role="button"
-                  tabIndex={0}
-                  aria-disabled={recommendations.length === 0}
-                  onKeyDown={onActivateKey(() => recommendations.length > 0 && setActiveTab("jobs"))}
-                  onClick={() =>
-                    recommendations.length > 0 && setActiveTab("jobs")
-                  }
-                  style={{ opacity: recommendations.length > 0 ? 1 : 0.5 }}
-                  variants={staggerItem}
-                  whileHover={recommendations.length > 0 ? cardHover : undefined}
-                  whileTap={recommendations.length > 0 ? { scale: 0.98 } : undefined}
-                >
-                  <div className="action-icon">
-                    <Briefcase size={28} />
-                  </div>
-                  <h3>Find Jobs</h3>
-                  <p>Discover matching opportunities</p>
-                </motion.div>
-              </motion.div>
-            </div>
-          </motion.div>
-        )}
-
-        {/* Upload Tab */}
-        {activeTab === "upload" && (
-          <motion.div key="upload" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            <div className="upload-section">
-              <label
-                htmlFor="resume-input"
-                className={`file-upload ${isUploading ? "uploading" : ""} ${isDragging ? "dragging" : ""}`}
-                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  if (!isUploading) handleFileUpload({ target: { files: e.dataTransfer.files } });
-                }}
-                style={{ display: "block" }}
-              >
-                <input
-                  type="file"
-                  id="resume-input"
-                  accept=".pdf"
-                  onChange={handleFileUpload}
-                  className="sr-only"
-                  disabled={isUploading}
-                />
-                <div className="upload-icon">
-                  {isUploading ? (
-                    <RefreshCw size={48} className="animate-spin" />
-                  ) : (
-                    <Upload size={48} />
-                  )}
-                </div>
-                <h3>{isUploading ? "Analyzing Resume..." : "Upload Your Resume"}</h3>
-                <p>Drag and drop your PDF resume here, or click to browse</p>
-                <span className="upload-hint">Supports PDF files up to 10MB</span>
-              </label>
-
-              {uploadError && (
-                <div className="upload-error">
-                  <AlertCircle size={20} />
-                  <span>{uploadError}</span>
-                </div>
+            ) : (<><span className="main">{job.title}</span><span className="sub">{job.company}</span></>)}
+          </td>
+          <td className="opt dim">{job.missing_skills?.length ? `${job.missing_skills.length} to learn` : "None missing"}</td>
+          <td className={status ? STATUS_TONE[status] : "dim"}>
+            {status ? <Flap value={STATUS_LABEL[status]} cells /> : "—"}
+          </td>
+        </tr>
+        {withDetail && open && (
+          <tr className="detail">
+            <td colSpan={4}>
+              {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{s}</span>)}</p>}
+              {job.missing_skills?.length > 0 && (
+                <p>{job.missing_skills.map((s) => <span key={s} className={`btag ${simulatedSkills.includes(s) ? "sim" : "need"}`}>{s}</span>)}</p>
               )}
-
-              {analysis && (
-                <div className="upload-success" style={{ marginBottom: "2rem" }}>
-                  <CheckCircle2 size={20} />
-                  <span>Resume analyzed successfully! Found {analysis.skills?.length || 0} skills.</span>
-                </div>
+              {status ? (
+                status === "pending" && <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id)}><X size={14} aria-hidden="true" />Withdraw application</button>
+              ) : (
+                <button type="button" className="bbtn go" onClick={() => handleApplyToJob(job.job_id)}><Briefcase size={14} aria-hidden="true" />Apply with this resume</button>
               )}
-
-              {/* My Resumes List */}
-              {resumesList && resumesList.length > 0 && (
-                <div className="my-resumes-section" style={{ marginTop: "3rem", width: "100%", maxWidth: "800px", margin: "3rem auto 0" }}>
-                  <h3 style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "1.5rem", color: "var(--text-primary)" }}>My Previous Resumes</h3>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                    {[...resumesList].reverse().map((r, idx) => (
-                      <div key={r.resume_id || idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "1.25rem", background: "var(--bg-card)", border: "1px solid var(--border-primary)", borderRadius: "var(--radius-lg)", transition: "transform 0.2s", boxShadow: "0 2px 4px rgba(0,0,0,0.05)" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
-                          <div style={{ padding: "0.75rem", background: "rgba(59, 130, 246, 0.1)", color: "var(--primary-ink)", borderRadius: "var(--radius-md)" }}>
-                            <FileText size={24} />
-                          </div>
-                          <div>
-                            <p style={{ fontWeight: 600, color: "var(--text-primary)", marginBottom: "0.25rem", fontSize: "1.05rem" }}>{r.filename}</p>
-                            <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                              <span>{new Date(r.created_at).toLocaleDateString()}</span>
-                              <span>•</span>
-                              <span>{Object.keys(r.skill_strength || {}).length} Skills Extracted</span>
-                              {analysis?.resume_id === r.resume_id && (
-                                <span style={{ marginLeft: "0.5rem", color: "var(--primary-light)", fontSize: "0.75rem", background: "var(--bg-tertiary)", padding: "0.2rem 0.6rem", borderRadius: "10px", fontWeight: 500 }}>Active Dashboard Resume</span>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                          <button
-                            onClick={() => handleDeleteResume(r.resume_id)}
-                            disabled={isDeleting === r.resume_id}
-                            className="icon-btn-danger"
-                            aria-label="Delete resume"
-                            style={{ border: "none", color: "var(--error)", cursor: isDeleting === r.resume_id ? "not-allowed" : "pointer", padding: "0.75rem", borderRadius: "var(--radius-md)", opacity: isDeleting === r.resume_id ? 0.5 : 1, transition: "background 0.2s" }}
-                            title="Delete Resume"
-                          >
-                            {isDeleting === r.resume_id ? <RefreshCw size={22} className="animate-spin" /> : <Trash2 size={22} />}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-            <FloatingHint message="Upload your resume to get started" storageKey="upload_resume_hint" delay={1500} position="bottom-right" />
-          </motion.div>
+            </td>
+          </tr>
         )}
+      </React.Fragment>
+    );
+  };
 
-        {/* Skills Tab */}
-        {activeTab === "skills" && analysis && (
-          <motion.div key="skills" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            <motion.div className="skills-grid" variants={staggerContainer(0.05, 0.07)} initial="hidden" whileInView="show" viewport={viewport}>
-              {/* Skill Pill Tags */}
-              <div className="skills-card" style={{ gridColumn: '1 / -1', padding: '2rem', background: 'var(--bg-primary)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-xl)', boxShadow: 'none' }}>
-                <div className="card-header" style={{ marginBottom: '2rem' }}>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--text-primary)' }}>Skill Extraction</h3>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Categorized skills extracted from your resume</p>
-                </div>
-                
-                <div className="skills-groups">
-                  {Object.entries(groupedSkills).map(([category, skills]) => (
-                    <div key={category} className="skill-group" style={{ marginBottom: '1.5rem' }}>
-                      <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '1rem' }}>
-                        {category}
-                      </h4>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                        {skills.map((skill, index) => {
-                          const strength = analysis.skill_strength?.[skill] || 50;
-                          return (
-                            <span 
-                              key={index} 
-                              style={{ 
-                                fontSize: '0.875rem',
-                                color: 'var(--text-primary)',
-                                fontWeight: 500,
-                                padding: '0.5rem 1rem',
-                                background: 'var(--bg-card)',
-                                border: '1px solid var(--border-primary)',
-                                borderRadius: '100px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.5rem'
-                              }}
-                            >
-                              {skill}
-                              <span style={{ fontSize: '0.75rem', color: 'var(--primary-ink)', fontWeight: 600 }}>{strength}%</span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Skill Strength */}
-              <div className="skills-card wide" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
-                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
-                  <BarChart3 size={24} color="var(--primary-ink)" aria-hidden="true" />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Skill Strength Analysis</h3>
-                </div>
-                <div className="skill-bars" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-                  {skillStrengthData.slice(0, 10).map((skill, index) => {
-                    const isHigh = skill.strength > 80;
-                    const isMed = skill.strength > 60;
-                    const barColor = isHigh ? 'var(--success)' : isMed ? 'var(--primary)' : 'var(--lilac)';
-
-                    return (
-                      <div key={index} className="premium-skill-bar" style={{ padding: '0.75rem 0' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', alignItems: 'center' }}>
-                          <span style={{ fontWeight: 600, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: barColor }} />
-                            {skill.name}
-                          </span>
-                          <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '1.1rem', fontVariantNumeric: 'tabular-nums' }}>
-                            {skill.strength}%
-                          </span>
-                        </div>
-                        <div style={{ height: 8, background: 'var(--bg-tertiary)', borderRadius: 4, overflow: 'hidden' }}>
-                          <div style={{ width: `${skill.strength}%`, height: '100%', background: barColor, borderRadius: 4, transition: 'width 1.5s cubic-bezier(0.22, 1, 0.36, 1)' }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Skill Gaps */}
-              <div className="skills-card" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
-                <div className="card-header" style={{ marginBottom: '1rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
-                  <AlertCircle size={24} color="var(--error)" aria-hidden="true" />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Skill Gaps based on Job Description</h3>
-                </div>
-                <label htmlFor="target-jd" className="card-description" style={{ display: 'block', marginBottom: '1rem' }}>
-                  Paste a target job description below to discover specific missing skills.
-                </label>
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-                  <input
-                    id="target-jd"
-                    type="text"
-                    className="form-input"
-                    placeholder="Paste job description or requirements here..."
-                    value={targetJobDescription}
-                    onChange={(e) => setTargetJobDescription(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAnalyzeJobGaps();
-                    }}
-                    style={{ flex: '1 1 240px', width: 'auto' }}
-                  />
-                  <button type="button" className="btn btn-primary" onClick={handleAnalyzeJobGaps} disabled={isAnalyzingGaps}>
-                    {isAnalyzingGaps ? 'Analyzing...' : 'Analyze Gaps'}
-                  </button>
-                </div>
-                <div className="skills-list" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                  {analysis.skill_gaps.map((gap, index) => (
-                    <span key={index} className="skill-tag missing" style={{ textTransform: 'capitalize' }}>
-                      {gap}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Learning Path */}
-              <div className="skills-card wide" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-md)', padding: '2rem' }}>
-                <div className="card-header" style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-primary)' }}>
-                  <BookOpen size={24} color="var(--lilac-dark)" aria-hidden="true" />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Recommended Tech Tree</h3>
-                </div>
-
-                <div className="premium-learning-path" style={{ position: 'relative', paddingLeft: '24px' }}>
-                  <div aria-hidden="true" style={{ position: 'absolute', top: 16, bottom: 30, left: 0, width: 2, background: 'var(--border-secondary)', transform: 'translateX(-50%)' }} />
-                  <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-
-                  {analysis.learning_path.slice(0, 8).map((skill, index) => (
-                    <li key={index} className="premium-learning-step" style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '1rem', padding: '0.75rem 0 0.75rem 1.5rem' }}>
-                      <div className="step-number" aria-hidden="true" style={{
-                        position: 'absolute', left: '-24px', transform: 'translateX(-50%)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        width: 30, height: 30, background: 'var(--bg-card)',
-                        border: '2px solid var(--lilac-dark)', color: 'var(--lilac-dark)',
-                        borderRadius: '50%', fontWeight: 700, fontSize: '0.9rem', zIndex: 2,
-                      }}>
-                        {index + 1}
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        <span className="step-skill" style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: '1.1rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                          {skill}
-                        </span>
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '6px' }}>
-                          Priority Sequence • {index === 0 ? 'Urgent Need' : index < 3 ? 'High Priority' : 'Progressive'}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                  </ol>
-                </div>
-              </div>
-            </motion.div>
-            <FloatingHint message="These skills were extracted from your resume" storageKey="skills_hint" delay={2000} position="bottom-right" />
-          </motion.div>
-        )}
-
-        {/* Jobs Tab */}
-        {activeTab === "jobs" && (
-          <motion.div key="jobs" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            {/* Skill Simulation */}
-            {/* Skill Simulation */}
-            {renderSimulationBlock()}
-
-            {/* Job Listings */}
-            <motion.div className="jobs-list" variants={staggerContainer(0.1, 0.09)} initial="hidden" whileInView="show" viewport={viewport} key={activeTab}>
-              {recommendations.map((job, index) => {
-                const score = getMatchScore(job);
-                return (
-                  <motion.div key={index} className="job-card" variants={staggerItem} whileHover={cardHover} whileTap={{ scale: 0.98 }} style={{ position: "relative" }}>
-                    <div style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}>
-                      <MatchRing percentage={score} size={64} />
-                    </div>
-                    <div className="job-header" style={{ paddingRight: '70px' }}>
-                      <div className="job-title-section">
-                        <h3>{job.title}</h3>
-                        <p>{job.company}</p>
-                      </div>
-                    </div>
-
-                    <p className="job-description">{job.description}</p>
-
-                    <div className="job-skills">
-                      <div className="skills-section">
-                        <span className="section-label">Matched Skills</span>
-                        <div className="skills-list">
-                          {job.matched_skills?.slice(0, 5).map((skill, idx) => (
-                            <span key={idx} className="skill-tag matched">
-                              <CheckCircle2 size={12} />
-                              {skill}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      {job.missing_skills?.length > 0 && (
-                        <div className="skills-section">
-                          <span className="section-label">Missing Skills</span>
-                          <div className="skills-list">
-                            {job.missing_skills?.slice(0, 5).map((skill, idx) => (
-                              <span
-                                key={idx}
-                                className={`skill-tag missing ${
-                                  simulatedSkills.includes(skill) ? "simulated" : ""
-                                }`}
-                              >
-                                <AlertCircle size={12} />
-                                {skill}
-                                {simulatedSkills.includes(skill) && (
-                                  <span className="simulated-badge">+</span>
-                                )}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="job-actions" style={{ marginTop: "1.5rem", display: "flex", justifyContent: "flex-end", alignItems: "center", borderTop: "1px solid var(--border-primary)", paddingTop: "1rem" }}>
-                      {analysis?.applied_jobs?.includes(job.job_id) ? (
-                        <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>Status:</span>
-                            {(() => {
-                              const status = analysis?.application_status?.[job.job_id] || "pending";
-                              let color = "var(--text-secondary)";
-                              if (status === "accepted") color = "var(--success)";
-                              else if (status === "rejected") color = "var(--error)";
-                              else if (status === "shortlisted") color = "var(--warning)";
-                              
-                              return (
-                                <span style={{ fontSize: "0.875rem", fontWeight: 600, padding: "0.25rem 0.75rem", borderRadius: "12px", border: `1px solid ${color}`, color: color, background: `${color}20` }}>
-                                  {status.charAt(0).toUpperCase() + status.slice(1)}
-                                </span>
-                              );
-                            })()}
-                          </div>
-                          
-                          {(!analysis?.application_status?.[job.job_id] || analysis.application_status[job.job_id] === "pending") && (
-                            <button 
-                              onClick={() => handleWithdrawFromJob(job.job_id)}
-                              style={{ padding: "0.5rem 1rem", background: "rgba(239, 68, 68, 0.1)", color: "var(--error)", border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s" }}
-                            >
-                              <X size={16} /> Withdraw Application
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <button 
-                          onClick={() => handleApplyToJob(job.job_id)}
-                          style={{ padding: "0.5rem 1.5rem", background: "var(--primary-ink)", color: "white", border: "none", borderRadius: "var(--radius-md)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem", transition: "all 0.2s", fontWeight: 600 }}
-                        >
-                          <Briefcase size={16} /> Apply Now
-                        </button>
-                      )}
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </motion.div>
-          </motion.div>
-        )}
-
-        {/* Live Jobs Tab */}
-        {activeTab === "live_jobs" && (
-          <motion.div key="live_jobs" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            {!analysis ? (
-              <div className="empty-state" style={{ textAlign: 'center', padding: '3rem 0' }}>
-                <AlertCircle size={48} className="text-muted" style={{ margin: '0 auto 1rem', color: 'var(--text-muted)' }} />
-                <h3>Upload your resume first to see live job matches</h3>
-              </div>
-            ) : (
-              <div className="live-jobs-container">
-                <WeeklyEmailToggle onNotice={setNotice} />
-                {renderSimulationBlock()}
-                <div className="filters-bar" style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', alignItems: 'flex-end', borderTop: '1px solid var(--border-primary)', paddingTop: '1.5rem' }}>
-                  <div className="filter-group">
-                    <label htmlFor="live-jobs-market" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.25rem', color: 'var(--text-secondary)' }}>Job market</label>
-                    <select
-                      id="live-jobs-market"
-                      value={liveJobsLocation}
-                      onChange={(e) => setLiveJobsLocation(e.target.value)}
-                      style={{ padding: '0.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-primary)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
-                    >
-                      <option value="in">India</option>
-                      <option value="us">United States</option>
-                      <option value="gb">United Kingdom</option>
-                      <option value="au">Australia</option>
-                      <option value="ca">Canada</option>
-                    </select>
-                  </div>
-                  
-                  <button 
-                    onClick={fetchLiveJobs}
-                    disabled={isFetchingLiveJobs}
-                    style={{ padding: '0.5rem 1rem', background: 'var(--primary-ink)', color: 'white', border: 'none', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: isFetchingLiveJobs ? 'not-allowed' : 'pointer' }}
-                  >
-                    {isFetchingLiveJobs ? <RefreshCw size={18} className="animate-spin" /> : <Globe size={18} />}
-                    Fetch Live Jobs
-                  </button>
-                  
-                </div>
-
-                {isFetchingLiveJobs && (
-                  <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-secondary)' }}>
-                    <RefreshCw size={48} className="animate-spin" style={{ margin: '0 auto 1rem', color: 'var(--primary-ink)' }} />
-                    <p>Searching Adzuna, Remotive, Himalayas & more...</p>
-                  </div>
-                )}
-
-                {liveJobsError && !isFetchingLiveJobs && (
-                  <div className="upload-error">
-                    <AlertCircle size={20} />
-                    <span>{liveJobsError}</span>
-                  </div>
-                )}
-
-                {hasSearchedLiveJobs && !isFetchingLiveJobs && !liveJobsError && liveJobs.length === 0 && (
-                  <div className="empty-state" style={{ textAlign: 'center', padding: '3rem 0' }}>
-                    <AlertCircle size={48} className="text-muted" style={{ margin: '0 auto 1rem', color: 'var(--text-muted)' }} />
-                    <p>No jobs found for your skills. Try a different location.</p>
-                  </div>
-                )}
-
-                {liveJobs.length > 0 && !isFetchingLiveJobs && (
-                  <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 600 }}>
-                        Found {liveJobs.length} jobs across {liveJobsSources.length} sources
-                      </h3>
-                      {liveJobsSources.map(source => (
-                        <span key={source} style={{ padding: '0.25rem 0.75rem', background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', fontSize: '0.75rem', textTransform: 'capitalize', color: 'var(--text-secondary)' }}>
-                          {source} {liveJobs.filter(j => j.source === source).length}
-                        </span>
-                      ))}
-                      {liveJobsCached && (
-                        <span style={{ padding: '0.25rem 0.75rem', background: 'rgba(156, 163, 175, 0.1)', color: 'var(--text-muted)', borderRadius: 'var(--radius-full)', fontSize: '0.75rem' }}>
-                          Cached result
-                        </span>
-                      )}
-                    </div>
-
-                    <motion.div className="live-jobs-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', gap: '1.5rem' }} variants={staggerContainer(0.08, 0.08)} initial="hidden" whileInView="show" viewport={viewport}>
-                      {liveJobs.map((job, idx) => (  /* the backend returns these sorted by match */
-                        <motion.div key={idx} className="job-card" style={{ display: 'flex', flexDirection: 'column', position: 'relative' }} variants={staggerItem} whileHover={cardHover} whileTap={{ scale: 0.98 }}>
-                          <div style={{ position: 'absolute', top: 16, right: 16, zIndex: 2 }}>
-                            <MatchRing percentage={getMatchScore(job) || 0} size={52} />
-                          </div>
-                          <div className="job-header" style={{ marginBottom: '1rem', paddingRight: '60px' }}>
-                            <div className="job-title-section" style={{ flex: 1 }}>
-                              <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: '0.25rem' }}>{job.title}</h3>
-                              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', margin: 0 }}>
-                                {job.company} • {job.location || 'Remote'}
-                              </p>
-                            </div>
-                          </div>
-                          
-                          <div style={{ marginBottom: '1rem', flex: 1 }}>
-                            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '1rem', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                              {job.description.length > 120 ? job.description.substring(0, 120) + '...' : job.description}
-                            </p>
-                            
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-                              {job.matched_skills?.slice(0, 5).map((s, i) => (
-                                <span key={i} className="skill-tag matched" style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}>
-                                  <CheckCircle2 size={12} /> {s}
-                                </span>
-                              ))}
-                              {job.matched_skills?.length > 5 && (
-                                <span className="skill-tag" style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}>
-                                  +{job.matched_skills.length - 5} more
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border-primary)' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                              {job.salary && <span style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--success)' }}>{job.salary}</span>}
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>via {job.source}</span>
-                            </div>
-                            
-                            <div style={{ display: 'flex', gap: '0.5rem' }}>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => saveToTracker(job)}
-                              aria-label={`Save ${job.title} to tracker`}
-                              title="Save to tracker"
-                            >
-                              <BookmarkPlus size={14} /> Save
-                            </button>
-                            <a 
-                              href={job.url} 
-                              target="_blank" 
-                              rel="noreferrer"
-                              className="apply-link"
-                              style={{ padding: '0.5rem 1rem', borderRadius: 'var(--radius-md)', fontSize: '0.875rem', fontWeight: 500, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem', transition: 'all 0.2s' }}
-                            >
-                              Apply Now <ExternalLink size={14} />
-                            </a>
-                            </div>
-                          </div>
-                        </motion.div>
-                      ))}
-                    </motion.div>
-                  </>
-                )}
-              </div>
-            )}
-          </motion.div>
-        )}
-
-        {activeTab === "tracker" && (
-          <motion.div key="tracker" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            <ApplicationTracker onNotice={setNotice} />
-          </motion.div>
-        )}
-
-        {activeTab === "learn" && (
-          <motion.div key="learn" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-            <LearningPlan onNotice={setNotice} />
-          </motion.div>
-        )}
-
-        {/* AI Feedback Tab */}
-        {activeTab === "ai_feedback" && (
-          <motion.div key="ai_feedback" className="tab-content" variants={pageVariants} initial="hidden" animate="show" exit="exit">
-           <ResumeFeedback
-              resumeId={analysis?.resume_id}
-              jobs={recommendations || []}
-              onTabChange={setActiveTab}
-            />
-            <FloatingHint message="Select a job to get tailored feedback" storageKey="ai_feedback_hint" delay={1200} position="bottom-right" />
-          </motion.div>
-        )}
-        </AnimatePresence>
+  const matchBoard = (jobs, keyPrefix, withDetail, caption) => (
+    <div className="board-frame">
+      <div className="board-scroll">
+        <table className="board">
+          <caption>{caption}</caption>
+          <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">Gaps</th><th scope="col">Status</th></tr></thead>
+          <tbody>{jobs.map((job, i) => matchRow(job, `${keyPrefix}${i}`, withDetail))}</tbody>
+        </table>
       </div>
-
-      <style>{`
-        .dashboard {
-          min-height: calc(100vh - 72px);
-          background: var(--bg-primary);
-        }
-
-        .dashboard-header {
-          background: var(--bg-primary);
-          border-bottom: 1px solid var(--border-primary);
-          padding: var(--space-2xl) 0;
-        }
-
-        .header-content {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-        }
-
-        .header-content h1 {
-          font-size: 2.5rem;
-          font-weight: 800;
-          letter-spacing: -0.03em;
-          margin-bottom: var(--space-xs);
-        }
-
-        .header-content p {
-          color: var(--text-secondary);
-          font-size: 0.9rem;
-        }
-
-        /* Tabs */
-        .dashboard-tabs {
-          display: flex;
-          padding: var(--space-lg) 0;
-          border-bottom: 1px solid var(--border-primary);
-          margin-bottom: var(--space-xl);
-          overflow-x: auto;
-        }
-
-        .tab {
-          padding: var(--space-sm) 0;
-          font-size: 0.9rem;
-          font-weight: 500;
-          color: var(--text-secondary);
-          background: transparent;
-          border: none;
-          border-bottom: 2px solid transparent;
-          cursor: pointer;
-          transition: all var(--transition-fast);
-          white-space: nowrap;
-          margin-right: var(--space-2xl);
-        }
-
-        .tab:hover:not(:disabled) {
-          color: var(--text-primary);
-        }
-
-        .tab.active {
-          color: var(--lilac-dark);
-          border-bottom-color: var(--lilac);
-        }
-
-        .tab:disabled {
-          opacity: 0.4;
-          cursor: not-allowed;
-        }
-
-        /* Tab Content */
-        .tab-content {
-          padding-bottom: var(--space-3xl);
-        }
-
-        /* Stats Grid */
-        .stats-grid {
-          display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: var(--space-lg);
-          margin-bottom: var(--space-2xl);
-        }
-
-        /* Stats Row */
-        .stats-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-2xl);
-          margin-bottom: var(--space-3xl);
-          box-shadow: var(--shadow-md);
-        }
-
-        .stat-item {
-          text-align: center;
-          flex: 1;
-        }
-
-        .stat-item .stat-value {
-          line-height: 1.2;
-          font-size: 2.5rem;
-          font-weight: 800;
-          color: var(--text-primary);
-          margin-bottom: var(--space-xs);
-          letter-spacing: -0.03em;
-        }
-
-        .stat-item p {
-          font-size: 0.875rem;
-          color: var(--text-secondary);
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          font-weight: 600;
-          margin: 0;
-        }
-
-        .stat-divider {
-          width: 1px;
-          height: 60px;
-          background: var(--border-primary);
-        }
-
-        /* Quick Actions */
-        .quick-actions {
-          margin-top: var(--space-2xl);
-        }
-
-        .quick-actions h2 {
-          font-size: 1.25rem;
-          font-weight: 600;
-          margin-bottom: var(--space-lg);
-        }
-
-        .actions-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: var(--space-lg);
-        }
-
-        .action-card {
-          background: var(--bg-primary);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-2xl);
-          cursor: pointer;
-          transition: all var(--transition-fast);
-        }
-
-        .icon-btn-danger { background: transparent; }
-        .icon-btn-danger:hover:not(:disabled), .icon-btn-danger:focus-visible { background: rgba(220, 38, 38, 0.1); }
-        .apply-link { background: var(--bg-tertiary); color: var(--text-primary); }
-        .apply-link:hover, .apply-link:focus-visible { background: var(--primary-ink); color: var(--text-inverse); }
-
-        .action-card:hover {
-          border-color: var(--border-secondary);
-          background: var(--bg-secondary);
-        }
-
-        .action-icon {
-          color: var(--primary-ink);
-          margin-bottom: var(--space-md);
-        }
-
-        .action-card h3 {
-          font-size: 1.25rem;
-          font-weight: 600;
-          margin-bottom: var(--space-xs);
-          color: var(--text-primary);
-        }
-
-        .action-card p {
-          font-size: 0.875rem;
-          color: var(--text-secondary);
-          margin: 0;
-        }
-
-        /* Upload Section */
-        .upload-section {
-          max-width: 600px;
-          margin: 0 auto;
-        }
-
-        .file-upload {
-          border: 2px dashed var(--border-primary);
-          border-radius: var(--radius-2xl);
-          padding: var(--space-3xl);
-          text-align: center;
-          cursor: pointer;
-          transition: all var(--transition-fast);
-        }
-
-        .file-upload:hover:not(.uploading) {
-          border-color: var(--primary);
-          background: rgba(59, 130, 246, 0.05);
-        }
-
-        .file-upload.uploading {
-          cursor: not-allowed;
-          opacity: 0.7;
-        }
-
-        .upload-icon {
-          width: 80px;
-          height: 80px;
-          background: var(--bg-tertiary);
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--primary-ink);
-          margin: 0 auto var(--space-lg);
-        }
-
-        .file-upload h3 {
-          font-size: 1.25rem;
-          font-weight: 600;
-          margin-bottom: var(--space-sm);
-        }
-
-        .file-upload p {
-          color: var(--text-secondary);
-          margin-bottom: var(--space-sm);
-        }
-
-        .upload-hint {
-          font-size: 0.75rem;
-          color: var(--text-muted);
-        }
-
-        .upload-error {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          margin-top: var(--space-lg);
-          padding: var(--space-md);
-          background: rgba(239, 68, 68, 0.1);
-          border: 1px solid rgba(239, 68, 68, 0.3);
-          border-radius: var(--radius-lg);
-          color: var(--error);
-        }
-
-        .upload-success {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          margin-top: var(--space-lg);
-          padding: var(--space-md);
-          background: rgba(34, 197, 94, 0.1);
-          border: 1px solid rgba(34, 197, 94, 0.3);
-          border-radius: var(--radius-lg);
-          color: var(--success);
-        }
-
-        /* Skills Grid */
-        .skills-grid {
-          display: grid;
-          grid-template-columns: repeat(2, 1fr);
-          gap: var(--space-lg);
-        }
-
-        .skills-card {
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-lg);
-        }
-
-        .skills-card.wide {
-          grid-column: span 2;
-        }
-
-        .card-header {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          margin-bottom: var(--space-lg);
-        }
-
-        .card-header svg {
-          color: var(--primary-ink);
-        }
-
-        .card-header h3 {
-          font-size: 1.125rem;
-          font-weight: 600;
-        }
-
-        .card-description {
-          font-size: 0.875rem;
-          color: var(--text-muted);
-          margin-bottom: var(--space-md);
-        }
-
-        .skills-list {
-          display: flex;
-          flex-wrap: wrap;
-          gap: var(--space-sm);
-        }
-
-        .skill-bar-item {
-          margin-bottom: var(--space-md);
-        }
-
-        .skill-bar-header {
-          display: flex;
-          justify-content: space-between;
-          margin-bottom: var(--space-xs);
-        }
-
-        .skill-name {
-          font-size: 0.875rem;
-          color: var(--text-secondary);
-        }
-
-        .skill-score {
-          font-size: 0.875rem;
-          font-weight: 600;
-          color: var(--primary-ink);
-        }
-
-        .learning-path {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-sm);
-        }
-
-        .learning-step {
-          display: flex;
-          align-items: center;
-          gap: var(--space-md);
-          padding: var(--space-sm) var(--space-md);
-          background: var(--bg-tertiary);
-          border-radius: var(--radius-lg);
-        }
-
-        .step-number {
-          width: 28px;
-          height: 28px;
-          background: var(--gradient-primary);
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 0.75rem;
-          font-weight: 700;
-          color: white;
-        }
-
-        .step-skill {
-          font-size: 0.875rem;
-          color: var(--text-primary);
-          text-transform: capitalize;
-        }
-
-        /* Simulation Section */
-        .simulation-section {
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-lg);
-          margin-bottom: var(--space-xl);
-        }
-
-        .simulation-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: var(--space-md);
-        }
-
-        .simulation-header h3 {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          font-size: 1rem;
-          font-weight: 600;
-          margin-bottom: var(--space-xs);
-        }
-
-        .simulation-header p {
-          font-size: 0.875rem;
-          color: var(--text-muted);
-          margin: 0;
-        }
-
-        .simulation-skills {
-          display: flex;
-          flex-wrap: wrap;
-          gap: var(--space-sm);
-          padding-top: var(--space-md);
-          border-top: 1px solid var(--border-primary);
-        }
-
-        .simulation-skill {
-          display: flex;
-          align-items: center;
-          gap: var(--space-sm);
-          padding: var(--space-sm) var(--space-md);
-          background: var(--bg-tertiary);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-full);
-          cursor: pointer;
-          transition: all var(--transition-fast);
-        }
-
-        .simulation-skill:hover {
-          border-color: var(--primary);
-        }
-
-        .simulation-skill input {
-          accent-color: var(--primary);
-        }
-
-        .simulation-skill span {
-          font-size: 0.875rem;
-        }
-
-        /* Jobs List */
-        .jobs-list {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-lg);
-        }
-
-        .job-card {
-          background: var(--bg-card);
-          border: 1px solid var(--border-primary);
-          border-radius: var(--radius-xl);
-          padding: var(--space-lg);
-          transition: all var(--transition-fast);
-        }
-
-        .job-card:hover {
-          border-color: var(--border-secondary);
-        }
-
-        .job-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: var(--space-md);
-        }
-
-        .job-title-section h3 {
-          font-size: 1.125rem;
-          font-weight: 600;
-          margin-bottom: var(--space-xs);
-        }
-
-        .job-title-section p {
-          font-size: 0.875rem;
-          color: var(--text-muted);
-          margin: 0;
-        }
-
-        .match-score {
-          text-align: center;
-          padding: var(--space-sm) var(--space-md);
-          border-radius: var(--radius-lg);
-          min-width: 80px;
-        }
-
-        .match-score.high {
-          background: rgba(34, 197, 94, 0.15);
-        }
-
-        .match-score.medium {
-          background: rgba(245, 158, 11, 0.15);
-        }
-
-        .match-score.low {
-          background: rgba(239, 68, 68, 0.15);
-        }
-
-        .score-value {
-          display: block;
-          font-size: 1.25rem;
-          font-weight: 700;
-        }
-
-        .match-score.high .score-value {
-          color: var(--success);
-        }
-
-        .match-score.medium .score-value {
-          color: var(--warning);
-        }
-
-        .match-score.low .score-value {
-          color: var(--error);
-        }
-
-        .score-label {
-          font-size: 0.6875rem;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          color: var(--text-muted);
-        }
-
-        .job-description {
-          font-size: 0.875rem;
-          color: var(--text-secondary);
-          margin-bottom: var(--space-md);
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-          overflow: hidden;
-        }
-
-        .job-skills {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-md);
-        }
-
-        .skills-section {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-sm);
-        }
-
-        .section-label {
-          font-size: 0.75rem;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          color: var(--text-muted);
-        }
-
-        .simulated-badge {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 16px;
-          height: 16px;
-          background: var(--success);
-          border-radius: 50%;
-          font-size: 0.625rem;
-          font-weight: 700;
-          color: white;
-          margin-left: var(--space-xs);
-        }
-
-        /* Responsive */
-        @media (max-width: 1024px) {
-          .stats-grid {
-            grid-template-columns: repeat(2, 1fr);
-          }
-
-          .actions-grid {
-            grid-template-columns: 1fr;
-          }
-        }
-
-        @media (max-width: 768px) {
-          .header-content {
-            flex-direction: column;
-            gap: var(--space-md);
-            text-align: center;
-          }
-
-          .stats-grid {
-            grid-template-columns: 1fr;
-          }
-
-          .skills-grid {
-            grid-template-columns: 1fr;
-          }
-
-          .skills-card.wide {
-            grid-column: span 1;
-          }
-
-          .simulation-header {
-            flex-direction: column;
-            gap: var(--space-md);
-          }
-
-          .job-header {
-            flex-direction: column;
-            gap: var(--space-md);
-          }
-
-          .match-score {
-            align-self: flex-start;
-          }
-        }
-      `}</style>
-      <Notice notice={notice} onClose={() => setNotice(null)} />
     </div>
+  );
+
+  return (
+    <DashShell tabs={tabs} active={activeTab} onChange={setActiveTab} userName={user?.name}>
+      {activeTab === "overview" && (
+        <>
+          <div className="cc-title">
+            <div>
+              <h1>{firstName ? `Hello, ${firstName}` : "Your board"}</h1>
+              <p>{analysis ? `Matching on ${analysis.filename || "your latest resume"} · ${analysis.skills?.length || 0} skills found` : "Upload your resume to fill your board."}</p>
+            </div>
+            <div className="cc-actions">
+              <button type="button" className="btn btn-primary" onClick={() => setActiveTab("upload")}><Upload size={16} aria-hidden="true" />{analysis ? "Upload new version" : "Upload resume"}</button>
+            </div>
+          </div>
+
+          {recommendations.length > 0 ? (
+            <>
+              {matchBoard(recommendations.slice(0, 6), "ov", false, "Best matches")}
+              {recommendations.length > 6 && (
+                <p style={{ margin: "10px 2px 0" }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab("jobs")}>All {recommendations.length} matches <ChevronRight size={14} aria-hidden="true" /></button></p>
+              )}
+            </>
+          ) : (
+            <div className="board-frame"><div className="board-scroll">
+              <table className="board">
+                <caption>Best matches</caption>
+                <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col">Status</th></tr></thead>
+                <tbody><tr className="empty"><td colSpan={3}>{analysis ? "No posted jobs match yet. Try Live jobs for openings from job boards." : "No departures yet. Your matches appear here once your resume is in."}</td></tr></tbody>
+              </table>
+            </div></div>
+          )}
+
+          {!analysis && (
+            <section className="cc-panel cc-section" style={{ padding: 0 }} aria-label="Getting started">
+              <ol className="cc-steps">
+                <li className="now"><b>Upload your resume</b>PDF, scanned or digital.</li>
+                <li><b>See your skills</b>What we found and how strong each one reads.</li>
+                <li><b>Get matched</b>Ranked jobs, with the skills behind every score.</li>
+              </ol>
+            </section>
+          )}
+
+          {analysis && (
+            <div className="cc-grid-2 cc-section">
+              <div className="cc-figures" style={{ alignSelf: "start" }}>
+                <div className="cc-figure"><b>{skillProfile?.total_resumes || 0}</b><span>Resumes uploaded</span></div>
+                <div className="cc-figure"><b>{skillProfile?.all_skills?.length || 0}</b><span>Skills found</span></div>
+                <div className="cc-figure"><b>{avgStrength ?? "—"}</b><span>Average strength</span></div>
+                <div className="cc-figure"><b>{recommendations.length}</b><span>Job matches</span></div>
+              </div>
+              <section className="cc-panel" aria-labelledby="next-h">
+                <h2 id="next-h">Learn next</h2>
+                {analysis.skill_gaps?.length ? (
+                  <>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {analysis.skill_gaps.slice(0, 6).map((s) => <span key={s} className="ltag need">{s}</span>)}
+                    </div>
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("learn")}>Open learning plan</button>
+                  </>
+                ) : <p className="cc-muted" style={{ margin: 0 }}>No gaps found against your matches.</p>}
+              </section>
+            </div>
+          )}
+        </>
+      )}
+
+      {activeTab === "upload" && (
+        <>
+          <div className="cc-title"><div><h1>Resume</h1><p>Upload a new version any time; your matches and tracker scores update from the latest one.</p></div></div>
+          <label
+            htmlFor="resume-input"
+            className={`file-upload ${isUploading ? "uploading" : ""} ${isDragging ? "dragging" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              if (!isUploading) handleFileUpload({ target: { files: e.dataTransfer.files } });
+            }}
+            style={{ display: "block", borderRadius: "var(--radius-xl)", padding: "44px 24px" }}
+          >
+            <input type="file" id="resume-input" accept=".pdf" onChange={handleFileUpload} className="sr-only" disabled={isUploading} />
+            {isUploading ? <RefreshCw size={36} className="animate-spin" aria-hidden="true" /> : <Upload size={36} aria-hidden="true" />}
+            <h2 style={{ fontSize: 20, margin: "12px 0 4px" }}>{isUploading ? "Reading your resume…" : "Drop your PDF here, or choose a file"}</h2>
+            <p className="cc-muted" style={{ margin: 0 }}>PDF up to 10 MB. Scanned resumes are read with OCR, which takes a little longer.</p>
+          </label>
+
+          {uploadError && <div className="ltag need" role="alert" style={{ marginTop: 14, padding: "10px 14px" }}><AlertCircle size={16} aria-hidden="true" />{uploadError}</div>}
+          {analysis && !uploadError && <p className="cc-muted" style={{ marginTop: 14 }}><CheckCircle2 size={15} aria-hidden="true" style={{ verticalAlign: "-2px", color: "var(--cc-green-ink)" }} /> Active resume: {analysis.filename || "latest upload"}, {analysis.skills?.length || 0} skills found.</p>}
+
+          {resumesList.length > 0 && (
+            <section className="cc-panel cc-section" aria-labelledby="prev-h" style={{ padding: 0 }}>
+              <h2 id="prev-h" style={{ padding: "18px 22px 6px", margin: 0 }}>Your uploads</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14.5 }}>
+                <thead><tr style={{ textAlign: "left", color: "var(--cc-muted)", fontSize: 13 }}><th style={{ padding: "8px 22px" }}>File</th><th className="opt">Uploaded</th><th>Skills</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  {[...resumesList].reverse().map((r) => (
+                    <tr key={r.resume_id} style={{ borderTop: "1px solid var(--cc-line)" }}>
+                      <td style={{ padding: "12px 22px", fontWeight: 600, color: "var(--cc-ink)" }}>
+                        {r.filename}{analysis?.resume_id === r.resume_id && <span className="ltag" style={{ marginLeft: 8, fontSize: 12, padding: "2px 7px" }}>Active</span>}
+                      </td>
+                      <td className="opt cc-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : "—"}</td>
+                      <td style={{ fontVariantNumeric: "tabular-nums" }}>{Object.keys(r.skill_strength || {}).length}</td>
+                      <td style={{ textAlign: "right", paddingRight: 14 }}>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteResume(r.resume_id)} disabled={isDeleting === r.resume_id} aria-label={`Delete ${r.filename}`} style={{ color: "var(--cc-red)" }}>
+                          {isDeleting === r.resume_id ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </>
+      )}
+
+      {activeTab === "skills" && analysis && (
+        <>
+          <div className="cc-title"><div><h1>Skills</h1><p>What your resume shows, how strongly, and what's missing.</p></div></div>
+          <div className="cc-grid-2">
+            <section className="cc-panel" aria-labelledby="str-h">
+              <h2 id="str-h">Strength</h2>
+              <p className="cc-muted" style={{ margin: "-6px 0 14px", fontSize: 14 }}>How much evidence your resume gives for each skill, out of 100.</p>
+              {skillStrengthData.slice(0, 12).map((s) => (
+                <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
+                  <span style={{ fontWeight: 600, color: "var(--cc-ink)", textTransform: "capitalize" }}>{s.name}</span>
+                  <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
+                    <span style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
+                  </span>
+                  <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{s.strength}</span>
+                </div>
+              ))}
+            </section>
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+              <section className="cc-panel" aria-labelledby="gap-h">
+                <h2 id="gap-h">Gaps against a job</h2>
+                <label htmlFor="target-jd" className="cc-muted" style={{ display: "block", fontSize: 14, marginBottom: 8 }}>Paste a job description to see which of its skills you're missing.</label>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <input id="target-jd" type="text" className="form-input" placeholder="Paste the job description…" value={targetJobDescription}
+                    onChange={(e) => setTargetJobDescription(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleAnalyzeJobGaps(); }}
+                    style={{ flex: "1 1 200px", width: "auto", padding: "9px 12px" }} />
+                  <button type="button" className="btn btn-primary" onClick={handleAnalyzeJobGaps} disabled={isAnalyzingGaps || !targetJobDescription.trim()}>
+                    {isAnalyzingGaps ? "Checking…" : "Find gaps"}
+                  </button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
+                  {analysis.skill_gaps?.length ? analysis.skill_gaps.map((g) => <span key={g} className="ltag need" style={{ textTransform: "capitalize" }}>{g}</span>)
+                    : <span className="cc-muted" style={{ fontSize: 14 }}>No gaps found.</span>}
+                </div>
+              </section>
+              {analysis.learning_path?.length > 0 && (
+                <section className="cc-panel" aria-labelledby="path-h">
+                  <h2 id="path-h">Suggested order to learn</h2>
+                  <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                    {analysis.learning_path.slice(0, 8).map((skill, i) => (
+                      <li key={skill} style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "7px 0", borderTop: i ? "1px solid var(--cc-line)" : "none" }}>
+                        <span style={{ font: "600 18px/1 var(--cc-cond)", color: i === 0 ? "var(--cc-amber-ink)" : "var(--cc-steel-dark)", width: 24, fontVariantNumeric: "tabular-nums" }}>{String(i + 1).padStart(2, "0")}</span>
+                        <span style={{ fontWeight: 600, color: "var(--cc-ink)", textTransform: "capitalize" }}>{skill}</span>
+                        {i === 0 && <span className="cc-muted" style={{ fontSize: 13.5 }}>start here</span>}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+            </div>
+          </div>
+          <section className="cc-panel cc-section" aria-labelledby="found-h">
+            <h2 id="found-h">Found in your resume</h2>
+            {Object.entries(groupedSkills).map(([category, skills]) => (
+              <div key={category} style={{ marginBottom: 14 }}>
+                <h3 style={{ font: "600 13px/1 var(--cc-cond)", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--cc-muted)", margin: "0 0 8px" }}>{category}</h3>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {skills.map((skill) => (
+                    <span key={skill} className="ltag" style={{ textTransform: "capitalize" }}>{skill}<span style={{ font: "600 14px/1 var(--cc-cond)", color: "var(--cc-muted)", marginLeft: 4 }}>{analysis.skill_strength?.[skill] ?? "—"}</span></span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+
+      {activeTab === "jobs" && (
+        <>
+          <div className="cc-title"><div><h1>Job matches</h1><p>Jobs posted on IntelliHire, ranked against your resume. Open a row to see the skills behind its score.</p></div></div>
+          {renderSimulationBlock()}
+          {matchBoard(recommendations, "jb", true, `${recommendations.length} matches`)}
+        </>
+      )}
+
+      {activeTab === "live_jobs" && (
+        <>
+          <div className="cc-title"><div><h1>Live jobs</h1><p>Current openings from Remotive, Himalayas, Jobicy and Adzuna, ranked against your resume.</p></div></div>
+          {!analysis ? (
+            <div className="cc-panel cc-empty"><h3>Upload your resume first</h3><p style={{ margin: 0 }}>Live jobs are ranked against it.</p></div>
+          ) : (
+            <>
+              <div className="cc-toolbar">
+                <label className="cc-field" htmlFor="live-jobs-market">Job market
+                  <select id="live-jobs-market" value={liveJobsLocation} onChange={(e) => setLiveJobsLocation(e.target.value)}>
+                    <option value="in">India</option>
+                    <option value="us">United States</option>
+                    <option value="gb">United Kingdom</option>
+                    <option value="au">Australia</option>
+                    <option value="ca">Canada</option>
+                  </select>
+                </label>
+                <button type="button" className="btn btn-primary" onClick={fetchLiveJobs} disabled={isFetchingLiveJobs} style={{ minHeight: 38, padding: "0 16px" }}>
+                  {isFetchingLiveJobs ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Globe size={16} aria-hidden="true" />}
+                  {isFetchingLiveJobs ? "Searching…" : hasSearchedLiveJobs ? "Search again" : "Find live jobs"}
+                </button>
+                <div style={{ marginLeft: "auto" }}><WeeklyEmailToggle onNotice={setNotice} /></div>
+              </div>
+              {renderSimulationBlock()}
+
+              <div className="board-frame" aria-busy={isFetchingLiveJobs}>
+                <div className="board-scroll">
+                  <table className="board">
+                    <caption>
+                      {isFetchingLiveJobs ? "Searching job boards…" : liveJobs.length ? `${liveJobs.length} openings · ${liveJobsSources.join(", ")}${liveJobsCached ? " · saved from earlier" : ""}` : "Live openings"}
+                    </caption>
+                    <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">City</th><th scope="col" className="opt">Source</th><th scope="col" className="acts"><span className="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                      {isFetchingLiveJobs && <tr className="empty"><td colSpan={5}><span className="lamp" aria-hidden="true" />Checking Remotive, Himalayas, Jobicy and Adzuna. This can take up to half a minute.</td></tr>}
+                      {!isFetchingLiveJobs && liveJobsError && <tr className="empty"><td colSpan={5} className="red" role="alert">{liveJobsError}</td></tr>}
+                      {!isFetchingLiveJobs && !liveJobsError && !hasSearchedLiveJobs && <tr className="empty"><td colSpan={5}>Pick a job market and press Find live jobs.</td></tr>}
+                      {!isFetchingLiveJobs && !liveJobsError && hasSearchedLiveJobs && liveJobs.length === 0 && <tr className="empty"><td colSpan={5}>No openings matched your skills in this market. Try another market.</td></tr>}
+                      {!isFetchingLiveJobs && liveJobs.map((job, idx) => {
+                        const key = `lv${idx}`;
+                        const open = openRow === key;
+                        const score = Math.round(getMatchScore(job) || 0);
+                        return (
+                          <React.Fragment key={key}>
+                            <tr className={open ? "row-open" : undefined}>
+                              <td className={`num ${scoreTone(score)}`}><Flap value={score} /></td>
+                              <td className="wrap">
+                                <button type="button" className="rowlink" aria-expanded={open} onClick={() => toggleRow(key)}>
+                                  <span className="main">{job.title}</span><span className="sub">{job.company}</span>
+                                </button>
+                              </td>
+                              <td className="opt wrap dim" style={{ maxWidth: 220 }}>{job.location || "Remote"}</td>
+                              <td className="opt dim">{job.source}</td>
+                              <td className="acts">
+                                <button type="button" className="bbtn" onClick={() => saveToTracker(job)} aria-label={`Save ${job.title} to tracker`}><BookmarkPlus size={14} aria-hidden="true" /><span className="lbl">Save</span></button>
+                                {job.url && <a className="bbtn go" href={job.url} target="_blank" rel="noreferrer" aria-label={`Apply for ${job.title} (opens the job board)`}><span className="lbl">Apply</span><ExternalLink size={14} aria-hidden="true" /></a>}
+                              </td>
+                            </tr>
+                            {open && (
+                              <tr className="detail"><td colSpan={5}>
+                                {job.salary && <p><b style={{ color: "var(--cc-letter)" }}>{job.salary}</b></p>}
+                                {job.description && <p>{job.description.length > 420 ? `${job.description.slice(0, 420)}…` : job.description}</p>}
+                                {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{s}</span>)}</p>}
+                              </td></tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} />}
+      {activeTab === "learn" && <LearningPlan onNotice={setNotice} />}
+      {activeTab === "ai_feedback" && <ResumeFeedback resumeId={analysis?.resume_id} jobs={recommendations || []} onTabChange={setActiveTab} />}
+
+      <Notice notice={notice} onClose={() => setNotice(null)} />
+    </DashShell>
   );
 };
 
