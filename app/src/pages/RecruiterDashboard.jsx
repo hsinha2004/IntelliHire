@@ -190,17 +190,25 @@ const RecruiterDashboard = () => {
     if (!files || files.length === 0) return;
     
     setIsLoading(true);
-    try {
-      await jobsAPI.uploadCandidates(selectedJob.job_id, files);
-      await fetchCandidates(selectedJob.job_id);
-      setNotice({ type: "success", text: `Uploaded and analysed ${files.length} resume${files.length === 1 ? "" : "s"}.` });
-    } catch (error) {
-      console.error("Error batch uploading candidates:", error);
-      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't upload those resumes. Only PDFs under 10 MB are accepted." });
-    } finally {
-      setIsLoading(false);
-      e.target.value = null; // Reset input
+    // One file per request: a batch of scanned CVs takes minutes, and one long request times out at the proxy
+    // while the server still saves them, so a retry would add every CV twice.
+    let saved = 0;
+    let firstError = null;
+    for (const file of Array.from(files)) {
+      try {
+        const { data } = await jobsAPI.uploadCandidates(selectedJob.job_id, [file]);
+        saved += data.inserted_ids.length; // 0 when the file was not a PDF
+      } catch (error) {
+        firstError = firstError || errorMessage(error, `Couldn't upload ${file.name}.`);
+      }
     }
+    await fetchCandidates(selectedJob.job_id);
+    const skipped = files.length - saved;
+    setNotice(saved === files.length
+      ? { type: "success", text: `Uploaded and analysed ${saved} resume${saved === 1 ? "" : "s"}.` }
+      : { type: saved ? "success" : "error", text: `Uploaded ${saved} of ${files.length} resumes. ${firstError || `${skipped} ${skipped === 1 ? "was not a PDF" : "were not PDFs"}.`}` });
+    setIsLoading(false);
+    e.target.value = null; // Reset input
   };
 
 

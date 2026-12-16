@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import threading
 import uuid
 from functools import lru_cache
 from typing import Any, Dict, List, Tuple
@@ -18,7 +19,11 @@ from core import UPLOAD_DIR, db
 
 # Resumes are 1-2 pages; reading more lets one long scanned PDF tie up the server.
 MAX_PDF_PAGES = 5
-MAX_OCR_SIDE_PX = 3000  # an A4 page at 2x is ~1700 px
+# OCR is the expensive path: measured on one A4 page, 1684 px took 1.6 GB and 11 s, 1200 px 0.9 GB and 7 s
+# with the same words read. The server has 908 MB of RAM, so OCR stays small, short and one at a time.
+MAX_OCR_PAGES = 2
+MAX_OCR_SIDE_PX = 1200
+_ocr_lock = threading.Lock()
 
 # Configurable threshold for BERT semantic skill matching.
 # Skills with cosine similarity >= this value are considered semantically equivalent.
@@ -44,7 +49,7 @@ try:
     if "open_skills" in db.list_collection_names():
         open_docs = list(db["open_skills"].find({}, {"name": 1}))
         if open_docs:
-            ALL_SKILLS = set([doc["name"].lower() for doc in open_docs if "name" in doc])
+            ALL_SKILLS |= {doc["name"].lower() for doc in open_docs if "name" in doc}  # add to the JSON list, never replace it
             print(f"Loaded {len(ALL_SKILLS)} skills from Open Skills MongoDB collection.")
 except Exception as e:
     print(f"Warning: Could not load Open Skills from MongoDB. Using JSON fallback. {e}")
@@ -273,14 +278,15 @@ class NLPPipeline:
                 # Use PyMuPDF (fitz) to render each page to a PIL Image
                 doc = fitz.open(file_path)
                 ocr_parts = []
-                for page in doc.pages(0, min(MAX_PDF_PAGES, doc.page_count)):
-                    # 2x zoom for OCR accuracy, capped: the uploader sets the page size, and a huge page would exhaust memory
-                    zoom = min(2, MAX_OCR_SIDE_PX / max(page.rect.width, page.rect.height, 1))
-                    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-                    img = Image.open(io.BytesIO(pix.tobytes("png")))
-                    img_np = np.array(img)
-                    results = reader.readtext(img_np, detail=0, paragraph=True)
-                    ocr_parts.append(" ".join(results))
+                with _ocr_lock:  # two OCR runs at once would need twice the memory the server has
+                    for page in doc.pages(0, min(MAX_OCR_PAGES, doc.page_count)):
+                        # capped size: the uploader sets the page size, and OCR memory grows with pixels
+                        zoom = min(2, MAX_OCR_SIDE_PX / max(page.rect.width, page.rect.height, 1))
+                        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+                        img = Image.open(io.BytesIO(pix.tobytes("png")))
+                        img_np = np.array(img)
+                        results = reader.readtext(img_np, detail=0, paragraph=True)
+                        ocr_parts.append(" ".join(results))
                 doc.close()
                 text = "\n".join(ocr_parts)
                 print(f"  [OCR] Extracted {len(text)} chars via EasyOCR")
@@ -512,6 +518,18 @@ class NLPPipeline:
 
 # Initialize NLP pipeline
 nlp_pipeline = NLPPipeline()
+
+# shortcut: re-checks old resumes on every start; drop once all deployments have run it.
+# Resumes read before "go"/"r" needed an unambiguous form may list them for "go-to-market" or "R&D".
+try:
+    for r in db["resumes"].find({"skills": {"$in": list(UNAMBIGUOUS_FORMS)}}, {"skills": 1, "extracted_text": 1}):
+        text = nlp_pipeline.preprocess_text(nlp_pipeline.normalize_aliases(r.get("extracted_text") or ""))
+        wrong = [k for k in UNAMBIGUOUS_FORMS if k in r["skills"] and not re.search(skill_pattern(k), text)]
+        if wrong:
+            db["resumes"].update_one({"_id": r["_id"]}, {"$pull": {"skills": {"$in": wrong}},
+                                                         "$unset": {f"skill_strength.{k}": "" for k in wrong}})
+except Exception as e:  # the DB is not reachable yet
+    print(f"Warning: could not re-check old resume skills: {e}")
 
 
 def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:

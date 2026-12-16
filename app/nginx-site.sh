@@ -36,7 +36,7 @@ APP='
         proxy_pass http://backend:8001;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_read_timeout 120s;
+        proxy_read_timeout 300s;  # scanned CVs are read one at a time, so an upload may wait for another
     }'
 
 ZONES='limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;

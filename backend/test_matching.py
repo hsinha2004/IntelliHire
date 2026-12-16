@@ -33,13 +33,16 @@ def test_everyday_words_are_not_skills():
 
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
     import fitz
+    from nlp import MAX_OCR_SIDE_PX
     doc = fitz.open()
-    doc.new_page(width=14400, height=14400)  # blank, so OCR runs; at 2x this would be a 2.5 GB image
+    for _ in range(4):
+        doc.new_page(width=14400, height=14400)  # blank, so OCR runs; at 2x this would be a 2.5 GB image
     doc.save(tmp_path / "big.pdf")
     seen = []
     monkeypatch.setattr(nlp_pipeline, "_ocr_reader", type("R", (), {"readtext": lambda s, img, **k: seen.append(img.shape) or []})())
     nlp_pipeline.extract_text_from_pdf(str(tmp_path / "big.pdf"))
-    assert seen and max(seen[0][:2]) <= 3000
+    assert len(seen) == 2  # only the first pages are read with OCR
+    assert max(seen[0][:2]) <= MAX_OCR_SIDE_PX
 
 
 def test_fresher_filter_matches_whole_words():
@@ -47,6 +50,9 @@ def test_fresher_filter_matches_whole_words():
     assert not is_fresher_role("Senior Data Engineer")
     assert is_fresher_role("Frontend Developer, Headless Commerce")
     assert is_fresher_role("Graduate Engineer - Leading AI startup")
+    assert not is_fresher_role("AWS Devops Engineer | 5-8 Years Exp| IST Time")
+    assert not is_fresher_role("AWS Data Engineer|7+ YEARS EXPERIENCE|REMOTE")
+    assert is_fresher_role("Python Developer (0-3 years)") and is_fresher_role("Backend Engineer, 1+ yrs")
 
 
 def test_exact_skills_give_full_ratio():

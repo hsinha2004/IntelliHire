@@ -197,6 +197,19 @@ def test_recruiters_only_see_their_own_jobs():
     assert [c["resume_id"] for c in api.get(f"/api/jobs/{job_id}/candidates", headers=rec_a).json()["candidates"]] == [resume_id]
 
 
+def test_recruiter_and_candidate_see_the_same_score():
+    cand, rec = register("same@test.dev"), register("rsame@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer. Built React apps.")
+    job = api.post("/api/jobs/", headers=rec, json={"title": "React Developer", "company": "A",
+                                                     "description": "Build user interfaces with JavaScript and CSS."}).json()
+    assert "react" in job["required_skills"]  # the title counts, as it does in the candidate's tracker
+    api.post(f"/api/resumes/{resume_id}/apply/{job['job_id']}", headers=cand)
+    seen_by_recruiter = api.get(f"/api/jobs/{job['job_id']}/candidates", headers=rec).json()["candidates"][0]
+    tracked = next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id") == job["job_id"])
+    assert seen_by_recruiter["similarity_score"] == tracked["match"]["score"]
+    assert seen_by_recruiter["missing_skills"] == tracked["match"]["missing_skills"]
+
+
 def test_tracker_follows_portal_applications():
     cand, rec = register("h@test.dev"), register("rh@test.dev", "recruiter")
     resume_id = upload_resume(cand, "Python developer.")
