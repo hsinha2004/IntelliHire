@@ -421,12 +421,14 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
         core.ai_json("hi", Out)
     assert e.value.status_code == 502
 
-    # A momentary 503 "overloaded" is retried once; a second 503 gives up.
+    # 503 "overloaded" is retried up to 3 times; a fourth 503 gives up. The answer format is sent as a schema.
     monkeypatch.setattr(core.time, "sleep", lambda s: None)
-    replies = [Reply({}, 503), Reply(answer)]
-    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: replies.pop(0))
+    sent = []
+    replies = [Reply({}, 503), Reply({}, 503), Reply({}, 503), Reply(answer)]
+    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: sent.append(k["json"]) or replies.pop(0))
     assert core.ai_json("hi", Out).ok is True and replies == []
-    replies = [Reply({}, 503), Reply({}, 503), Reply(answer)]
+    assert sent[0]["generationConfig"]["responseJsonSchema"]["required"] == ["ok"]
+    replies = [Reply({}, 503)] * 4 + [Reply(answer)]
     with pytest.raises(HTTPException):
         core.ai_json("hi", Out)
     assert len(replies) == 1

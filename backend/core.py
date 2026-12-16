@@ -194,14 +194,16 @@ def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> Model
     if not api_key:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not set")
     try:
-        for attempt in range(2):
+        for attempt in range(4):
             r = httpx.post(AI_URL, headers={"x-goog-api-key": api_key}, timeout=60, json={  # header, so the key never lands in URL logs
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
+                # the schema makes Gemini return every field; asked only in the prompt it sometimes skipped some
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json",
+                                     "responseJsonSchema": model.model_json_schema()},
             })
-            if r.status_code != 503 or attempt:
+            if r.status_code != 503 or attempt == 3:
                 break
-            time.sleep(2)  # the free tier briefly answers 503 "overloaded"; one retry usually gets through
+            time.sleep(2 * 2 ** attempt)  # the free tier answers 503 "overloaded" for seconds at a time: wait 2, 4, 8 s
         r.raise_for_status()
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         return model(**json.loads(text.strip()))
