@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
 import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
+import { skillName } from "../lib/skills";
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 // For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
@@ -242,7 +243,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
               <ScoreHistory history={app.score_history} />
               {app.match?.missing_skills?.length > 0 && (
                 <div className="trk-tags">
-                  {app.match.missing_skills.slice(0, 8).map((s) => <span key={s} className="skill-tag missing">{s}</span>)}
+                  {app.match.missing_skills.slice(0, 8).map((s) => <span key={s} className="skill-tag missing">{skillName(s)}</span>)}
                 </div>
               )}
             </section>

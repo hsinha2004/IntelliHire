@@ -18,6 +18,13 @@ def test_symbol_skills_are_found():
     assert {"scikit-learn", "ci/cd", "tcp/ip"} <= set(found)
 
 
+def test_everyday_words_are_not_skills():
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Led R&D and the go-to-market plan. Mr. R. Shah"))
+    assert not {"go", "r"} & set(found)
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Services in Golang; analysis in R programming"))
+    assert {"go", "r"} <= set(found)
+
+
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
     import fitz
     doc = fitz.open()

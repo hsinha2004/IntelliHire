@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from core import (APP_URL, applications_collection, current_user, email_configured, latest_resume, oid, send_email,
                   sign, users_collection, with_learned)
-from routes.live_jobs import fetch_live_jobs, rank_live_jobs
+from routes.live_jobs import fetch_live_jobs, rank_live_jobs, search_skills
 
 router = APIRouter()
 LOCAL_HOSTS = {"127.0.0.1", "::1"}  # nginx also refuses /api/internal/, so only the server itself can trigger a send
@@ -109,11 +109,10 @@ async def digest_for(user: dict) -> bool:
     resume = latest_resume(uid)
     if not resume:
         return False
-    skills = resume.get("skills", [])
     location = (resume.get("live_job_cache") or {}).get("location", "in")
     seen = set(user.get("digest_sent_urls", []))
     seen |= {a["url"] for a in applications_collection.find({"user_id": uid, "url": {"$ne": None}}, {"url": 1})}
-    jobs = [j for j in await fetch_live_jobs(skills, location) if j["url"] and j["url"] not in seen]
+    jobs = [j for j in await fetch_live_jobs(search_skills(resume), location) if j["url"] and j["url"] not in seen]
     ranked = await asyncio.to_thread(rank_live_jobs, jobs, with_learned(resume, user))
     top = [j for j in ranked if j["match_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
     if not top:

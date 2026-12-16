@@ -2,12 +2,14 @@ import asyncio
 import os
 import re
 from datetime import datetime
+from itertools import zip_longest
 from typing import List, Literal
 
 import httpx
 from fastapi import APIRouter, Depends
 
 from core import current_user, own_resume, resumes_collection, with_learned
+from nlp import SOFT_SKILLS
 from routes.applications import score_against
 
 router = APIRouter()
@@ -25,44 +27,44 @@ def is_fresher_role(title: str) -> bool:
     """False for senior/management titles (whole words only, so "Headless" or "Leading" do not count)."""
     return bool(title) and not SENIOR_TITLE.search(title.lower())
 
-# code from the country menu: (Himalayas country, Jobicy geo, words in a Remotive location that include it)
-COUNTRIES = {
-    "in": ("India", "india", "india|asia|apac|worldwide|anywhere"),
-    "us": ("United States", "usa", "usa|us|united states|americas|north america|worldwide|anywhere"),
-    "gb": ("United Kingdom", "uk", "uk|united kingdom|britain|europe|emea|worldwide|anywhere"),
-    "au": ("Australia", "australia", "australia|apac|oceania|worldwide|anywhere"),
-    "ca": ("Canada", "canada", "canada|americas|north america|worldwide|anywhere"),
-}
+# code from the country menu: (Himalayas country, Jobicy geo)
+COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
+             "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
+MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
+CACHE_VERSION = 2  # bump when the search changes, so saved results from the old search are not shown
 
 def salary_range(lo, hi) -> str:
     return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")
 
-async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:
-    search_skills = skills[:5]
-    query = " ".join(search_skills) if search_skills else "developer"
-    name, geo, words = COUNTRIES.get(location, COUNTRIES["in"])
+def search_skills(resume: dict) -> List[str]:
+    """The resume's 3 strongest technical skills. Each is searched on its own: boards want every word of a query."""
+    strength = resume.get("skill_strength") or {}
+    tech = [s for s in resume.get("skills", []) if s not in SOFT_SKILLS]
+    return sorted(tech, key=lambda s: (-strength.get(s, 0), s))[:3]
 
-    # (source, url, params, key of the job list in the answer, item -> our job fields)
-    sources = [
-        ("remotive", "https://remotive.com/api/remote-jobs", {"search": query, "limit": 30}, "jobs", lambda i: {
-            "title": i.get("title"), "company": i.get("company_name"), "description": i.get("description"),
-            "url": i.get("url"), "location": i.get("candidate_required_location"), "salary": i.get("salary")}),
-        ("himalayas", "https://himalayas.app/jobs/api/search", {"q": query, "country": name}, "jobs", lambda i: {
-            "title": i.get("title"), "company": i.get("companyName"), "description": i.get("description"),
-            "url": i.get("applicationLink"), "location": ", ".join(i.get("locationRestrictions") or []) or "Worldwide",
-            "salary": salary_range(i.get("minSalary"), i.get("maxSalary"))}),
-        ("jobicy", "https://jobicy.com/api/v2/remote-jobs", {"tag": search_skills[0] if search_skills else "developer", "count": 30, "geo": geo}, "jobs", lambda i: {
-            "title": i.get("jobTitle"), "company": i.get("companyName"), "description": i.get("jobDescription"),
-            "url": i.get("url"), "location": i.get("jobGeo"), "salary": salary_range(i.get("annualSalaryMin"), i.get("annualSalaryMax"))}),
-    ]
+async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:
+    name, geo = COUNTRIES.get(location, COUNTRIES["in"])
     app_id, app_key = os.getenv("ADZUNA_APP_ID"), os.getenv("ADZUNA_APP_KEY")
-    if app_id and app_key:  # Adzuna is optional: skipped when the keys are not configured
-        sources.insert(0, ("adzuna", f"https://api.adzuna.com/v1/api/jobs/{location}/search/1",
-                           {"app_id": app_id, "app_key": app_key, "results_per_page": 30, "what": query, "content-type": "application/json"},
-                           "results", lambda i: {
-            "title": i.get("title"), "company": (i.get("company") or {}).get("display_name"), "description": i.get("description"),
-            "url": i.get("redirect_url"), "location": (i.get("location") or {}).get("display_name"),
-            "salary": salary_range(i.get("salary_min"), i.get("salary_max"))}))
+
+    def sources(q: str) -> list:
+        """(source, url, params, key of the job list in the answer, item -> our job fields) for one search word."""
+        found = [
+            ("himalayas", "https://himalayas.app/jobs/api/search", {"q": q, "country": name}, "jobs", lambda i: {
+                "title": i.get("title"), "company": i.get("companyName"), "description": i.get("description"),
+                "url": i.get("applicationLink"), "location": ", ".join(i.get("locationRestrictions") or []) or "Worldwide",
+                "salary": salary_range(i.get("minSalary"), i.get("maxSalary"))}),
+            ("jobicy", "https://jobicy.com/api/v2/remote-jobs", {"tag": q, "count": 30, "geo": geo}, "jobs", lambda i: {
+                "title": i.get("jobTitle"), "company": i.get("companyName"), "description": i.get("jobDescription"),
+                "url": i.get("url"), "location": i.get("jobGeo"), "salary": salary_range(i.get("annualSalaryMin"), i.get("annualSalaryMax"))}),
+        ]
+        if app_id and app_key:  # Adzuna is optional: skipped when the keys are not configured
+            found.append(("adzuna", f"https://api.adzuna.com/v1/api/jobs/{location}/search/1",
+                          {"app_id": app_id, "app_key": app_key, "results_per_page": 30, "what": q, "content-type": "application/json"},
+                          "results", lambda i: {
+                "title": i.get("title"), "company": (i.get("company") or {}).get("display_name"), "description": i.get("description"),
+                "url": i.get("redirect_url"), "location": (i.get("location") or {}).get("display_name"),
+                "salary": salary_range(i.get("salary_min"), i.get("salary_max"))}))
+        return found
 
     async def fetch(client, source, url, params, key, to_job) -> List[dict]:
         try:
@@ -72,16 +74,16 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
             jobs = []
             for item in resp.json().get(key, []):
                 job = {k: str(v or "").strip() for k, v in to_job(item).items()}
-                # Remotive has no country filter: keep its jobs only when they are open to the country.
-                if is_fresher_role(job["title"]) and (source != "remotive" or re.search(rf"\b({words})\b", job["location"].lower())):
+                if is_fresher_role(job["title"]):
                     jobs.append({**job, "description": clean_html(job["description"]), "source": source})
             return jobs
         except Exception:  # one broken board must not stop the others
             return []
 
     async with httpx.AsyncClient(timeout=10) as client:
-        found = await asyncio.gather(*(fetch(client, *s) for s in sources))
-    results = [job for jobs in found for job in jobs]
+        found = await asyncio.gather(*(fetch(client, *s) for q in (skills[:3] or ["developer"]) for s in sources(q)))
+    # Take from every board and skill in turn, so the cap below does not keep only the first search's jobs.
+    results = [job for batch in zip_longest(*found) for job in batch if job]
 
     seen = set()
     deduped = []
@@ -98,23 +100,20 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
 
 
 def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
-    """Scores each job exactly as the tracker will once it is saved."""
+    """Scores each job exactly as the tracker will once it is saved; drops jobs that barely match."""
     for job in jobs:
         m = score_against(resume, job.get("title", ""), job.get("description", ""))
         job["match_score"] = job["similarity_score"] = m["score"] if m else 0.0  # the UI reads either name
         job["matched_skills"], job["missing_skills"] = (m["matched_skills"], m["missing_skills"]) if m else ([], [])
 
-    jobs.sort(key=lambda x: x.get("match_score", 0), reverse=True)
-    return jobs
+    return sorted((j for j in jobs if j["match_score"] >= MIN_SCORE), key=lambda x: x["match_score"], reverse=True)
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
 async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
-    skills = resume.get("skills", [])
-
     cache = resume.get("live_job_cache")
-    if cache and cache.get("location") == location and "cached_at" in cache:
+    if cache and cache.get("location") == location and cache.get("v") == CACHE_VERSION and "cached_at" in cache:
         if (datetime.utcnow() - cache["cached_at"]).total_seconds() < 7200:
             jobs = cache.get("jobs", [])
             return {
@@ -125,13 +124,13 @@ async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb
                 "cached": True
             }
 
-    raw_jobs = await fetch_live_jobs(skills, location)
+    raw_jobs = await fetch_live_jobs(search_skills(resume), location)
     # Ranking runs the embedding model: keep it off the event loop.
     ranked_jobs = await asyncio.to_thread(rank_live_jobs, raw_jobs, with_learned(resume, user))
 
     resumes_collection.update_one(
         {"_id": resume["_id"]},
-        {"$set": {"live_job_cache": {"jobs": ranked_jobs, "location": location, "cached_at": datetime.utcnow()}}}
+        {"$set": {"live_job_cache": {"jobs": ranked_jobs, "location": location, "v": CACHE_VERSION, "cached_at": datetime.utcnow()}}}
     )
 
     return {
