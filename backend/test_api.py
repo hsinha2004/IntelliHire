@@ -428,7 +428,7 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
         jobs = [{"title": "Python Developer", "companyName": "A", "applicationLink": "javascript:alert(1)"},
                 {"title": "Senior Python Developer", "companyName": "B", "applicationLink": "https://b.dev/1"},
                 {"title": "Junior Developer", "companyName": None, "applicationLink": "https://c.dev/1",
-                 "locationRestrictions": ["India"]}]
+                 "locationRestrictions": ["India", "Nepal", "Sri Lanka", "Bhutan"]}]
         return httpx.Response(200, json={"jobs": jobs})
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
     monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
@@ -441,7 +441,7 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
     jobs = asyncio.run(live_jobs.fetch_live_jobs(skills))
     assert sorted(queries) == ["aws", "docker", "python"]  # one search per skill: boards want every word of a query
     assert [(j["title"], j["url"], j["location"]) for j in jobs] == [
-        ("Python Developer", "", "Worldwide"), ("Junior Developer", "https://c.dev/1", "India")]
+        ("Python Developer", "", "Worldwide"), ("Junior Developer", "https://c.dev/1", "India, Nepal, Sri Lanka +1 more")]
 
     me = register("live@test.dev")
     assert api.get("/api/resumes/0123456789abcdef01234567/live-jobs", headers=me, params={"location": "../x"}).status_code == 422
