@@ -5,6 +5,7 @@ import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp } from "lucide
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
+import { skillName } from "../lib/skills";
 
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
@@ -304,7 +305,7 @@ const RecruiterDashboard = () => {
                 <caption>Postings</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Posted</th><th scope="col">Role</th><th scope="col" className="opt">City</th>
+                    <th scope="col" className="opt">Posted</th><th scope="col">Role</th><th scope="col" className="opt">City</th>
                     <th scope="col" className="opt">Type</th><th scope="col">Applicants</th><th scope="col" className="acts"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -312,7 +313,7 @@ const RecruiterDashboard = () => {
                   {jobs.length === 0 && <tr className="empty"><td colSpan={6}>No postings yet. Press Post a job to add your first role.</td></tr>}
                   {jobs.map((job) => (
                     <tr key={job.job_id} className={selectedJob?.job_id === job.job_id ? "row-open" : undefined}>
-                      <td className={isToday(job.created_at) ? "amber" : "dim"}>
+                      <td className={`opt ${isToday(job.created_at) ? "amber" : "dim"}`}>
                         {isToday(job.created_at) ? <><span className="lamp" aria-hidden="true" />New</> : fmtDay(job.created_at)}
                       </td>
                       <td className="wrap">
@@ -389,10 +390,10 @@ const RecruiterDashboard = () => {
                       const score = Math.round(c.similarity_score);
                       const actions = (
                         <>
-                          <button type="button" className="bbtn" onClick={() => viewCv(c.resume_id)} aria-label={`View CV of candidate ${c.resume_id.substring(0, 6)}`}><FileText size={14} aria-hidden="true" /><span className="lbl">CV</span></button>
-                          {status !== "shortlisted" && status !== "accepted" && <button type="button" className="bbtn" onClick={() => handleStatusUpdate(c.resume_id, "shortlisted")} aria-label={`Shortlist candidate ${c.resume_id.substring(0, 6)}`}><Award size={14} aria-hidden="true" /><span className="lbl">Shortlist</span></button>}
-                          {status !== "accepted" && <button type="button" className="bbtn go" onClick={() => handleStatusUpdate(c.resume_id, "accepted")} aria-label={`Accept candidate ${c.resume_id.substring(0, 6)}`}><ThumbsUp size={14} aria-hidden="true" /><span className="lbl">Accept</span></button>}
-                          {status !== "rejected" && <button type="button" className="bbtn warn" onClick={() => handleStatusUpdate(c.resume_id, "rejected")} aria-label={`Reject candidate ${c.resume_id.substring(0, 6)}`}><X size={14} aria-hidden="true" /><span className="lbl">Reject</span></button>}
+                          <button type="button" className="bbtn" onClick={() => viewCv(c.resume_id)} aria-label={`View CV of ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><FileText size={14} aria-hidden="true" /><span className="lbl">CV</span></button>
+                          {status !== "shortlisted" && status !== "accepted" && <button type="button" className="bbtn" onClick={() => handleStatusUpdate(c.resume_id, "shortlisted")} aria-label={`Shortlist ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><Award size={14} aria-hidden="true" /><span className="lbl">Shortlist</span></button>}
+                          {status !== "accepted" && <button type="button" className="bbtn go" onClick={() => handleStatusUpdate(c.resume_id, "accepted")} aria-label={`Accept ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><ThumbsUp size={14} aria-hidden="true" /><span className="lbl">Accept</span></button>}
+                          {status !== "rejected" && <button type="button" className="bbtn warn" onClick={() => handleStatusUpdate(c.resume_id, "rejected")} aria-label={`Reject ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><X size={14} aria-hidden="true" /><span className="lbl">Reject</span></button>}
                         </>
                       );
                       return (
@@ -402,7 +403,7 @@ const RecruiterDashboard = () => {
                             <td className={`num ${scoreTone(score)}`}><Flap value={score} /></td>
                             <td className="wrap">
                               <button type="button" className="rowlink" aria-expanded={open} onClick={() => setOpenRow(open ? null : key)}>
-                                <span className="main">Candidate {c.resume_id.substring(0, 6)}</span><span className="sub">{c.filename}</span>
+                                <span className="main">{c.name || `Candidate ${c.resume_id.substring(0, 6)}`}</span><span className="sub">{c.filename}</span>
                               </button>
                             </td>
                             <td className="opt dim">{c.matched_skills.length} of {c.matched_skills.length + c.missing_skills.length}</td>
@@ -411,8 +412,8 @@ const RecruiterDashboard = () => {
                           </tr>
                           {open && (
                             <tr className="detail"><td colSpan={6}>
-                              <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{s}</span>)}</p>
-                              {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{s}</span>)}</p>}
+                              <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>
+                              {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               <p className="phone-acts">{actions}</p>
                             </td></tr>
                           )}

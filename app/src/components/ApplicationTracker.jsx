@@ -432,14 +432,20 @@ export default function ApplicationTracker({ onNotice }) {
             <thead>
               <tr>
                 <th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">City</th>
-                <th scope="col" className="opt">Updated</th><th scope="col">Status</th><th scope="col" className="acts"><span className="sr-only">Move to stage</span></th>
+                <th scope="col" className="opt">Updated</th><th scope="col">Status</th><th scope="col" className="acts wide"><span className="sr-only">Move to stage</span></th>
               </tr>
             </thead>
             <tbody>
               {shown.length === 0 && (
                 <tr className="empty"><td colSpan={6}>{apps.length ? `Nothing at ${label(stage)} right now.` : "No applications yet. Save a job from Live jobs or press Add job."}</td></tr>
               )}
-              {shown.map((app) => (
+              {shown.map((app) => {
+                const stagePicker = (
+                  <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
+                    {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
+                  </select>
+                );
+                return (
                 <tr key={app.id}>
                   <td className={`num ${scoreTone(app.match?.score)}`}>{app.match ? <Flap value={Math.round(app.match.score)} /> : "—"}</td>
                   <td className="wrap">
@@ -453,16 +459,14 @@ export default function ApplicationTracker({ onNotice }) {
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
                     {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
+                    {!app.job_id && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
                   </td>
-                  <td className="acts">
-                    {app.job_id ? <span className="dim trk-state">Set by recruiter</span> : (
-                      <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
-                        {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
-                      </select>
-                    )}
+                  <td className="acts wide">
+                    {app.job_id ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -488,7 +492,7 @@ export default function ApplicationTracker({ onNotice }) {
         .trk-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; justify-content: center; align-items: flex-start; padding: 5vh 1rem; z-index: 1050; overflow-y: auto; }
         .trk-modal:focus { outline: none; }
         .trk-modal { background: var(--bg-card); border-radius: var(--radius-xl); width: min(720px, 100%); padding: 1.75rem; box-shadow: var(--shadow-lg); }
-        .trk-modal-head { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+        .trk-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
         .trk-modal-head h2 { font-size: 1.375rem; font-weight: 700; margin: 0 0 0.25rem; }
         .trk-modal section { border-top: 1px solid var(--border-primary); padding-top: 1.25rem; margin-top: 1.25rem; }
         .trk-modal h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.75rem; }

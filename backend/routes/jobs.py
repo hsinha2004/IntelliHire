@@ -2,11 +2,12 @@ from collections import Counter
 from datetime import datetime
 from typing import List, Literal, Optional
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from core import (current_recruiter, current_user, jobs_collection, oid, own_job,
-                  parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection)
+                  parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import score_against
 
@@ -178,6 +179,9 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
 
     # Only candidates who applied, or those uploaded by the recruiter for this job
     resumes = list(resumes_collection.find({"$or": [{"applied_jobs": job_id}, {"job_id": job_id}]}))
+    # Applicants' account names; CVs the recruiter uploaded have no account and show their file name.
+    names = {str(u["_id"]): u.get("name") for u in users_collection.find(
+        {"_id": {"$in": [ObjectId(r["user_id"]) for r in resumes if ObjectId.is_valid(r.get("user_id", ""))]}}, {"name": 1})}
     matches = []
 
     for resume in resumes:
@@ -189,6 +193,7 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
             matches.append({
                 "resume_id": str(resume["_id"]),
                 "user_id": resume.get("user_id"),
+                "name": names.get(resume.get("user_id")),
                 "filename": resume.get("filename"),
                 "similarity_score": m["score"],
                 "matched_skills": m["matched_skills"],
