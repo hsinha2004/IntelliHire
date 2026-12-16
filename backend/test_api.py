@@ -216,6 +216,7 @@ def test_recruiter_and_candidate_see_the_same_score():
     tracked = next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id") == job["job_id"])
     assert seen_by_recruiter["similarity_score"] == tracked["match"]["score"]
     assert seen_by_recruiter["missing_skills"] == tracked["match"]["missing_skills"]
+    assert seen_by_recruiter["name"] == "Test"  # the applicant's account name, not just a resume id
 
 
 def test_tracker_follows_portal_applications():

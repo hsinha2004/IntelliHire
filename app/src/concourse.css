@@ -135,7 +135,7 @@
 .board td { padding: 9px 12px; border-bottom: 1px solid #262626; font-size: 19px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; vertical-align: middle; white-space: nowrap; }
 .board tr:last-child td { border-bottom: none; }
 .board .num { font-variant-numeric: tabular-nums; width: 64px; }
-.board .sub { display: block; font: 500 13px/1.3 'Barlow', sans-serif; text-transform: none; letter-spacing: 0; color: var(--cc-letter-dim); margin-top: 2px; white-space: normal; }
+.board .sub { display: block; font: 500 13px/1.3 'Barlow', sans-serif; text-transform: none; letter-spacing: 0; color: var(--cc-letter-dim); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }  /* file names have no spaces */
 .board .wrap { white-space: normal; }
 .board .dim { color: var(--cc-letter-dim); }
 .board .hi { color: var(--cc-board-green); }
@@ -203,13 +203,15 @@
   .cc-main { padding: 20px 14px 48px; }
   .cc-title h1 { font-size: 23px; }
   .cc-grid-2 { grid-template-columns: 1fr; }
-  .board .opt { display: none; }
+  .board .opt, .cc-uploads .opt { display: none; }
+  .cc-uploads td:first-child, .cc-uploads th:first-child { padding-left: 14px !important; }
   .board td { font-size: 17px; padding: 9px 8px; }
   .board th { padding: 10px 8px 8px; }
   .board .acts .bbtn[aria-label] .lbl { display: none; }
   .board .acts.wide { display: none; }
   .board .phone-acts { display: flex; flex-wrap: wrap; gap: 6px; }
   .board .phone-acts .bbtn + .bbtn { margin-left: 0; }
+  .board .bbtn, .board .bsel, .cc-seg button { min-height: 36px; }  /* finger-sized */
   .board .flap.cells .ch { background: none; border: 0; box-shadow: none; min-width: 0; padding: 0; }
   .board .flap.cells .ch::after { display: none; }
   .cc-figure { border-left: none; border-top: 1px solid var(--cc-line); }

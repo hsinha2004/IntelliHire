@@ -125,8 +125,10 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
           border: isSelected ? "none" : "1px solid rgba(var(--cc-fg-rgb),0.12)",
           background: isSelected ? "var(--primary-ink)" : "var(--cc-panel)",
           color: isSelected ? "var(--text-inverse)" : "rgba(var(--cc-fg-rgb),0.6)",
-          transition: "all 0.2s ease", fontFamily: "inherit", whiteSpace: "nowrap"
+          transition: "all 0.2s ease", fontFamily: "inherit", whiteSpace: "nowrap",
+          maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis"  // long job titles must not widen the page on a phone
         }}
+        title={label}
       >
         {label}
       </button>

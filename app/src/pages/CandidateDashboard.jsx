@@ -411,12 +411,12 @@ const CandidateDashboard = () => {
           {resumesList.length > 0 && (
             <section className="cc-panel cc-section" aria-labelledby="prev-h" style={{ padding: 0 }}>
               <h2 id="prev-h" style={{ padding: "18px 22px 6px", margin: 0 }}>Your uploads</h2>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14.5 }}>
+              <table className="cc-uploads" style={{ width: "100%", borderCollapse: "collapse", fontSize: 14.5 }}>
                 <thead><tr style={{ textAlign: "left", color: "var(--cc-muted)", fontSize: 13 }}><th style={{ padding: "8px 22px" }}>File</th><th className="opt">Uploaded</th><th>Skills</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {[...resumesList].reverse().map((r) => (
                     <tr key={r.resume_id} style={{ borderTop: "1px solid var(--cc-line)" }}>
-                      <td style={{ padding: "12px 22px", fontWeight: 600, color: "var(--cc-ink)" }}>
+                      <td style={{ padding: "12px 22px", fontWeight: 600, color: "var(--cc-ink)", overflowWrap: "anywhere" }}>
                         {r.filename}{analysis?.resume_id === r.resume_id && <span className="ltag" style={{ marginLeft: 8, fontSize: 12, padding: "2px 7px" }}>Active</span>}
                       </td>
                       <td className="opt cc-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : "—"}</td>
