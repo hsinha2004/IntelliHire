@@ -134,7 +134,6 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
     file_path, raw_text, skills = read_resume_pdf(content)
     skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
-    learning_path = nlp_pipeline.generate_learning_path(recommendations, skills)
 
     resume_doc = {
         "user_id": user["id"],
@@ -144,7 +143,6 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "skills": skills,
         "skill_strength": skill_strength,
         "skill_gaps": recommendations,
-        "learning_path": learning_path,
         "applied_jobs": [],
         "created_at": datetime.utcnow()
     }
@@ -156,7 +154,6 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "skills": skills,
         "skill_strength": skill_strength,
         "skill_gaps": recommendations,
-        "learning_path": learning_path
     }
 
 
@@ -171,7 +168,6 @@ def get_resume(resume_id: str, user: dict = Depends(current_user)):
         "skills": resume.get("skills"),
         "skill_strength": resume.get("skill_strength"),
         "skill_gaps": resume.get("skill_gaps"),
-        "learning_path": resume.get("learning_path"),
         "applied_jobs": resume.get("applied_jobs", []),
         "application_status": resume.get("application_status", {}),
         "created_at": resume.get("created_at")
@@ -334,7 +330,6 @@ def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
             "all_skills": [],
             "skill_strengths": {},
             "skill_gaps": [],
-            "learning_path": []
         }
 
     all_skills = set()
@@ -356,6 +351,5 @@ def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
         "all_skills": list(all_skills),
         "skill_strengths": all_strengths,
         "skill_gaps": latest_resume.get("skill_gaps", []),
-        "learning_path": latest_resume.get("learning_path", []),
         "last_updated": latest_resume.get("created_at")
     }

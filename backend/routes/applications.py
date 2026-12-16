@@ -190,7 +190,10 @@ def create_application(body: ApplicationCreate, user: dict = Depends(current_use
             applications_collection.update_one({"_id": dup["_id"]}, stage_change("applied", datetime.utcnow()))
             return public(applications_collection.find_one({"_id": dup["_id"]}, {"tailored": 0, "interview": 0}))
         raise HTTPException(status_code=409, detail="This job is already in your tracker")
-    return public(insert_application(user, body.model_dump()))
+    try:
+        return public(insert_application(user, body.model_dump()))
+    except DuplicateKeyError:  # a second click saved the same link a moment earlier
+        raise HTTPException(status_code=409, detail="This job is already in your tracker")
 
 
 @router.get("/applications/{app_id}")
@@ -211,7 +214,10 @@ def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depend
     update = {"$set": {**changes, "updated_at": now}}
     if changes.get("status") and changes["status"] != app["status"]:
         update["$push"] = {"status_history": {"status": changes["status"], "at": now}}
-    applications_collection.update_one({"_id": app["_id"]}, update)
+    try:
+        applications_collection.update_one({"_id": app["_id"]}, update)
+    except DuplicateKeyError:  # the same link was saved since the check above
+        raise HTTPException(status_code=409, detail="This job is already in your tracker")
 
     if any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
         app = applications_collection.find_one({"_id": app["_id"]})

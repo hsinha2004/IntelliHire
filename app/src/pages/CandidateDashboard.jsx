@@ -21,8 +21,6 @@ const CandidateDashboard = () => {
   const [skillProfile, setSkillProfile] = useState(null);
   const [activeTab, setActiveTab] = useState("overview");
   const [isDragging, setIsDragging] = useState(false);
-  const [simulatedSkills, setSimulatedSkills] = useState([]);
-  const [showSimulation, setShowSimulation] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
   const [isAnalyzingGaps, setIsAnalyzingGaps] = useState(false);
   const [jobGaps, setJobGaps] = useState(null); // skills a pasted job wants that the resume lacks; null until checked
@@ -154,15 +152,8 @@ const CandidateDashboard = () => {
     try {
       const response = await resumeAPI.upload(file);
       setAnalysis(response.data);
-
-      // Fetch job recommendations
-      const recResponse = await resumeAPI.getRecommendations(
-        response.data.resume_id
-      );
-      setRecommendations(recResponse.data.recommendations);
-
-      // Refresh skill profile
-      fetchDashboardData();
+      fetchDashboardData(); // profile, resume list and job matches for the new resume
+      applicationsAPI.rescore().catch(() => {}); // tracker scores and the Learn tab follow the new resume
 
       setActiveTab("skills");
     } catch (error) {
@@ -214,14 +205,6 @@ const CandidateDashboard = () => {
     }
   };
 
-  const handleSkillSimulation = (skill) => {
-    if (simulatedSkills.includes(skill)) {
-      setSimulatedSkills(simulatedSkills.filter((s) => s !== skill));
-    } else {
-      setSimulatedSkills([...simulatedSkills, skill]);
-    }
-  };
-
   const saveToTracker = async (job) => {
     try {
       await applicationsAPI.create({
@@ -251,52 +234,6 @@ const CandidateDashboard = () => {
         setNotice({ type: "error", text: errorMessage(error, "The job board opened, but we couldn't add it to your tracker.") });
       }
     }
-  };
-
-  const getMatchScore = (job) => {
-    if (!analysis) return job.similarity_score || job.match_score || 0;
-    
-    // Calculate simulated score with added skills
-    const baseScore = job.similarity_score || job.match_score || 0;
-    const missingSkills = job.missing_skills || [];
-    const missingSkillsLower = missingSkills.map(s => s.toLowerCase());
-    
-    const matchedSimulated = simulatedSkills.filter((s) =>
-      missingSkillsLower.includes(s.toLowerCase())
-    );
-    
-    if (missingSkills.length > 0 && matchedSimulated.length > 0) {
-      const boost = (matchedSimulated.length / missingSkills.length) * 20;
-      return Math.min(100, baseScore + boost);
-    }
-    return baseScore;
-  };
-
-  const renderSimulationBlock = () => {
-    if (!analysis?.skill_gaps?.length) return null;
-    return (
-      <section className="cc-panel" style={{ marginBottom: 18 }} aria-labelledby="sim-h">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h2 id="sim-h" style={{ margin: 0 }}>What if you learned…</h2>
-            <p className="cc-muted" style={{ margin: "2px 0 0", fontSize: 14 }}>Tick a missing skill to see how your match scores would move.</p>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowSimulation(!showSimulation)} aria-expanded={showSimulation}>
-            {showSimulation ? "Hide" : "Try it"}
-          </button>
-        </div>
-        {showSimulation && (
-          <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {analysis.skill_gaps.map((skill) => (
-              <label key={skill} className={`ltag${simulatedSkills.includes(skill) ? " have" : ""}`} style={{ cursor: "pointer" }}>
-                <input type="checkbox" checked={simulatedSkills.includes(skill)} onChange={() => handleSkillSimulation(skill)} style={{ accentColor: "var(--cc-ink)" }} />
-                {skillName(skill)}
-              </label>
-            ))}
-          </div>
-        )}
-      </section>
-    );
   };
 
   const skillStrengthData = analysis
@@ -330,15 +267,14 @@ const CandidateDashboard = () => {
 
   // one row of the job-matches board, used on Overview and Job matches
   const matchRow = (job, key, withDetail) => {
-    const score = Math.round(getMatchScore(job));
-    const base = Math.round(job.similarity_score || job.match_score || 0);
+    const score = Math.round(job.similarity_score || job.match_score || 0);
     const status = appliedStatus(job.job_id);
     const open = openRow === key;
     return (
       <React.Fragment key={key}>
         <tr className={open ? "row-open" : undefined}>
           <td className={`num ${scoreTone(score)}`}>
-            <Flap value={score} />{score !== base && <span className="sub amber">+{score - base} if learned</span>}
+            <Flap value={score} />
           </td>
           <td className="wrap">
             {withDetail ? (
@@ -357,7 +293,7 @@ const CandidateDashboard = () => {
             <td colSpan={4}>
               {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
               {job.missing_skills?.length > 0 && (
-                <p>{job.missing_skills.map((s) => <span key={s} className={`btag ${simulatedSkills.includes(s) ? "sim" : "need"}`}>{skillName(s)}</span>)}</p>
+                <p>{job.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>
               )}
               {status ? (
                 status === "pending" && <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id)}><X size={14} aria-hidden="true" />Withdraw application</button>
@@ -565,7 +501,6 @@ const CandidateDashboard = () => {
       {activeTab === "jobs" && (
         <>
           <div className="cc-title"><div><h1>Job matches</h1><p>Jobs posted on IntelliHire, ranked against your resume. Open a row to see the skills behind its score.</p></div></div>
-          {renderSimulationBlock()}
           {matchBoard(recommendations, "jb", true, `${recommendations.length} matches`)}
         </>
       )}
@@ -593,7 +528,6 @@ const CandidateDashboard = () => {
                 </button>
                 <div style={{ marginLeft: "auto" }}><WeeklyEmailToggle onNotice={setNotice} /></div>
               </div>
-              {renderSimulationBlock()}
 
               <div className="board-frame" aria-busy={isFetchingLiveJobs}>
                 <div className="board-scroll">
@@ -610,7 +544,7 @@ const CandidateDashboard = () => {
                       {!isFetchingLiveJobs && liveJobs.map((job, idx) => {
                         const key = `lv${idx}`;
                         const open = openRow === key;
-                        const score = Math.round(getMatchScore(job) || 0);
+                        const score = Math.round(job.similarity_score || job.match_score || 0);
                         return (
                           <React.Fragment key={key}>
                             <tr className={open ? "row-open" : undefined}>

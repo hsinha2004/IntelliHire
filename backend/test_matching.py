@@ -32,7 +32,7 @@ def test_everyday_words_are_not_skills():
 
 
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
-    import fitz
+    import pymupdf as fitz
     from nlp import MAX_OCR_SIDE_PX
     doc = fitz.open()
     for _ in range(4):

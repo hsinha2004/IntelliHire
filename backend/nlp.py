@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Any, Dict, List, Tuple
 
 import easyocr
-import fitz  # PyMuPDF — pure-Python PDF renderer, no system binary needed
+import pymupdf as fitz  # PyMuPDF: pure-Python PDF renderer, no system binary needed
 import numpy as np
 import pdfplumber
 from PIL import Image
@@ -131,11 +131,9 @@ class NLPPipeline:
         3. Related-skill bonus via SKILL_DEPENDENCIES → score = 0.5
         4. No match                                 → score = 0.0
 
-        Returns {"skill_match_ratio": float, "matched_skills": list,
-                 "missing_skills": list, "match_details": list}.
+        Returns {"skill_match_ratio": float, "matched_skills": list, "missing_skills": list}.
         """
         total_score = 0.0
-        match_details = []
         matched_skills = []
         missing_skills = []
 
@@ -144,35 +142,15 @@ class NLPPipeline:
             if req_skill in candidate_skills:
                 total_score += 1.0
                 matched_skills.append(req_skill)
-                match_details.append({
-                    "required": req_skill,
-                    "matched_with": req_skill,
-                    "match_type": "exact",
-                    "score": 1.0
-                })
                 continue
 
             # --- BERT semantic fallback ---
-            best_match = None
-            best_sim = 0.0
             req_emb = self.get_skill_embedding(req_skill)
-
-            for cand_skill in candidate_skills:
-                cand_emb = self.get_skill_embedding(cand_skill)
-                sim = util.cos_sim(cand_emb, req_emb).item()
-                if sim > best_sim:
-                    best_sim = sim
-                    best_match = cand_skill
+            best_sim = max((util.cos_sim(self.get_skill_embedding(c), req_emb).item() for c in candidate_skills), default=0.0)
 
             if best_sim >= threshold:
                 total_score += best_sim  # partial credit
                 matched_skills.append(req_skill)
-                match_details.append({
-                    "required": req_skill,
-                    "matched_with": best_match,
-                    "match_type": "semantic",
-                    "score": round(best_sim, 4)
-                })
                 continue
 
             # --- Semantic skill group fallback (0.85 partial credit) ---
@@ -191,12 +169,6 @@ class NLPPipeline:
             if group_match:
                 total_score += 0.85
                 matched_skills.append(req_skill)
-                match_details.append({
-                    "required": req_skill,
-                    "matched_with": group_match,
-                    "match_type": "semantic_group",
-                    "score": 0.85
-                })
                 continue
 
             # --- Dependency-graph fallback (0.5 partial credit) ---
@@ -204,25 +176,12 @@ class NLPPipeline:
                 deps = SKILL_DEPENDENCIES[req_skill]
                 if any(dep in candidate_skills for dep in deps):
                     total_score += 0.5
-                    dep_match = next(dep for dep in deps if dep in candidate_skills)
                     # Knowing Python earns half credit for Django, but Django is still a skill to learn.
                     missing_skills.append(req_skill)
-                    match_details.append({
-                        "required": req_skill,
-                        "matched_with": dep_match,
-                        "match_type": "dependency",
-                        "score": 0.5
-                    })
                     continue
 
             # --- No match ---
             missing_skills.append(req_skill)
-            match_details.append({
-                "required": req_skill,
-                "matched_with": None,
-                "match_type": "none",
-                "score": 0.0
-            })
 
         # Use 80%-threshold denominator so 8/10 skills = full credit
         if len(required_skills) > 0:
@@ -234,7 +193,6 @@ class NLPPipeline:
             "skill_match_ratio": round(ratio, 4),
             "matched_skills": matched_skills,
             "missing_skills": missing_skills,
-            "match_details": match_details
         }
 
     def normalize_aliases(self, text: str) -> str:
@@ -381,27 +339,6 @@ class NLPPipeline:
 
         return strength_scores
 
-    def generate_learning_path(self, skill_gaps: List[str], current_skills: List[str]) -> List[str]:
-        """Generate personalized learning path based on skill gaps"""
-        learning_path = []
-        current_skills_lower = set(s.lower() for s in current_skills)
-
-        for gap in skill_gaps:
-            gap_lower = gap.lower()
-
-            if gap_lower in SKILL_DEPENDENCIES:
-                deps = SKILL_DEPENDENCIES[gap_lower]
-                missing_deps = [d for d in deps if d not in current_skills_lower]
-
-                for dep in missing_deps:
-                    if dep not in learning_path:
-                        learning_path.append(dep)
-
-            if gap not in learning_path:
-                learning_path.append(gap)
-
-        return learning_path
-
     def calculate_similarity(self, text1: str, text2: str) -> float:
         """Calculate semantic similarity using BERT embeddings"""
         try:
@@ -436,7 +373,6 @@ class NLPPipeline:
         skill_match_ratio = semantic_result["skill_match_ratio"]
         matched_skills = semantic_result["matched_skills"]
         missing_skills = semantic_result["missing_skills"]
-        match_details = semantic_result["match_details"]
 
         combined_score = (text_similarity * 0.4) + (skill_match_ratio * 0.6)
 
@@ -484,7 +420,6 @@ class NLPPipeline:
             "skill_match_ratio": round(skill_match_ratio * 100, 2),
             "matched_skills": matched_skills,
             "missing_skills": missing_skills,
-            "match_details": match_details
         }
 
     def get_skill_recommendations(self, current_skills: List[str], num_recommendations: int = 5) -> List[str]:

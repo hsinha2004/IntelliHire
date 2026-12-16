@@ -177,7 +177,6 @@
 .btag { display: inline-block; font: 500 12.5px/1.2 'Barlow', sans-serif; padding: 3px 8px; border-radius: 4px; margin: 0 6px 6px 0; border: 1px solid #3A3A3A; color: #D9DAD5; }
 .btag.have { border-color: rgba(143, 218, 153, 0.45); color: var(--cc-board-green); }
 .btag.need { border-color: rgba(255, 122, 110, 0.45); color: var(--cc-board-red); }
-.btag.sim { border-style: dashed; border-color: var(--cc-board-amber); color: var(--cc-board-amber); }
 
 /* light-surface tags */
 .ltag { display: inline-flex; align-items: center; gap: 4px; font: 500 13.5px/1.2 'Barlow', sans-serif; padding: 5px 10px; border-radius: 5px; border: 1px solid var(--cc-line); background: var(--cc-panel); color: var(--cc-ink); }
