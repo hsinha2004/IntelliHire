@@ -133,8 +133,8 @@ def backfill_portal_applications(user: dict) -> None:
 
 
 def sync_portal_stages(user: dict, apps: List[dict]) -> None:
-    """Moves each portal job's stage when the recruiter's decision changed since we last looked, and keeps the
-    decision on the row. A stage the candidate set by hand stays until the recruiter changes something."""
+    """Keeps each portal job's stage in line with the recruiter's decision, and the decision on the row.
+    Only the recruiter moves these; the candidate cannot (see update_application)."""
     portal = [a for a in apps if a.get("job_id")]
     if not portal:
         return
@@ -150,10 +150,10 @@ def sync_portal_stages(user: dict, apps: List[dict]) -> None:
     for app in portal:
         jid = app["job_id"]
         decision = decisions.get(jid) or ("withdrawn" if jid in open_jobs else "closed")
-        if decision == app.get("decision"):
+        stage = STAGE_FOR_DECISION.get(decision)  # none for a closed job: it keeps its last stage
+        if decision == app.get("decision") and stage in (None, app["status"]):
             continue
         update = {"$set": {"decision": decision}}
-        stage = STAGE_FOR_DECISION.get(decision)
         if stage and stage != app["status"]:
             update = stage_change(stage, now)
             update["$set"]["decision"] = decision
@@ -202,6 +202,8 @@ def get_application(app_id: str, user: dict = Depends(current_user)):
 def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if app.get("job_id") and changes.get("status", app["status"]) != app["status"]:
+        raise HTTPException(status_code=403, detail="The recruiter sets the status of jobs you applied to on IntelliHire")
     if changes.get("url") and changes["url"] != app.get("url") and applications_collection.find_one(
             {"user_id": user["id"], "url": changes["url"], "_id": {"$ne": app["_id"]}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="This job is already in your tracker")

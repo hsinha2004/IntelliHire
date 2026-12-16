@@ -218,12 +218,21 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
             </div>
 
             <div className="trk-row">
-              <label className="trk-field">
-                <span className="form-label">Status</span>
-                <select className="form-select" value={app.status} disabled={saving} onChange={(e) => save({ status: e.target.value })}>
-                  {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-              </label>
+              {app.job_id ? (
+                <div className="trk-field">
+                  <span className="form-label">Status</span>
+                  <p className="trk-fixed">
+                    {STATUSES.find((s) => s.id === app.status)?.label}. {DECISION_LABEL[app.decision] || "The recruiter sets this."}
+                  </p>
+                </div>
+              ) : (
+                <label className="trk-field">
+                  <span className="form-label">Status</span>
+                  <select className="form-select" value={app.status} disabled={saving} onChange={(e) => save({ status: e.target.value })}>
+                    {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                </label>
+              )}
               {app.url && <a className="btn btn-secondary btn-sm" href={app.url} target="_blank" rel="noreferrer">Job posting <ExternalLink size={14} /></a>}
               <button type="button" className="btn btn-ghost btn-sm" onClick={remove}><Trash2 size={14} /> Remove</button>
             </div>
@@ -445,9 +454,11 @@ export default function ApplicationTracker({ onNotice }) {
                     {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
                   </td>
                   <td className="acts">
-                    <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
-                      {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
-                    </select>
+                    {app.job_id ? <span className="dim trk-state">Set by recruiter</span> : (
+                      <select className="bsel" value={app.status} aria-label={`Stage of ${app.title}`} onChange={(e) => move(app, e.target.value)}>
+                        {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
+                      </select>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -468,6 +479,7 @@ export default function ApplicationTracker({ onNotice }) {
 
       <style>{`
         .trk-muted { color: var(--text-muted); font-size: 0.8125rem; margin: 0; }
+        .trk-fixed { margin: 0; padding: 9px 0; font-size: 0.9375rem; color: var(--text-primary); }
         .trk-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
         .trk-form { margin-bottom: 1.25rem; }
         .trk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 1rem; }

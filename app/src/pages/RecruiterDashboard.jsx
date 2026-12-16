@@ -179,7 +179,9 @@ const RecruiterDashboard = () => {
       tab.location.href = URL.createObjectURL(response.data);
     } catch (error) {
       tab.close();
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't open this CV. Try again.") });
+      let detail; // a blob request returns the server's reason as a blob, not JSON
+      try { detail = JSON.parse(await error.response.data.text()).detail; } catch { /* network error */ }
+      setNotice({ type: "error", text: detail || "Couldn't open this CV. Try again." });
     }
   };
 

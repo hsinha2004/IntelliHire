@@ -182,8 +182,10 @@ def test_tracker_follows_portal_applications():
 
     decide("shortlisted")
     assert (tracked()["status"], tracked()["decision"]) == ("interview", "shortlisted")
-    api.patch(f"/api/applications/{tracked()['id']}", headers=cand, json={"status": "offer"})
-    assert tracked()["status"] == "offer"  # the candidate's own move stays until the recruiter changes something
+    # only the recruiter moves a portal job; the candidate can still edit notes
+    assert api.patch(f"/api/applications/{tracked()['id']}", headers=cand, json={"status": "offer"}).status_code == 403
+    assert api.patch(f"/api/applications/{tracked()['id']}", headers=cand, json={"notes": "Call on Friday"}).status_code == 200
+    assert tracked()["status"] == "interview"
     decide("rejected")
     assert (tracked()["status"], tracked()["decision"]) == ("rejected", "rejected")
 

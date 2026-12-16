@@ -8,7 +8,7 @@ import { Flap, scoreTone } from "../components/Concourse";
 const css = `
   .lp { overflow-x: clip; }
   .lp-wrap { max-width: 1200px; margin: 0 auto; padding: 0 40px; }
-  .lp-hero { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 56px; align-items: center; min-height: calc(100vh - 64px); padding-top: 40px; padding-bottom: 56px; }
+  .lp-hero { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 56px; align-items: center; padding-top: 88px; padding-bottom: 24px; }
   .lp-hero h1 { font-size: clamp(2.6rem, 5vw, 4.4rem); font-weight: 700; line-height: 1.04; letter-spacing: -0.025em; margin: 0; color: var(--cc-ink); }
   .lp-hero p.lead { font-size: 17.5px; line-height: 1.65; color: var(--cc-ink-2); max-width: 30em; margin: 22px 0 0; }
   .lp-ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 32px; }
@@ -19,13 +19,15 @@ const css = `
   .lp-h2 { font-size: clamp(2rem, 3.4vw, 2.6rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--cc-ink); }
   .lp-section { padding-top: 72px; padding-bottom: 72px; }
   /* what it does, split by who it is for: the split is the information, so no cards */
-  .lp-sides { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 48px; margin-top: 36px; }
+  .lp-sides { display: grid; gap: 64px; margin-top: 36px; }
   .lp-side h3 { font-size: 20px; font-weight: 700; margin: 0; padding-bottom: 14px; border-bottom: 2px solid var(--cc-ink); color: var(--cc-ink); }
   .lp-side ul { list-style: none; margin: 0; padding: 0; display: grid; column-gap: 40px; }
-  .lp-side.seek ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-side.seek ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lp-side.hire .lp-side-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 48px; align-items: start; }
+  .lp-side.hire .lp-board { margin-top: 18px; }
   .lp-side li { padding: 18px 0 20px; border-bottom: 1px solid var(--cc-line); }
   .lp-side h4 { font-size: 16.5px; font-weight: 700; margin: 0 0 6px; color: var(--cc-ink); }
-  .lp-side p { font-size: 15px; line-height: 1.6; color: var(--cc-ink-2); margin: 0; max-width: 34em; }
+  .lp-side li p { font-size: 15px; line-height: 1.6; color: var(--cc-ink-2); margin: 0; max-width: 34em; }
   .lp-cta { background: var(--cc-board); border-radius: 10px; padding: 48px 40px; box-shadow: 0 0 0 8px var(--cc-steel); margin: 8px; }
   .lp-cta h2 { font: 700 clamp(2rem, 4vw, 3rem)/1.05 var(--cc-cond); text-transform: uppercase; letter-spacing: 0.02em; color: var(--cc-letter); margin: 0 0 12px; }
   .lp-cta p { font-size: 16px; color: var(--cc-letter-dim); max-width: 34em; margin: 0 0 26px; }
@@ -34,9 +36,11 @@ const css = `
   .lp-foot { border-top: 1px solid var(--cc-line); padding-top: 28px; padding-bottom: 28px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 14px; color: var(--cc-muted); }
   .lp-foot strong { color: var(--cc-ink); }
   @media (max-width: 960px) {
-    .lp-wrap { padding: 0 20px; }
-    .lp-hero { grid-template-columns: 1fr; min-height: 0; gap: 36px; padding-top: 32px; }
-    .lp-sides { grid-template-columns: 1fr; gap: 40px; }
+    .lp-wrap { padding-left: 20px; padding-right: 20px; }
+    .lp-hero { grid-template-columns: 1fr; gap: 36px; padding-top: 32px; padding-bottom: 56px; }
+    .lp-sides { gap: 48px; }
+    .lp-side.seek ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .lp-side.hire .lp-side-body { grid-template-columns: 1fr; gap: 8px; }
     .lp-scene-grid { grid-template-columns: 1fr !important; gap: 8px !important; padding: 0 20px !important; }
     .lp-steps { flex-direction: row !important; gap: 12px !important; }
     .lp-steps p { display: none; }
@@ -45,7 +49,7 @@ const css = `
   }
   @media (max-width: 640px) {
     .lp-side.seek ul { grid-template-columns: 1fr; }
-    .lp-board .city { display: none; }
+    .lp-board .city, .lp-board .skills { display: none; }
     .lp-cta { padding: 32px 22px; }
     .lp-stage { transform: scale(0.5); margin-bottom: -280px; }
   }
@@ -99,6 +103,40 @@ function HeroBoard() {
 }
 
 const ease = [0.16, 1, 0.3, 1];
+
+// What a recruiter sees for one posting: the same board, columns and status words as the recruiter dashboard.
+const APPLICANTS = [
+  { m: 92, n: "Priya Sharma", k: "5 of 5", s: "Shortlisted", tone: "amber" },
+  { m: 84, n: "Arjun Kumar", k: "4 of 5", s: "Pending", tone: "dim" },
+  { m: 77, n: "Meera Iyer", k: "4 of 5", s: "Accepted", tone: "green" },
+  { m: 58, n: "Rahul Verma", k: "2 of 5", s: "Rejected", tone: "red" },
+];
+
+function ApplicantsBoard() {
+  return (
+    <div className="lp-board">
+      <div className="board-frame" aria-hidden="true">
+        <div className="board-scroll">
+          <table className="board">
+            <caption>Applicants for Python Developer</caption>
+            <thead><tr><th>Match</th><th>Candidate</th><th className="skills">Skills</th><th>Status</th></tr></thead>
+            <tbody>
+              {APPLICANTS.map((a) => (
+                <tr key={a.n}>
+                  <td className={`num ${scoreTone(a.m)}`}>{a.m}</td>
+                  <td>{a.n}</td>
+                  <td className="skills dim">{a.k}</td>
+                  <td className={a.tone}><Flap value={a.s} cells /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p className="lp-note">An example posting. Each row opens to the skills that candidate has and lacks.</p>
+    </div>
+  );
+}
 
 // What the product does, split by the two people it serves. Every line describes a shipped feature.
 const SIDES = [
@@ -198,7 +236,7 @@ function Section2() {
   const scoreText = useTransform(score, v => `${Math.round(v)}%`);
 
   return (
-    <section ref={ref} className="lp-scene" aria-labelledby="lp-scene-h" style={{ position:"relative", height: reduce ? "auto" : "300vh" }}>
+    <section ref={ref} className="lp-scene" aria-labelledby="lp-scene-h" style={{ position:"relative", height: reduce ? "auto" : "240vh" }}>
       <div style={{ position: reduce ? "relative" : "sticky", top:64, height: reduce ? "auto" : "calc(100vh - 64px)", padding: reduce ? "48px 0" : 0, display:"flex", alignItems:"center" }}>
         <div className="lp-scene-grid" style={{ maxWidth:1200, width:"100%", margin:"0 auto", padding:"0 40px", display:"grid", gridTemplateColumns:"minmax(260px, 360px) 1fr", gap:48, alignItems:"center" }}>
 
@@ -299,9 +337,12 @@ export default function LandingPage() {
           {SIDES.map((side) => (
             <div key={side.h} className={`lp-side ${side.cls}`}>
               <h3>{side.h}</h3>
-              <ul>
-                {side.items.map((f) => <li key={f.t}><h4>{f.t}</h4><p>{f.d}</p></li>)}
-              </ul>
+              <div className="lp-side-body">
+                <ul>
+                  {side.items.map((f) => <li key={f.t}><h4>{f.t}</h4><p>{f.d}</p></li>)}
+                </ul>
+                {side.cls === "hire" && <ApplicantsBoard />}
+              </div>
             </div>
           ))}
         </div>
