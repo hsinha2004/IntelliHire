@@ -131,6 +131,11 @@ def test_resume_pdf_only_for_owner_and_recruiters_it_applied_to(monkeypatch):
     assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_a).status_code == 200
     assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_b).status_code == 404
 
+    # A PDF lost from disk still opens as the text read from it.
+    os.remove(core.resumes_collection.find_one({"_id": core.ObjectId(resume_id)})["file_path"])
+    r = api.get(f"/api/resumes/{resume_id}/pdf", headers=rec_a)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain") and "Jane Doe" in r.text
+
     # Uploads stop before one account or a nearly full disk can take the server down.
     monkeypatch.setattr(resumes, "MAX_RESUMES", 1)
     doc = fitz.open()

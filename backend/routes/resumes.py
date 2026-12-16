@@ -6,7 +6,7 @@ from typing import Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from core import (UPLOAD_DIR, ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
@@ -249,6 +249,8 @@ def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
         raise HTTPException(status_code=404, detail="Resume not found")
     file_path = resume.get("file_path")
     if not file_path or not os.path.exists(file_path):
+        if resume.get("extracted_text"):  # PDFs uploaded before uploads survived rebuilds are gone; their text was kept
+            return PlainTextResponse("The original PDF is no longer on the server. This is the text IntelliHire read from it.\n\n" + resume["extracted_text"])
         raise HTTPException(status_code=404, detail="This CV's PDF is no longer on the server. Ask the candidate to upload it again.")
     return FileResponse(file_path, media_type="application/pdf", filename=resume.get("filename", "resume.pdf"))
 
