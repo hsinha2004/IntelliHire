@@ -1,4 +1,5 @@
-FROM python:3.10-slim
+# Official images from the AWS public mirror: Docker Hub refuses anonymous pulls at times, which broke CI.
+FROM public.ecr.aws/docker/library/python:3.10-slim
 
 # Install system dependencies for EasyOCR and PyMuPDF
 RUN apt-get update && apt-get install -y --no-install-recommends \
