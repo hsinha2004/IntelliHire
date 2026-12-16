@@ -18,6 +18,12 @@ def test_symbol_skills_are_found():
     assert {"scikit-learn", "ci/cd", "tcp/ip"} <= set(found)
 
 
+def test_prerequisite_gives_credit_but_skill_stays_missing():
+    r = nlp_pipeline.calculate_semantic_skill_match({"python", "django"}, {"python"})
+    assert r["matched_skills"] == ["python"] and r["missing_skills"] == ["django"]
+    assert r["skill_match_ratio"] == round(min(1.0, 1.5 / (2 * 0.8)), 4)  # half credit kept
+
+
 def test_everyday_words_are_not_skills():
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Led R&D and the go-to-market plan. Mr. R. Shah"))
     assert not {"go", "r"} & set(found)

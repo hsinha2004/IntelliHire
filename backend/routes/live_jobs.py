@@ -31,10 +31,15 @@ def is_fresher_role(title: str) -> bool:
 COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
              "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
-CACHE_VERSION = 2  # bump when the search changes, so saved results from the old search are not shown
+CACHE_VERSION = 3  # bump when the search changes, so saved results from the old search are not shown
 
 def salary_range(lo, hi) -> str:
     return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")
+
+def place_list(places) -> str:
+    """At most 3 places: Himalayas can list 50 countries for one job."""
+    places = places or []
+    return ", ".join(places[:3]) + (f" +{len(places) - 3} more" if len(places) > 3 else "") or "Worldwide"
 
 def search_skills(resume: dict) -> List[str]:
     """The resume's 3 strongest technical skills. Each is searched on its own: boards want every word of a query."""
@@ -51,7 +56,7 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
         found = [
             ("himalayas", "https://himalayas.app/jobs/api/search", {"q": q, "country": name}, "jobs", lambda i: {
                 "title": i.get("title"), "company": i.get("companyName"), "description": i.get("description"),
-                "url": i.get("applicationLink"), "location": ", ".join(i.get("locationRestrictions") or []) or "Worldwide",
+                "url": i.get("applicationLink"), "location": place_list(i.get("locationRestrictions")),
                 "salary": salary_range(i.get("minSalary"), i.get("maxSalary"))}),
             ("jobicy", "https://jobicy.com/api/v2/remote-jobs", {"tag": q, "count": 30, "geo": geo}, "jobs", lambda i: {
                 "title": i.get("jobTitle"), "company": i.get("companyName"), "description": i.get("jobDescription"),

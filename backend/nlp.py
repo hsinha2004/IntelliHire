@@ -200,7 +200,8 @@ class NLPPipeline:
                 if any(dep in candidate_skills for dep in deps):
                     total_score += 0.5
                     dep_match = next(dep for dep in deps if dep in candidate_skills)
-                    matched_skills.append(req_skill)
+                    # Knowing Python earns half credit for Django, but Django is still a skill to learn.
+                    missing_skills.append(req_skill)
                     match_details.append({
                         "required": req_skill,
                         "matched_with": dep_match,
