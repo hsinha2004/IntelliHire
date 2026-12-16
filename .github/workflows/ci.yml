@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mongo:
-        image: mongo:7
+        image: public.ecr.aws/docker/library/mongo:7  # the official image, mirrored: Docker Hub refused anonymous CI pulls
         ports: ["27017:27017"]
     defaults:
       run:
