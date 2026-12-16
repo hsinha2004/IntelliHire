@@ -1,5 +1,6 @@
 # Build stage
-FROM node:20-alpine AS builder
+# Official images from the AWS public mirror: Docker Hub refuses anonymous pulls at times, which broke CI.
+FROM public.ecr.aws/docker/library/node:20-alpine AS builder
 
 WORKDIR /app
 COPY package*.json ./
@@ -11,7 +12,7 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # Production stage
-FROM nginx:alpine
+FROM public.ecr.aws/docker/library/nginx:alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 

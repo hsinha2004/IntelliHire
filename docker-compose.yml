@@ -22,7 +22,7 @@ services:
 
   # Local database, off by default (production uses MONGO_URI). Start it with: docker compose --profile local-db up
   mongodb:
-    image: mongo:latest
+    image: public.ecr.aws/docker/library/mongo:latest
     profiles: ["local-db"]
     volumes:
       - mongo_data:/data/db
