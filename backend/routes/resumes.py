@@ -249,7 +249,7 @@ def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
         raise HTTPException(status_code=404, detail="Resume not found")
     file_path = resume.get("file_path")
     if not file_path or not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="PDF file not found on server")
+        raise HTTPException(status_code=404, detail="This CV's PDF is no longer on the server. Ask the candidate to upload it again.")
     return FileResponse(file_path, media_type="application/pdf", filename=resume.get("filename", "resume.pdf"))
 
 class SkillGapsRequest(BaseModel):
