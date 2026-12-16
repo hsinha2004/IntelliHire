@@ -7,7 +7,7 @@ import time
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:27017/?serverSelectionTimeoutMS=1500")
 os.environ["MONGO_DB"] = "intellihire_test"
 
-import fitz  # noqa: E402
+import pymupdf as fitz  # noqa: E402
 import pytest  # noqa: E402
 from pymongo import MongoClient  # noqa: E402
 
@@ -32,6 +32,7 @@ JOB = ("We are hiring a backend engineer to build Python APIs with Docker and Po
 @pytest.fixture(autouse=True, scope="module")
 def clean_db():
     core.client.drop_database("intellihire_test")
+    core.create_indexes()  # the drop removed the ones made at import
     yield
     core.client.drop_database("intellihire_test")
 
@@ -57,6 +58,13 @@ def test_tracker_crud_and_ownership(monkeypatch):
     app_id = r.json()["id"]
 
     assert api.post("/api/applications", headers=me, json={"title": "Dup", "company": "Acme", "url": "https://x.dev/1"}).status_code == 409
+
+    class MissesCheck:  # a double-click: the second request checks before the first one has saved
+        def __getattr__(self, name): return getattr(core.applications_collection, name)
+        def find_one(self, *a, **k): return None
+    with monkeypatch.context() as m:
+        m.setattr(applications, "applications_collection", MissesCheck())
+        assert api.post("/api/applications", headers=me, json={"title": "Dup", "company": "Acme", "url": "https://x.dev/1"}).status_code == 409
     second = api.post("/api/applications", headers=me, json={"title": "Two", "company": "Acme", "url": "https://x.dev/2"}).json()["id"]
     assert api.patch(f"/api/applications/{second}", headers=me, json={"url": "https://x.dev/1"}).status_code == 409
     assert api.patch(f"/api/applications/{second}", headers=me, json={"url": "https://x.dev/2"}).status_code == 200

@@ -32,22 +32,28 @@ ai_feedback_cache = db["ai_feedback_cache"]
 applications_collection = db["applications"]
 ai_usage_collection = db["ai_usage"]
 
-# Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
-# shortcut: lower-cases old rows on every start; drop the update_many once all deployments have run it.
-try:
-    users_collection.update_many({"email": {"$regex": "[A-Z]"}}, [{"$set": {"email": {"$toLower": "$email"}}}])
-    users_collection.create_index("email", unique=True)
-except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
-    print(f"Warning: could not enforce unique emails: {e}")
-try:
-    ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
-except Exception as e:
-    print(f"Warning: could not set AI usage expiry: {e}")
-try:  # one tracker entry per portal job, so a double-click on Apply cannot add two
-    applications_collection.create_index([("user_id", 1), ("job_id", 1)], unique=True,
-                                         partialFilterExpression={"job_id": {"$type": "string"}})
-except Exception as e:
-    print(f"Warning: could not index tracked portal jobs: {e}")
+def create_indexes():
+    """Run at start (and by the tests after they reset the database)."""
+    # Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
+    # shortcut: lower-cases old rows on every start; drop the update_many once all deployments have run it.
+    try:
+        users_collection.update_many({"email": {"$regex": "[A-Z]"}}, [{"$set": {"email": {"$toLower": "$email"}}}])
+        users_collection.create_index("email", unique=True)
+    except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
+        print(f"Warning: could not enforce unique emails: {e}")
+    try:
+        ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
+    except Exception as e:
+        print(f"Warning: could not set AI usage expiry: {e}")
+    # One tracker entry per portal job and per job link, so a double-click on Apply cannot add two.
+    for field in ("job_id", "url"):
+        try:
+            applications_collection.create_index([("user_id", 1), (field, 1)], unique=True,
+                                                 partialFilterExpression={field: {"$type": "string"}})
+        except Exception as e:
+            print(f"Warning: could not make tracked {field}s unique: {e}")
+
+create_indexes()
 
 # Ensure upload directory exists
 UPLOAD_DIR = "./uploads"
