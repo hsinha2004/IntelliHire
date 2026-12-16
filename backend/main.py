@@ -1,17 +1,9 @@
 """IntelliHire API: wires the route modules together. Run: uvicorn main:app --port 8001"""
 from fastapi import APIRouter, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from routes import applications, auth, digest, jobs, learning, live_jobs, resumes
 
 app = FastAPI(title="IntelliHire API", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 api = APIRouter(prefix="/api")
 

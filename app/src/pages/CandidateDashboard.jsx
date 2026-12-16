@@ -192,14 +192,10 @@ const CandidateDashboard = () => {
   const handleApplyToJob = async (jobId) => {
     if (!analysis?.resume_id) return;
     try {
-      await resumeAPI.applyToJob(analysis.resume_id, jobId);
-      setAnalysis({
-        ...analysis,
-        applied_jobs: [...(analysis.applied_jobs || []), jobId]
-      });
-      setResumesList(resumesList.map(r => 
-        r.resume_id === analysis.resume_id ? { ...r, applied_jobs: [...(r.applied_jobs || []), jobId] } : r
-      ));
+      const { data } = await resumeAPI.applyToJob(analysis.resume_id, jobId);
+      setResumesList(resumesList.map(r => r.resume_id === analysis.resume_id ? {
+        ...r, applied_jobs: [...(r.applied_jobs || []), jobId], application_status: { ...r.application_status, [jobId]: data.status },
+      } : r));
       setNotice({ type: "success", text: "Applied. It's in your tracker, and its status updates when the recruiter decides." });
     } catch (error) {
       console.error("Error applying to job:", error);
@@ -211,13 +207,8 @@ const CandidateDashboard = () => {
     if (!analysis?.resume_id) return;
     try {
       await resumeAPI.withdrawFromJob(analysis.resume_id, jobId);
-      setAnalysis({
-        ...analysis,
-        applied_jobs: (analysis.applied_jobs || []).filter(id => id !== jobId)
-      });
-      setResumesList(resumesList.map(r => 
-        r.resume_id === analysis.resume_id ? { ...r, applied_jobs: (r.applied_jobs || []).filter(id => id !== jobId) } : r
-      ));
+      // The server withdraws it from whichever resume applied.
+      setResumesList(resumesList.map(r => ({ ...r, applied_jobs: (r.applied_jobs || []).filter(id => id !== jobId) })));
     } catch (error) {
       console.error("Error withdrawing from job:", error);
       setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't withdraw your application. Try again in a moment." });
@@ -334,9 +325,10 @@ const CandidateDashboard = () => {
   const strengths = Object.values(skillProfile?.skill_strengths || {});
   const avgStrength = strengths.length ? Math.round(strengths.reduce((a, b) => a + b, 0) / strengths.length) : null;
   const firstName = (user?.name || "").split(" ")[0];
+  // An application belongs to the candidate, so it counts whichever resume sent it.
   const appliedStatus = (jobId) => {
-    if (!analysis?.applied_jobs?.includes(jobId)) return null;
-    return analysis?.application_status?.[jobId] || "pending";
+    const r = resumesList.find((r) => r.applied_jobs?.includes(jobId));
+    return r ? r.application_status?.[jobId] || "pending" : null;
   };
   const STATUS_LABEL = { pending: "Applied", shortlisted: "Shortlisted", accepted: "Accepted", rejected: "Rejected" };
   const STATUS_TONE = { pending: "", shortlisted: "amber", accepted: "green", rejected: "red" };

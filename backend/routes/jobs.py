@@ -1,5 +1,3 @@
-import os
-import uuid
 from collections import Counter
 from datetime import datetime
 from typing import List, Literal, Optional
@@ -7,9 +5,9 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from core import (UPLOAD_DIR, current_recruiter, current_user, jobs_collection, oid, own_job,
+from core import (current_recruiter, current_user, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection)
-from nlp import nlp_pipeline
+from nlp import nlp_pipeline, read_resume_pdf
 
 router = APIRouter()
 
@@ -158,14 +156,7 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
         if content is None:
             continue
 
-        file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")
-        with open(file_path, "wb") as buffer:
-            buffer.write(content)
-
-        raw_text = nlp_pipeline.extract_text_from_pdf(file_path)
-        processed_text = nlp_pipeline.preprocess_text(raw_text)
-        skills = nlp_pipeline.extract_skills(processed_text)
-
+        file_path, raw_text, skills = read_resume_pdf(content)
         res = resumes_collection.insert_one({
             "user_id": "recruiter_upload",
             "job_id": job_id,
@@ -173,7 +164,6 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
             "file_path": file_path,
             "extracted_text": raw_text[:10000],
             "skills": skills,
-            "shared_with_recruiters": True,
             "created_at": datetime.utcnow()
         })
         uploaded.append(str(res.inserted_id))

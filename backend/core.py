@@ -149,12 +149,14 @@ def remove_resumes(query: dict):
 def latest_resume(user_id: str) -> Optional[dict]:
     return resumes_collection.find_one({"user_id": user_id}, sort=[("created_at", -1)])
 
-def scoring_resume(user: dict) -> Optional[dict]:
-    """Latest resume for match scores, with skills the user marked as learned counted as theirs."""
-    resume = latest_resume(user["id"])
+def with_learned(resume: Optional[dict], user: dict) -> Optional[dict]:
+    """The resume for match scores, with skills the user marked as learned counted as theirs."""
     if resume and user.get("learned_skills"):
-        resume["skills"] = sorted(set(resume.get("skills", [])) | set(user["learned_skills"]))
+        resume = {**resume, "skills": sorted(set(resume.get("skills", [])) | set(user["learned_skills"]))}
     return resume
+
+def scoring_resume(user: dict) -> Optional[dict]:
+    return with_learned(latest_resume(user["id"]), user)
 
 def sign(purpose: str, value: str) -> str:
     """HMAC for links that act without a login, such as unsubscribe."""

@@ -15,6 +15,7 @@ router = APIRouter()
 learning_cache = db["learning_cache"]
 PLAN_VERSION = 1  # bump when the prompt changes, so old cached plans are regenerated
 MAX_SKILLS = 12
+MAX_LEARNED = 100  # every learned skill joins every match score, so an endless list would stall scoring
 
 
 class Resource(BaseModel):
@@ -100,6 +101,8 @@ def make_skill_plan(body: SkillBody, user: dict = Depends(current_user)):
 def set_learned(body: LearnedBody, user: dict = Depends(current_user)):
     """Marks a skill as learned (or not) and re-scores the tracker with it."""
     skill = clean_skill(body.skill)
+    if body.learned and skill not in user.get("learned_skills", []) and len(user.get("learned_skills", [])) >= MAX_LEARNED:
+        raise HTTPException(status_code=400, detail=f"You can mark up to {MAX_LEARNED} skills as learned. Unmark some first.")
     op = "$addToSet" if body.learned else "$pull"
     users_collection.update_one({"_id": oid(user["id"])}, {op: {"learned_skills": skill}})
     learned = set(user.get("learned_skills", []))

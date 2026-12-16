@@ -4,11 +4,11 @@ import time
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Form, HTTPException
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
-from core import (APP_URL, current_user, email_configured, hash_password, make_token, parse_mongo_id,
+from core import (APP_URL, email_configured, hash_password, make_token, parse_mongo_id,
                   send_email, users_collection, verify_password)
 
 router = APIRouter()
@@ -62,15 +62,6 @@ def login_user(username: str = Form(...), password: str = Form(...)):
     return {"access_token": make_token(user["id"]), "user": user}
 
 
-# ============== USER ENDPOINTS ==============
-
-@router.get("/users/{user_id}", response_model=UserResponse)
-def get_user(user_id: str, user: dict = Depends(current_user)):
-    if user_id != user["id"]:
-        raise HTTPException(status_code=403, detail="Not allowed")
-    return user
-
-
 # ============== PASSWORD RESET ==============
 
 RESET_TTL = timedelta(hours=1)
@@ -105,6 +96,8 @@ def forgot_password(body: ForgotPasswordRequest):
                        f"{APP_URL}/reset-password?token={token}\n\nIf you did not ask for this, ignore this email.")
         except Exception as e:
             print(f"Reset email failed: {e}")
+            # Clear the resend wait too, so "try again" really sends a new email.
+            users_collection.update_one({"_id": user["_id"]}, {"$unset": {"reset_token_hash": "", "reset_expires": ""}})
             raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
     return {"message": "If that email is registered, a reset link is on its way."}
 

@@ -1,9 +1,11 @@
 """Resume parsing, skill extraction and resume-to-job matching."""
 import io
 import json
+import os
 import re
+import uuid
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import easyocr
 import fitz  # PyMuPDF — pure-Python PDF renderer, no system binary needed
@@ -12,10 +14,11 @@ import pdfplumber
 from PIL import Image
 from sentence_transformers import SentenceTransformer, util
 
-from core import db
+from core import UPLOAD_DIR, db
 
 # Resumes are 1-2 pages; reading more lets one long scanned PDF tie up the server.
 MAX_PDF_PAGES = 5
+MAX_OCR_SIDE_PX = 3000  # an A4 page at 2x is ~1700 px
 
 # Configurable threshold for BERT semantic skill matching.
 # Skills with cosine similarity >= this value are considered semantically equivalent.
@@ -49,8 +52,9 @@ except Exception as e:
 # ============== NLP PIPELINE ==============
 
 def skill_pattern(skill: str) -> str:
-    """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched."""
-    return r'(?<![a-z0-9])' + re.escape(skill) + r'(?![a-z0-9])'
+    """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched.
+    Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
+    return r'(?<![a-z0-9])' + r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', skill))) + r'(?![a-z0-9])'
 
 class NLPPipeline:
     def __init__(self):
@@ -263,9 +267,9 @@ class NLPPipeline:
                 doc = fitz.open(file_path)
                 ocr_parts = []
                 for page in doc.pages(0, min(MAX_PDF_PAGES, doc.page_count)):
-                    # Render at 2x zoom (144 dpi equivalent) for better OCR accuracy
-                    mat = fitz.Matrix(2, 2)
-                    pix = page.get_pixmap(matrix=mat)
+                    # 2x zoom for OCR accuracy, capped: the uploader sets the page size, and a huge page would exhaust memory
+                    zoom = min(2, MAX_OCR_SIDE_PX / max(page.rect.width, page.rect.height, 1))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
                     img = Image.open(io.BytesIO(pix.tobytes("png")))
                     img_np = np.array(img)
                     results = reader.readtext(img_np, detail=0, paragraph=True)
@@ -281,7 +285,7 @@ class NLPPipeline:
     def preprocess_text(self, text: str) -> str:
         """Clean and preprocess text"""
         text = text.lower()
-        text = re.sub(r'[^a-zA-Z0-9\s+#.]', ' ', text)  # keep + # . for c++, c#, .net
+        text = re.sub(r'[^a-zA-Z0-9\s+#./-]', ' ', text)  # keep + # . / - for c++, c#, .net, ci/cd, scikit-learn
         text = re.sub(r'\s+', ' ', text)
         return text.strip()
 
@@ -501,3 +505,12 @@ class NLPPipeline:
 
 # Initialize NLP pipeline
 nlp_pipeline = NLPPipeline()
+
+
+def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
+    """Saves an uploaded PDF and returns (file path, its text with aliases normalised, its skills)."""
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")  # never the client's filename: it can contain "../"
+    with open(file_path, "wb") as f:
+        f.write(content)
+    text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))
+    return file_path, text, nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text))

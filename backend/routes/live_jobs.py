@@ -7,8 +7,8 @@ from typing import List, Literal
 import httpx
 from fastapi import APIRouter, Depends
 
-from core import current_user, own_resume, resumes_collection
-from nlp import nlp_pipeline
+from core import current_user, own_resume, resumes_collection, with_learned
+from routes.applications import score_against
 
 router = APIRouter()
 
@@ -97,27 +97,12 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
     return deduped[:50]
 
 
-def rank_live_jobs(jobs: List[dict], resume_text: str, resume_skills: List[str]) -> List[dict]:
+def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
+    """Scores each job exactly as the tracker will once it is saved."""
     for job in jobs:
-        desc = job.get("description", "")
-        title = job.get("title", "")
-        full_text = title + " " + desc
-
-        similarity = nlp_pipeline.calculate_similarity(resume_text, desc)
-
-        job_skills = nlp_pipeline.extract_skills(full_text)
-        if len(job_skills) > 0:
-            overlap_ratio = len(set(resume_skills) & set(job_skills)) / max(len(job_skills), 1)
-        else:
-            overlap_ratio = 0.0
-
-        final_score = (similarity * 0.6) + (overlap_ratio * 0.4)
-        score_val = round(final_score * 100, 1)
-
-        job["match_score"] = score_val
-        job["similarity_score"] = score_val  # Required for unified getMatchScore
-        job["matched_skills"] = list(set(resume_skills) & set(job_skills))
-        job["missing_skills"] = list(set(job_skills) - set(resume_skills))
+        m = score_against(resume, job.get("title", ""), job.get("description", ""))
+        job["match_score"] = job["similarity_score"] = m["score"] if m else 0.0  # the UI reads either name
+        job["matched_skills"], job["missing_skills"] = (m["matched_skills"], m["missing_skills"]) if m else ([], [])
 
     jobs.sort(key=lambda x: x.get("match_score", 0), reverse=True)
     return jobs
@@ -127,7 +112,6 @@ def rank_live_jobs(jobs: List[dict], resume_text: str, resume_skills: List[str])
 async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
     skills = resume.get("skills", [])
-    resume_text = resume.get("extracted_text", "")
 
     cache = resume.get("live_job_cache")
     if cache and cache.get("location") == location and "cached_at" in cache:
@@ -143,7 +127,7 @@ async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb
 
     raw_jobs = await fetch_live_jobs(skills, location)
     # Ranking runs the embedding model: keep it off the event loop.
-    ranked_jobs = await asyncio.to_thread(rank_live_jobs, raw_jobs, resume_text, skills)
+    ranked_jobs = await asyncio.to_thread(rank_live_jobs, raw_jobs, with_learned(resume, user))
 
     resumes_collection.update_one(
         {"_id": resume["_id"]},

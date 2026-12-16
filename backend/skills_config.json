@@ -1,6 +1,6 @@
 {
     "TECH_SKILLS": [
-        "python", "java", "javascript", "typescript", "c++", "c#", "go", "rust", "ruby", "php",
+        "python", "java", "ci/cd", "neural networks", "javascript", "typescript", "c++", "c#", "go", "rust", "ruby", "php",
         "swift", "kotlin", "scala", "r", "matlab", "perl", "shell", "bash", "powershell",
         "html", "css", "react", "vue", "angular", "svelte", "nextjs", "nuxt", "django",
         "flask", "fastapi", "spring", "express", "nodejs", "webpack", "vite", "tailwind",
