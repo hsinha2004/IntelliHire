@@ -22,16 +22,18 @@ def clean_html(raw_html: str) -> str:
     return ' '.join(cleantext.split())
 
 SENIOR_TITLE = re.compile(r"\b(senior|sr|principal|lead|manager|director|head|architect|staff|vp|president|experienced|chief)\b")
+# "5-8 Years Exp", "7+ years": a range or minimum of 3+ years. Not the end of a range, so "0-3 years" stays.
+YEARS_ASKED = re.compile(r"(?<![\d-])([3-9]|[1-9]\d)\s*\+?\s*(-\s*\d+\s*)?(years?|yrs)\b")
 
 def is_fresher_role(title: str) -> bool:
     """False for senior/management titles (whole words only, so "Headless" or "Leading" do not count)."""
-    return bool(title) and not SENIOR_TITLE.search(title.lower())
+    return bool(title) and not SENIOR_TITLE.search(title.lower()) and not YEARS_ASKED.search(title.lower())
 
 # code from the country menu: (Himalayas country, Jobicy geo)
 COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
              "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
-CACHE_VERSION = 3  # bump when the search changes, so saved results from the old search are not shown
+CACHE_VERSION = 4  # bump when the search changes, so saved results from the old search are not shown
 
 def salary_range(lo, hi) -> str:
     return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")

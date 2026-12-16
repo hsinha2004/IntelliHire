@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from core import (current_recruiter, current_user, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection)
 from nlp import nlp_pipeline, read_resume_pdf
+from routes.applications import score_against
 
 router = APIRouter()
 
@@ -31,8 +32,8 @@ class JobUpdate(BaseModel):
 @router.post("/jobs/")
 def create_job(job: JobCreate, user: dict = Depends(current_recruiter)):
     """Create a new job posting"""
-    processed_text = nlp_pipeline.preprocess_text(job.description)
-    required_skills = nlp_pipeline.extract_skills(processed_text)
+    # Title and description, as score_against reads them, so the shown skills match the scores.
+    required_skills = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(f"{job.title} {job.description}"))
 
     job_doc = {
         "recruiter_id": user["id"],
@@ -110,12 +111,12 @@ def get_job(job_id: str, user: dict = Depends(current_user)):
 @router.put("/jobs/{job_id}")
 def update_job(job_id: str, job_update: JobUpdate, user: dict = Depends(current_recruiter)):
     """Update an existing job posting"""
-    own_job(job_id, user)
+    job = own_job(job_id, user)
     update_data = {k: v for k, v in job_update.model_dump().items() if v is not None}
 
-    if "description" in update_data:
-        processed_text = nlp_pipeline.preprocess_text(update_data["description"])
-        update_data["required_skills"] = nlp_pipeline.extract_skills(processed_text)
+    if "title" in update_data or "description" in update_data:
+        text = f"{update_data.get('title', job['title'])} {update_data.get('description', job['description'])}"
+        update_data["required_skills"] = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text))
 
     if update_data:
         jobs_collection.update_one({"_id": oid(job_id)}, {"$set": update_data})
@@ -180,24 +181,18 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
     matches = []
 
     for resume in resumes:
-        match_result = nlp_pipeline.match_resume_to_job(
-            resume.get("extracted_text", ""),
-            job.get("description", ""),
-            resume.get("skills", []),
-            job.get("required_skills", []),
-            job.get("title", "")
-        )
+        # The same scoring the candidate sees in their tracker for this job.
+        m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
 
         status = resume.get("application_status", {}).get(job_id, "pending")
-        if match_result["similarity_score"] >= min_score:
+        if m["score"] >= min_score:
             matches.append({
                 "resume_id": str(resume["_id"]),
                 "user_id": resume.get("user_id"),
                 "filename": resume.get("filename"),
-                "similarity_score": match_result["similarity_score"],
-                "matched_skills": match_result["matched_skills"],
-                "missing_skills": match_result["missing_skills"],
-                "match_details": match_result.get("match_details", []),
+                "similarity_score": m["score"],
+                "matched_skills": m["matched_skills"],
+                "missing_skills": m["missing_skills"],
                 "status": status
             })
 

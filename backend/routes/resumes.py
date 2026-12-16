@@ -302,21 +302,14 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     recommendations = []
 
     for job in jobs:
-        match_result = nlp_pipeline.match_resume_to_job(
-            resume.get("extracted_text", ""),
-            job.get("description", ""),
-            resume.get("skills", []),
-            job.get("required_skills", []),
-            job.get("title", "")
-        )
-
+        m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
         recommendations.append({
             "job_id": str(job["_id"]),
             "title": job.get("title"),
             "company": job.get("company"),
-            "similarity_score": match_result["similarity_score"],
-            "matched_skills": match_result["matched_skills"],
-            "missing_skills": match_result["missing_skills"]
+            "similarity_score": m["score"],
+            "matched_skills": m["matched_skills"],
+            "missing_skills": m["missing_skills"]
         })
 
     recommendations.sort(key=lambda x: x["similarity_score"], reverse=True)
