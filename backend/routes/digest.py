@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from core import (APP_URL, applications_collection, current_user, email_configured, latest_resume, oid, send_email,
-                  sign, users_collection)
+                  sign, users_collection, with_learned)
 from routes.live_jobs import fetch_live_jobs, rank_live_jobs
 
 router = APIRouter()
@@ -114,7 +114,7 @@ async def digest_for(user: dict) -> bool:
     seen = set(user.get("digest_sent_urls", []))
     seen |= {a["url"] for a in applications_collection.find({"user_id": uid, "url": {"$ne": None}}, {"url": 1})}
     jobs = [j for j in await fetch_live_jobs(skills, location) if j["url"] and j["url"] not in seen]
-    ranked = await asyncio.to_thread(rank_live_jobs, jobs, resume.get("extracted_text", ""), skills)
+    ranked = await asyncio.to_thread(rank_live_jobs, jobs, with_learned(resume, user))
     top = [j for j in ranked if j["match_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
     if not top:
         return False

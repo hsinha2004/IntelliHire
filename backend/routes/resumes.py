@@ -1,6 +1,5 @@
 import hashlib
 import os
-import uuid
 from datetime import datetime
 from typing import Optional
 
@@ -9,9 +8,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from core import (UPLOAD_DIR, ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
+from core import (ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
-from nlp import nlp_pipeline
+from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import BulletRewrite, score_against, track_portal_application
 
 router = APIRouter()
@@ -132,16 +131,7 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
     if content is None:
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
-    # Never put the client's filename in the path: it can contain "../".
-    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")
-    with open(file_path, "wb") as buffer:
-        buffer.write(content)
-
-    raw_text = nlp_pipeline.extract_text_from_pdf(file_path)
-    raw_text = nlp_pipeline.normalize_aliases(raw_text)
-    processed_text = nlp_pipeline.preprocess_text(raw_text)
-
-    skills = nlp_pipeline.extract_skills(processed_text)
+    file_path, raw_text, skills = read_resume_pdf(content)
     skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
     learning_path = nlp_pipeline.generate_learning_path(recommendations, skills)
@@ -193,7 +183,7 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
     """Get all resumes for a user"""
     if user_id != user["id"]:
         raise HTTPException(status_code=403, detail="Not allowed")
-    resumes = list(resumes_collection.find({"user_id": user_id}))
+    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}))  # skip the big fields
     return [
         {
             "resume_id": str(r["_id"]),
@@ -214,24 +204,30 @@ def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)
     job = jobs_collection.find_one({"_id": oid(job_id)}, {"title": 1, "company": 1, "description": 1, "location": 1})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id}})
-    # Only a first application starts as pending, so withdrawing and re-applying keeps the recruiter's decision.
-    resumes_collection.update_one({"_id": oid(resume_id), f"application_status.{job_id}": {"$exists": False}},
-                                  {"$set": {f"application_status.{job_id}": "pending"}})
+    # One application per candidate, whichever resume it was sent with.
+    if resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="You already applied to this job")
+    # A re-application, even with a newer resume, keeps the recruiter's earlier decision; a first one starts as pending.
+    earlier = resumes_collection.find_one({"user_id": user["id"], f"application_status.{job_id}": {"$exists": True}},
+                                          {"application_status": 1})
+    status = earlier["application_status"][job_id] if earlier else "pending"
+    resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id},
+                                                            "$set": {f"application_status.{job_id}": status}})
     track_portal_application(user, job)
-    return {"message": "Successfully applied to job", "applied": True}
+    return {"message": "Successfully applied to job", "applied": True, "status": status}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")
 def withdraw_from_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Withdraw application from a job"""
     own_resume(resume_id, user)
-    resumes_collection.update_one({"_id": oid(resume_id)}, {"$pull": {"applied_jobs": job_id}})
+    resumes_collection.update_many({"user_id": user["id"]}, {"$pull": {"applied_jobs": job_id}})  # whichever resume applied
     return {"message": "Successfully withdrawn from job", "applied": False}
 
 @router.delete("/resumes/{resume_id}")
 def delete_resume(resume_id: str, user: dict = Depends(current_user)):
     """Delete a resume, its PDF and its cached AI feedback"""
-    own_resume(resume_id, user)
+    if own_resume(resume_id, user).get("applied_jobs"):  # deleting would silently withdraw them and lose recruiters' decisions
+        raise HTTPException(status_code=409, detail="This resume has active applications. Withdraw them first, then delete it.")
     remove_resumes({"_id": oid(resume_id)})
     return {"message": "Resume deleted successfully"}
 
@@ -336,7 +332,7 @@ def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
     """Get comprehensive skill profile for a user"""
     if user_id != user["id"]:
         raise HTTPException(status_code=403, detail="Not allowed")
-    resumes = list(resumes_collection.find({"user_id": user_id}))
+    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}))
 
     if not resumes:
         return {

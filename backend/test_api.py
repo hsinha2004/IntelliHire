@@ -164,6 +164,14 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
     assert core.resumes_collection.find_one({"_id": core.oid(resume_id)})["application_status"][job_id] == "rejected"
 
+    # One application per candidate: a newer resume cannot apply again or wipe the decision.
+    newer = upload_resume(cand, "Python developer, now with Docker.")
+    assert api.post(f"/api/resumes/{newer}/apply/{job_id}", headers=cand).status_code == 409
+    assert api.delete(f"/api/resumes/{resume_id}", headers=cand).status_code == 409  # would silently withdraw it
+    api.post(f"/api/resumes/{newer}/withdraw/{job_id}", headers=cand)  # withdraws whichever resume applied
+    assert job_id not in core.resumes_collection.find_one({"_id": core.oid(resume_id)})["applied_jobs"]
+    assert api.post(f"/api/resumes/{newer}/apply/{job_id}", headers=cand).json()["status"] == "rejected"
+
     # Recruiter uploads are capped like candidate uploads, so one account cannot fill the disk.
     from routes import jobs
     monkeypatch.setattr(jobs, "MAX_UPLOADS_PER_JOB", 0)
@@ -171,6 +179,22 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     doc.new_page()
     pdf = ("cv.pdf", doc.tobytes(), "application/pdf")
     assert api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec, files={"files": pdf}).status_code == 400
+
+
+def test_recruiters_only_see_their_own_jobs():
+    cand, rec_a, rec_b = register("k@test.dev"), register("rk@test.dev", "recruiter"), register("rk2@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec_a, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()["job_id"]
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    doc = fitz.open()
+    doc.new_page()
+
+    assert api.get("/api/jobs/", headers=cand).status_code == 403
+    assert api.get(f"/api/jobs/{job_id}/candidates", headers=rec_b).status_code == 404
+    assert api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec_b, json={"status": "accepted"}).status_code == 404
+    assert api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec_b, files={"files": ("cv.pdf", doc.tobytes())}).status_code == 404
+    assert api.delete(f"/api/jobs/{job_id}", headers=rec_b).status_code == 404
+    assert [c["resume_id"] for c in api.get(f"/api/jobs/{job_id}/candidates", headers=rec_a).json()["candidates"]] == [resume_id]
 
 
 def test_tracker_follows_portal_applications():
@@ -243,6 +267,16 @@ def test_password_reset_signs_out_old_sessions(monkeypatch):
     api.post("/api/auth/forgot-password", json={"email": "d@test.dev"})
     assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 200
     assert len(sent) == 1  # one reset email per 5 minutes, so nobody can flood an inbox
+
+    def down(*a):
+        raise OSError("smtp down")
+    monkeypatch.setattr(auth, "send_email", down)
+    core.users_collection.update_one({"email": "d@test.dev"}, {"$unset": {"reset_expires": ""}})
+    assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 502
+    monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append(body))
+    api.post("/api/auth/forgot-password", json={"email": "d@test.dev"})
+    assert len(sent) == 2  # a failed send does not start the 5-minute wait
+    sent.pop(0)
     token = sent[0].split("token=")[1].split()[0]
     time.sleep(1.1)  # tokens carry whole seconds
     r = api.post("/api/auth/reset-password", json={"token": token, "password": "newpass99"})
@@ -300,6 +334,10 @@ def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
     assert "postgresql" not in after["match"]["missing_skills"]
     skills = {s["skill"]: s for s in api.get("/api/learning-plan", headers=me).json()["skills"]}
     assert skills["postgresql"]["learned"] and skills["postgresql"]["plan"]["why"] == "w"
+
+    monkeypatch.setattr(learning, "MAX_LEARNED", 1)
+    assert api.put("/api/learning-plan/learned", headers=me, json={"skill": "rust", "learned": True}).status_code == 400
+    assert api.put("/api/learning-plan/learned", headers=me, json={"skill": "postgresql", "learned": True}).status_code == 200
 
 
 def link_form(body, purpose):

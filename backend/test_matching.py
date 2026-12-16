@@ -1,4 +1,4 @@
-"""Run from backend/: `python -m pytest` (or `python test_matching.py`).
+"""Run from backend/: `python -m pytest`.
 Needs the model download, not a database: without MONGO_URI, Mongo points at a dead port so import does not hang."""
 import os
 
@@ -14,6 +14,19 @@ JOB = "We are hiring a senior engineer with python, docker and aws experience."
 def test_symbol_skills_are_found():
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Built tools in C++, C# and .NET with Node.js."))
     assert {"c++", "c#", ".net", "nodejs"} <= set(found)
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Scikit-learn, sk-learn, CI/CD, TCP IP"))
+    assert {"scikit-learn", "ci/cd", "tcp/ip"} <= set(found)
+
+
+def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
+    import fitz
+    doc = fitz.open()
+    doc.new_page(width=14400, height=14400)  # blank, so OCR runs; at 2x this would be a 2.5 GB image
+    doc.save(tmp_path / "big.pdf")
+    seen = []
+    monkeypatch.setattr(nlp_pipeline, "_ocr_reader", type("R", (), {"readtext": lambda s, img, **k: seen.append(img.shape) or []})())
+    nlp_pipeline.extract_text_from_pdf(str(tmp_path / "big.pdf"))
+    assert seen and max(seen[0][:2]) <= 3000
 
 
 def test_fresher_filter_matches_whole_words():
@@ -56,9 +69,3 @@ def test_token_round_trip_and_tamper():
     assert core.read_token(token[:-1] + ("0" if token[-1] != "0" else "1")) is None
     assert core.read_token("") is None
 
-
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-    print("all passed")
