@@ -8,6 +8,7 @@ import WeeklyEmailToggle from "../components/WeeklyEmailToggle";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
+import { GROUP_ORDER, skillGroup, skillName } from "../lib/skills";
 
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
@@ -24,6 +25,7 @@ const CandidateDashboard = () => {
   const [showSimulation, setShowSimulation] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
   const [isAnalyzingGaps, setIsAnalyzingGaps] = useState(false);
+  const [jobGaps, setJobGaps] = useState(null); // skills a pasted job wants that the resume lacks; null until checked
   const [liveJobs, setLiveJobs] = useState([]);
   const [isFetchingLiveJobs, setIsFetchingLiveJobs] = useState(false);
   const [liveJobsLocation, setLiveJobsLocation] = useState("in");
@@ -37,29 +39,9 @@ const CandidateDashboard = () => {
   const navigate = useNavigate();
 
   const groupedSkills = useMemo(() => {
-    if (!analysis?.skills) return {};
-    const groups = {
-      "Engineering": [],
-      "Data & AI": [],
-      "Infrastructure": [],
-      "Core Skills": []
-    };
-    
-    // Skill categorization logic based on the image's groupings
-    const engKeywords = ["javascript", "python", "java", "c++", "c#", "html", "css", "react", "node", "angular", "typescript", "ruby", "php", "swift", "django", "flask", "spring", "vue", "android", "ios"];
-    const dataKeywords = ["data", "machine", "deep", "tensorflow", "pytorch", "nlp", "pandas", "numpy", "sql", "statistics", "math", "analytics", "scikit", "tableau", "power bi", "r", "opencv"];
-    const infraKeywords = ["aws", "azure", "cloud", "docker", "kubernetes", "git", "linux", "jenkins", "devops", "mongo", "postgres", "mysql", "redis", "nginx", "kafka", "elasticsearch", "cassandra", "github", "agile"];
-    
-    analysis.skills.forEach(skill => {
-      const s = skill.toLowerCase();
-      if (dataKeywords.some(k => s.includes(k))) groups["Data & AI"].push(skill);
-      else if (infraKeywords.some(k => s.includes(k))) groups["Infrastructure"].push(skill);
-      else if (engKeywords.some(k => s.includes(k))) groups["Engineering"].push(skill);
-      else groups["Core Skills"].push(skill);
-    });
-    
-    // Only return groups that actually have skills
-    return Object.fromEntries(Object.entries(groups).filter(([_, arr]) => arr.length > 0));
+    const groups = Object.fromEntries(GROUP_ORDER.map((g) => [g, []]));
+    (analysis?.skills || []).forEach((skill) => groups[skillGroup(skill)].push(skill));
+    return Object.fromEntries(Object.entries(groups).filter(([, skills]) => skills.length > 0));
   }, [analysis?.skills]);
 
   const fetchLiveJobs = async () => {
@@ -85,6 +67,10 @@ const CandidateDashboard = () => {
       setIsFetchingLiveJobs(false);
     }
   };
+
+  useEffect(() => {
+    if (activeTab === "live_jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
+  }, [activeTab, analysis?.resume_id]);
 
   useEffect(() => {
     const userData = localStorage.getItem("user");
@@ -220,10 +206,7 @@ const CandidateDashboard = () => {
     setIsAnalyzingGaps(true);
     try {
       const response = await resumeAPI.getSkillGaps(analysis.resume_id, targetJobDescription);
-      setAnalysis(prev => ({
-        ...prev,
-        skill_gaps: response.data.missing_skills || []
-      }));
+      setJobGaps(response.data.missing_skills || []);
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't check this job right now. Try again.") });
     } finally {
@@ -307,7 +290,7 @@ const CandidateDashboard = () => {
             {analysis.skill_gaps.map((skill) => (
               <label key={skill} className={`ltag${simulatedSkills.includes(skill) ? " have" : ""}`} style={{ cursor: "pointer" }}>
                 <input type="checkbox" checked={simulatedSkills.includes(skill)} onChange={() => handleSkillSimulation(skill)} style={{ accentColor: "var(--cc-ink)" }} />
-                {skill}
+                {skillName(skill)}
               </label>
             ))}
           </div>
@@ -372,9 +355,9 @@ const CandidateDashboard = () => {
         {withDetail && open && (
           <tr className="detail">
             <td colSpan={4}>
-              {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{s}</span>)}</p>}
+              {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
               {job.missing_skills?.length > 0 && (
-                <p>{job.missing_skills.map((s) => <span key={s} className={`btag ${simulatedSkills.includes(s) ? "sim" : "need"}`}>{s}</span>)}</p>
+                <p>{job.missing_skills.map((s) => <span key={s} className={`btag ${simulatedSkills.includes(s) ? "sim" : "need"}`}>{skillName(s)}</span>)}</p>
               )}
               {status ? (
                 status === "pending" && <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id)}><X size={14} aria-hidden="true" />Withdraw application</button>
@@ -454,7 +437,7 @@ const CandidateDashboard = () => {
                 {analysis.skill_gaps?.length ? (
                   <>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      {analysis.skill_gaps.slice(0, 6).map((s) => <span key={s} className="ltag need">{s}</span>)}
+                      {analysis.skill_gaps.slice(0, 6).map((s) => <span key={s} className="ltag need">{skillName(s)}</span>)}
                     </div>
                     <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("learn")}>Open learning plan</button>
                   </>
@@ -525,11 +508,11 @@ const CandidateDashboard = () => {
               <p className="cc-muted" style={{ margin: "-6px 0 14px", fontSize: 14 }}>How much evidence your resume gives for each skill, out of 100.</p>
               {skillStrengthData.slice(0, 12).map((s) => (
                 <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
-                  <span style={{ fontWeight: 600, color: "var(--cc-ink)", textTransform: "capitalize" }}>{s.name}</span>
+                  <span style={{ fontWeight: 600, color: "var(--cc-ink)" }}>{skillName(s.name)}</span>
                   <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
                     <span className="cc-bar-fill" style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
                   </span>
-                  <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{s.strength}</span>
+                  <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round(s.strength)}</span>
                 </div>
               ))}
             </section>
@@ -545,25 +528,22 @@ const CandidateDashboard = () => {
                     {isAnalyzingGaps ? "Checking…" : "Find gaps"}
                   </button>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-                  {analysis.skill_gaps?.length ? analysis.skill_gaps.map((g) => <span key={g} className="ltag need" style={{ textTransform: "capitalize" }}>{g}</span>)
-                    : <span className="cc-muted" style={{ fontSize: 14 }}>No gaps found.</span>}
-                </div>
+                {jobGaps && (
+                  <div style={{ marginTop: 14 }} aria-live="polite">
+                    <p className="cc-muted" style={{ margin: "0 0 8px", fontSize: 14 }}>
+                      {jobGaps.length ? `This job asks for ${jobGaps.length} skill${jobGaps.length === 1 ? "" : "s"} your resume doesn't show:` : "Your resume covers every skill this job asks for."}
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {jobGaps.map((g) => <span key={g} className="ltag need">{skillName(g)}</span>)}
+                    </div>
+                  </div>
+                )}
               </section>
-              {analysis.learning_path?.length > 0 && (
-                <section className="cc-panel" aria-labelledby="path-h">
-                  <h2 id="path-h">Suggested order to learn</h2>
-                  <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                    {analysis.learning_path.slice(0, 8).map((skill, i) => (
-                      <li key={skill} style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "7px 0", borderTop: i ? "1px solid var(--cc-line)" : "none" }}>
-                        <span style={{ font: "600 18px/1 var(--cc-cond)", color: i === 0 ? "var(--cc-amber-ink)" : "var(--cc-steel-dark)", width: 24, fontVariantNumeric: "tabular-nums" }}>{String(i + 1).padStart(2, "0")}</span>
-                        <span style={{ fontWeight: 600, color: "var(--cc-ink)", textTransform: "capitalize" }}>{skill}</span>
-                        {i === 0 && <span className="cc-muted" style={{ fontSize: 13.5 }}>start here</span>}
-                      </li>
-                    ))}
-                  </ol>
-                </section>
-              )}
+              <section className="cc-panel" aria-labelledby="next-skills-h">
+                <h2 id="next-skills-h">What to learn next</h2>
+                <p className="cc-muted" style={{ margin: "-6px 0 12px", fontSize: 14 }}>Study plans for the skills your target jobs want, and a switch to count one in your scores once you've learned it.</p>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveTab("learn")}>Open learning plan <ChevronRight size={14} aria-hidden="true" /></button>
+              </section>
             </div>
           </div>
           <section className="cc-panel cc-section" aria-labelledby="found-h">
@@ -573,7 +553,7 @@ const CandidateDashboard = () => {
                 <h3 style={{ font: "600 13px/1 var(--cc-cond)", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--cc-muted)", margin: "0 0 8px" }}>{category}</h3>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {skills.map((skill) => (
-                    <span key={skill} className="ltag" style={{ textTransform: "capitalize" }}>{skill}<span style={{ font: "600 14px/1 var(--cc-cond)", color: "var(--cc-muted)", marginLeft: 4 }}>{analysis.skill_strength?.[skill] ?? "—"}</span></span>
+                    <span key={skill} className="ltag">{skillName(skill)}<span style={{ font: "600 14px/1 var(--cc-cond)", color: "var(--cc-muted)", marginLeft: 4 }}>{analysis.skill_strength?.[skill] != null ? Math.round(analysis.skill_strength[skill]) : "—"}</span></span>
                   ))}
                 </div>
               </div>
@@ -592,7 +572,7 @@ const CandidateDashboard = () => {
 
       {activeTab === "live_jobs" && (
         <>
-          <div className="cc-title"><div><h1>Live jobs</h1><p>Current openings from Remotive, Himalayas, Jobicy and Adzuna, ranked against your resume.</p></div></div>
+          <div className="cc-title"><div><h1>Live jobs</h1><p>Openings from public job boards, searched with your strongest skills and ranked against your resume. Jobs that barely match are left out.</p></div></div>
           {!analysis ? (
             <div className="cc-panel cc-empty"><h3>Upload your resume first</h3><p style={{ margin: 0 }}>Live jobs are ranked against it.</p></div>
           ) : (
@@ -621,12 +601,12 @@ const CandidateDashboard = () => {
                     <caption>
                       {isFetchingLiveJobs ? "Searching job boards…" : liveJobs.length ? `${liveJobs.length} openings · ${liveJobsSources.join(", ")}${liveJobsCached ? " · saved from earlier" : ""}` : "Live openings"}
                     </caption>
-                    <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">City</th><th scope="col" className="opt">Source</th><th scope="col" className="acts"><span className="sr-only">Actions</span></th></tr></thead>
+                    <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">Location</th><th scope="col" className="opt">Source</th><th scope="col" className="acts"><span className="sr-only">Actions</span></th></tr></thead>
                     <tbody>
-                      {isFetchingLiveJobs && <tr className="empty"><td colSpan={5}><span className="lamp" aria-hidden="true" />Checking Remotive, Himalayas, Jobicy and Adzuna. This can take up to half a minute.</td></tr>}
+                      {isFetchingLiveJobs && <tr className="empty"><td colSpan={5}><span className="lamp" aria-hidden="true" />Searching the job boards for your strongest skills. This can take up to half a minute.</td></tr>}
                       {!isFetchingLiveJobs && liveJobsError && <tr className="empty"><td colSpan={5} className="red" role="alert">{liveJobsError}</td></tr>}
                       {!isFetchingLiveJobs && !liveJobsError && !hasSearchedLiveJobs && <tr className="empty"><td colSpan={5}>Pick a job market and press Find live jobs.</td></tr>}
-                      {!isFetchingLiveJobs && !liveJobsError && hasSearchedLiveJobs && liveJobs.length === 0 && <tr className="empty"><td colSpan={5}>No openings matched your skills in this market. Try another market.</td></tr>}
+                      {!isFetchingLiveJobs && !liveJobsError && hasSearchedLiveJobs && liveJobs.length === 0 && <tr className="empty"><td colSpan={5}>No openings in this market matched your resume well enough. Try another market.</td></tr>}
                       {!isFetchingLiveJobs && liveJobs.map((job, idx) => {
                         const key = `lv${idx}`;
                         const open = openRow === key;
@@ -653,7 +633,7 @@ const CandidateDashboard = () => {
                               <tr className="detail"><td colSpan={5}>
                                 {job.salary && <p><b style={{ color: "var(--cc-letter)" }}>{job.salary}</b></p>}
                                 {job.description && <p>{job.description.length > 420 ? `${job.description.slice(0, 420)}…` : job.description}</p>}
-                                {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{s}</span>)}</p>}
+                                {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
                               </td></tr>
                             )}
                           </React.Fragment>

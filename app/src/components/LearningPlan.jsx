@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { BookOpen, CheckCircle2, ExternalLink, Hammer } from "lucide-react";
 import { learningAPI, errorMessage as detail } from "../services/api";
+import { skillName } from "../lib/skills";
 
 // The AI names resources but never writes URLs (it invents them), so each name opens a web search.
 const searchUrl = (title) => `https://duckduckgo.com/?q=${encodeURIComponent(title)}`;
 
 function SkillCard({ item, source, onChange, onNotice }) {
+  const name = skillName(item.skill);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -32,8 +34,8 @@ function SkillCard({ item, source, onChange, onNotice }) {
       onNotice({
         type: "success",
         text: res.data.learned
-          ? `Counted "${item.skill}" in your match scores (${res.data.rescored} job${res.data.rescored === 1 ? "" : "s"} updated). Add it to your resume too.`
-          : `"${item.skill}" is no longer counted in your scores.`,
+          ? `Counted ${name} in your match scores (${res.data.rescored} job${res.data.rescored === 1 ? "" : "s"} updated). Add it to your resume too.`
+          : `${name} is no longer counted in your scores.`,
       });
     } catch (err) {
       onNotice({ type: "error", text: detail(err, "Couldn't save that. Try again.") });
@@ -47,10 +49,12 @@ function SkillCard({ item, source, onChange, onNotice }) {
     <article className={`lrn-skill${item.learned ? " learned" : ""}`}>
       <div className="lrn-skill-head">
         <div>
-          <h3>{item.skill}</h3>
+          <h3>{name}</h3>
           <p className="lrn-muted">
             {item.jobs > 0 ? `Wanted by ${item.jobs} of your tracked jobs`
-              : item.learned ? "Marked as learned" : source === "resume" ? "Suggested from your resume" : "No longer missing"}
+              : item.learned ? "Marked as learned"
+              : source !== "resume" ? "No longer missing"
+              : item.domain ? `Common in ${item.domain} roles like the ones your resume points to` : "Often listed next to the skills on your resume"}
           </p>
         </div>
         <div className="lrn-actions">
@@ -106,7 +110,7 @@ export default function LearningPlan({ onNotice }) {
           <p>
             {data.source === "tracker"
               ? "The skills your tracked jobs ask for that your resume doesn't show, most wanted first."
-              : "Skills worth adding next. Track a few jobs to see exactly what your target roles want."}
+              : "Skills that roles like yours often ask for. Save a few jobs to your tracker and this list switches to what those jobs want."}
             {" "}Mark a skill as learned to count it in your match scores.
           </p>
         </div>

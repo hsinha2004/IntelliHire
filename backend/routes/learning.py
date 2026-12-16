@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from core import (ai_quota, applications_collection, current_user, db, ai_json, latest_resume, oid,
                   users_collection)
+from nlp import DOMAIN_SKILLS
 from routes.applications import rescore_all
 
 router = APIRouter()
@@ -79,7 +80,9 @@ def get_learning_plan(user: dict = Depends(current_user)):
     plans = {d["_id"].split("|", 1)[1]: d["plan"] for d in learning_cache.find({"_id": {"$in": [f"v{PLAN_VERSION}|{s}" for s in skills]}})}
     return {
         "source": source,
-        "skills": [{"skill": s, "jobs": counts.get(s, 0), "learned": s in learned, "plan": plans.get(s)} for s in skills],
+        "skills": [{"skill": s, "jobs": counts.get(s, 0), "learned": s in learned, "plan": plans.get(s),
+                    # the kind of role that asks for it, to say why a resume-based suggestion was made
+                    "domain": next((d for d, members in DOMAIN_SKILLS.items() if s in members), None)} for s in skills],
     }
 
 

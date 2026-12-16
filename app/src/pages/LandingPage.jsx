@@ -145,7 +145,7 @@ const SIDES = [
     { t: "Matches you can check", d: "Every score lists the required skills you have and the ones you're missing." },
     { t: "Resume feedback", d: "Section scores, rewritten bullet points and ATS tips for the job you pick." },
     { t: "A plan for the gaps", d: "Missing skills become a learning plan, and skills you learn raise your scores." },
-    { t: "Live openings", d: "Current jobs from Remotive, Himalayas, Jobicy and Adzuna, ranked against your resume." },
+    { t: "Live openings", d: "Current jobs from Himalayas, Jobicy and Adzuna, ranked against your resume." },
     { t: "An application tracker", d: "Every application in one place, with tailored bullets and a practice interview for each." },
   ] },
   { h: "If you're hiring", cls: "hire", items: [

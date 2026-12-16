@@ -419,19 +419,29 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     assert len(replies) == 1
 
 
-def test_live_jobs_drop_senior_roles_and_unsafe_links(monkeypatch):
+def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monkeypatch):
+    queries = []
     async def fake_get(self, url, params=None, **kwargs):
-        where = "candidate_required_location"
-        jobs = [{"title": "Python Developer", "company_name": "A", "url": "javascript:alert(1)", where: "Worldwide"},
-                {"title": "Senior Python Developer", "company_name": "B", "url": "https://b.dev/1", where: "Worldwide"},
-                {"title": "Junior Developer", "company_name": None, "url": "https://c.dev/1", where: "APAC, India"},
-                {"title": "Backend Developer", "company_name": "D", "url": "https://d.dev/1", where: "USA"}]  # not open to India
-        return httpx.Response(200, json={"jobs": jobs} if "remotive" in url else {})
+        if "himalayas" not in url:
+            return httpx.Response(200, json={})
+        queries.append(params["q"])
+        jobs = [{"title": "Python Developer", "companyName": "A", "applicationLink": "javascript:alert(1)"},
+                {"title": "Senior Python Developer", "companyName": "B", "applicationLink": "https://b.dev/1"},
+                {"title": "Junior Developer", "companyName": None, "applicationLink": "https://c.dev/1",
+                 "locationRestrictions": ["India"]}]
+        return httpx.Response(200, json={"jobs": jobs})
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
     monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
 
-    jobs = asyncio.run(live_jobs.fetch_live_jobs(["python"]))
-    assert [(j["title"], j["url"]) for j in jobs] == [("Python Developer", ""), ("Junior Developer", "https://c.dev/1")]
+    resume = {"skills": ["teamwork", "aws", "python", "docker", "sql"],
+              "skill_strength": {"teamwork": 99, "python": 90, "aws": 80, "docker": 70, "sql": 50}}
+    skills = live_jobs.search_skills(resume)
+    assert skills == ["python", "aws", "docker"]  # strongest technical skills, soft skills left out
+
+    jobs = asyncio.run(live_jobs.fetch_live_jobs(skills))
+    assert sorted(queries) == ["aws", "docker", "python"]  # one search per skill: boards want every word of a query
+    assert [(j["title"], j["url"], j["location"]) for j in jobs] == [
+        ("Python Developer", "", "Worldwide"), ("Junior Developer", "https://c.dev/1", "India")]
 
     me = register("live@test.dev")
     assert api.get("/api/resumes/0123456789abcdef01234567/live-jobs", headers=me, params={"location": "../x"}).status_code == 422

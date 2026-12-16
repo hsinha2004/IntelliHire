@@ -23,7 +23,7 @@ Matching is explained, not just scored: every score is built from named, require
 
 - Live at a public URL as a portfolio project with real users (friends and a small number of others). Real data, real accounts.
 - Candidate flow: upload resume → see extracted skills and strengths → compare against a job description or live jobs → save jobs to the tracker (Saved → Applied → Interview → Offer → Rejected) → tailor resume / mock interview per job → learning plan for the most-wanted missing skills.
-- Live jobs come from Remotive, Himalayas, Jobicy and Adzuna, filtered by job market (India, US, UK, Australia, Canada) and fresher roles.
+- Live jobs come from Himalayas, Jobicy and Adzuna, searched one strong resume skill at a time, filtered by job market (India, US, UK, Australia, Canada) and fresher roles.
 - Optional weekly job email (double opt-in).
 
 ## Capabilities and Constraints
@@ -40,7 +40,7 @@ Matching is explained, not just scored: every score is built from named, require
 ## Evidence on Hand
 
 - No testimonials, customer logos, usage numbers or benchmarks exist. Do not invent any.
-- Real job-board sources (Remotive, Himalayas, Jobicy, Adzuna) are factual and may be named.
+- Real job-board sources (Himalayas, Jobicy, Adzuna) are factual and may be named.
 
 ## Product Principles
 

@@ -51,10 +51,16 @@ except Exception as e:
 
 # ============== NLP PIPELINE ==============
 
+# Skills whose name is also an everyday word ("go to market", "R&D") count only when written unambiguously.
+UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
+                     "r": ["r programming", "r language", "rstudio", "r studio"]}
+
 def skill_pattern(skill: str) -> str:
     """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched.
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
-    return r'(?<![a-z0-9])' + r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', skill))) + r'(?![a-z0-9])'
+    forms = UNAMBIGUOUS_FORMS.get(skill, [skill])
+    body = "|".join(r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', f))) for f in forms)
+    return r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])'
 
 class NLPPipeline:
     def __init__(self):
