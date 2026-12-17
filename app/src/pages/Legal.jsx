@@ -131,9 +131,9 @@ export default function Legal({ doc }) {
       {doc === "terms" ? terms : privacy}
       <p className="lg-foot"><Link to="/terms">Terms</Link> · <Link to="/privacy">Privacy</Link> · <Link to="/">Home</Link></p>
       <style>{`
-        .lg { max-width: 760px; margin: 0 auto; padding: 40px 24px 64px; color: var(--cc-ink-2); line-height: 1.65; font-size: 15.5px; }
+        .lg { max-width: 760px; margin: 0 auto; padding: 40px 24px 64px; color: var(--cc-ink-2); line-height: 1.65; font-size: var(--fs-md); }
         .lg h1 { color: var(--cc-ink); font-size: clamp(2rem, 4vw, 2.6rem); margin: 0; letter-spacing: -0.02em; }
-        .lg h2 { color: var(--cc-ink); font-size: 19px; margin: 32px 0 8px; scroll-margin-top: 90px; }
+        .lg h2 { color: var(--cc-ink); font-size: var(--fs-lg); margin: 32px 0 8px; scroll-margin-top: 90px; }
         .lg ul { padding-left: 20px; margin: 0; display: grid; gap: 6px; }
         .lg a { color: var(--cc-ink); text-decoration: underline; overflow-wrap: anywhere; }
         .lg-meta { color: var(--cc-muted); font-size: 14px; margin: 6px 0 24px; }

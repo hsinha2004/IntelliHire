@@ -9,11 +9,11 @@ import GoogleButton from "../components/GoogleButton";
 export const authStyles = `
   .auth-page { min-height: calc(100vh - 64px); display: flex; align-items: flex-start; justify-content: center; padding: 56px 16px 64px; }
   .auth-form-container { width: 100%; max-width: 460px; background: var(--cc-panel); border: 1px solid var(--cc-line); border-radius: 10px; overflow: hidden; animation: cc-rise 0.4s cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .auth-band { margin: 0; font-size: 30px; line-height: 1.1; background: var(--cc-board); padding: 18px 22px; border-bottom: 6px solid var(--cc-steel); }
+  .auth-band { margin: 0; font-size: var(--fs-2xl); line-height: 1.1; background: var(--cc-board); padding: 18px 22px; border-bottom: 6px solid var(--cc-steel); }
   .auth-band .flap { display: block; font: 700 30px/1.1 var(--cc-cond); letter-spacing: 0.04em; color: var(--cc-letter); text-transform: uppercase; }
   .auth-form-wrapper { padding: 24px 28px 28px; }
   .form-header { margin-bottom: 20px; }
-  .form-header p { margin: 0; color: var(--cc-muted); font-size: 15px; }
+  .form-header p { margin: 0; color: var(--cc-muted); font-size: var(--fs-md); }
   .error-message { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: var(--cc-tint-red); border: 1px solid rgba(179, 38, 30, 0.3); border-radius: 6px; color: var(--cc-red); font-size: 14px; margin-bottom: 18px; }
   .auth-form { display: flex; flex-direction: column; gap: 18px; }
   .auth-form .form-group { margin: 0; }

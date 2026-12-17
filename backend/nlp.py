@@ -26,7 +26,7 @@ _ocr_lock = threading.Lock()
 
 # Configurable threshold for BERT semantic skill matching.
 # Skills with cosine similarity >= this value are considered semantically equivalent.
-# Tune between 0.70 (lenient) and 0.85 (strict). Default 0.65 balances precision/recall.
+# Lower is more lenient; 0.65 balances precision/recall.
 SEMANTIC_SIMILARITY_THRESHOLD = 0.65
 
 # ============== SKILL DATABASE ==============
