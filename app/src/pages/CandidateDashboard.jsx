@@ -452,6 +452,7 @@ const CandidateDashboard = () => {
             {isUploading ? <RefreshCw size={36} className="animate-spin" aria-hidden="true" /> : <Upload size={36} aria-hidden="true" />}
             <h2 style={{ fontSize: 20, margin: "12px 0 4px" }}>{isUploading ? "Reading your resume…" : "Drop your PDF here, or choose a file"}</h2>
             <p className="cc-muted" style={{ margin: 0 }}>PDF up to 10 MB. Scanned resumes are read with OCR, which takes a little longer.</p>
+            <p className="cc-muted" style={{ margin: "6px 0 0", fontSize: 13 }}>AI reviews send your resume text to Google Gemini. See the <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>
           </label>
 
           {uploadError && <div className="ltag need" role="alert" style={{ marginTop: 14, padding: "10px 14px" }}><AlertCircle size={16} aria-hidden="true" />{uploadError}</div>}

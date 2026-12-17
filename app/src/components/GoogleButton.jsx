@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { authAPI, errorMessage } from "../services/api";
 
 let gsi; // Google's script, loaded once per page
@@ -51,6 +51,9 @@ export default function GoogleButton({ role = "candidate", onError }) {
     <>
       <p className="auth-or" aria-hidden="true"><span>or</span></p>
       <div ref={box} style={{ minHeight: 44, display: "flex", justifyContent: "center" }} />
+      <p style={{ fontSize: 13, textAlign: "center", margin: "8px 0 0", color: "var(--cc-muted)" }}>
+        By continuing with Google you agree to the <Link to="/terms" className="form-link">Terms</Link> and <Link to="/privacy" className="form-link">Privacy Policy</Link>, and confirm you are 18 or older.
+      </p>
     </>
   );
 }
