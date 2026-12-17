@@ -127,6 +127,11 @@ def current_user(authorization: Optional[str] = Header(None)) -> dict:
         raise HTTPException(status_code=401, detail="Session expired, please sign in again")
     return parse_mongo_id(user)
 
+def approved_recruiter_ids() -> list:
+    """Recruiters checked by the site owner (ops/approve-recruiter.sh). Only their jobs reach candidates,
+    so signing up as a recruiter cannot be used to collect applicants' CVs."""
+    return [str(u["_id"]) for u in users_collection.find({"role": "recruiter", "approved": True}, {"_id": 1})]
+
 def current_recruiter(user: dict = Depends(current_user)) -> dict:
     if user.get("role") != "recruiter":
         raise HTTPException(status_code=403, detail="Recruiters only")
@@ -153,7 +158,8 @@ def remove_resumes(query: dict):
     resumes_collection.delete_many(query)
 
 def latest_resume(user_id: str) -> Optional[dict]:
-    return resumes_collection.find_one({"user_id": user_id}, sort=[("created_at", -1)])
+    # without the saved live jobs (up to 50 full descriptions): no caller reads them, the weekly email only the location
+    return resumes_collection.find_one({"user_id": user_id}, {"live_job_cache.jobs": 0}, sort=[("created_at", -1)])
 
 def with_learned(resume: Optional[dict], user: dict) -> Optional[dict]:
     """The resume for match scores, with skills the user marked as learned counted as theirs."""

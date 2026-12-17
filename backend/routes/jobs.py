@@ -84,7 +84,8 @@ def get_jobs(user: dict = Depends(current_recruiter)):
             "experience_required": j.get("experience_required"),
             "required_skills": j.get("required_skills", []),
             "created_at": j.get("created_at"),
-            "candidates_count": counts[str(j["_id"])]
+            "candidates_count": counts[str(j["_id"])],
+            "live": bool(user.get("approved")),  # candidates only see jobs of approved recruiters
         }
         for j in jobs
     ]

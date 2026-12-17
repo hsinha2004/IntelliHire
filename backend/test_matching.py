@@ -74,6 +74,28 @@ def test_no_overlap_is_penalised():
     assert r["similarity_score"] < 30
 
 
+def test_section_headings_are_whole_words():
+    cv = "Asha Rao\nasha@mail.com | github.com/asharao\nBackend developer\nSKILLS\nFrameworks: Django, Flask\nEXPERIENCE\nBuilt APIs"
+    s = nlp_pipeline.extract_sections(cv)
+    assert "Backend developer" in s["header"]  # a GitHub link is not a Projects heading
+    assert "Frameworks" in s["skills"] and "Frameworks" not in s["experience"]  # "work" inside a word is not a heading
+
+
+def test_title_bonus_needs_a_real_title_word():
+    cv = "Asha Rao\nPython and SQL developer, international team\nSKILLS\nPython"
+    jd = "Feed the animals and clean their enclosures."
+    score = lambda title: nlp_pipeline.match_resume_to_job(cv, jd, ["python"], ["python"], title)["similarity_score"]
+    assert score("Zookeeper and Carer") == score("Zookeeper")  # "and" is filler
+    assert score("Intern Zookeeper") == score("Zookeeper")  # "intern" is not inside "international"
+    assert score("Python Zookeeper") > score("Zookeeper")
+
+
+def test_missing_skills_rule_out_a_perfect_score():
+    skills = ["python", "docker", "aws", "sql", "git"]
+    r = nlp_pipeline.match_resume_to_job(RESUME, JOB, skills[:4], skills, "Senior Backend Engineer")
+    assert r["missing_skills"] == ["git"] and r["similarity_score"] <= 95
+
+
 def test_password_hash_round_trip():
     stored = core.hash_password("hunter22")
     assert core.verify_password("hunter22", stored)

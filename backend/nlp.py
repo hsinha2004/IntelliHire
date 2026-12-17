@@ -60,6 +60,8 @@ except Exception as e:
 UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
                      "r": ["r programming", "r language", "rstudio", "r studio"]}
 
+TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
+
 def skill_pattern(skill: str) -> str:
     """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched.
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
@@ -280,13 +282,14 @@ class NLPPipeline:
             "experience": ["experience", "work", "employment", "career", "professional"],
             "education": ["education", "academic", "degree", "university", "college"],
             "skills": ["skills", "technologies", "technical", "competencies"],
-            "projects": ["projects", "portfolio", "github"]
+            "projects": ["projects", "portfolio"]  # not "github": every contact line has it
         }
 
         for line in lines:
             line_lower = line.lower().strip()
             for section, keywords in section_keywords.items():
-                if any(keyword in line_lower for keyword in keywords) and len(line_lower) < 50:
+                # whole words: "Frameworks:" must not start the Experience section
+                if len(line_lower) < 50 and any(re.search(rf"\b{keyword}\b", line_lower) for keyword in keywords):
                     current_section = section
                     break
             sections[current_section] += line + "\n"
@@ -381,8 +384,9 @@ class NLPPipeline:
         header_summary = (sections.get("header", "") + " " + sections.get("summary", "")).lower()
         title_match_bonus = 0.0
         if job_title:
-            job_title_words = [w for w in re.findall(r'\b\w+\b', job_title.lower()) if len(w) > 2]
-            if job_title_words and any(word in header_summary for word in job_title_words):
+            # whole words, without filler: "and" or "intern" (inside "international") is not a title match
+            job_title_words = [w for w in re.findall(r'\b\w+\b', job_title.lower()) if len(w) > 2 and w not in TITLE_FILLER]
+            if any(re.search(rf"\b{re.escape(word)}\b", header_summary) for word in job_title_words):
                 title_match_bonus = 0.08
                 combined_score += title_match_bonus
 
@@ -411,8 +415,8 @@ class NLPPipeline:
         if skill_match_ratio == 0.0:
             combined_score *= 0.3
 
-        # Clamp between 0.0 and 1.0
-        combined_score = max(0.0, min(1.0, combined_score))
+        # Clamp between 0.0 and 1.0; never a perfect score while the job still lists skills to learn
+        combined_score = max(0.0, min(0.95 if missing_skills else 1.0, combined_score))
 
         return {
             "similarity_score": round(combined_score * 100, 2),

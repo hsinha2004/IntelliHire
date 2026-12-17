@@ -67,7 +67,7 @@ intellihire/
 │   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
 │   └── package.json
 ├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
-├── ops/                     # deploy.sh, backup.sh, weekly-email.sh, duckdns.sh for the server
+├── ops/                     # deploy.sh, backup.sh, weekly-email.sh, duckdns.sh, approve-recruiter.sh for the server
 ├── .github/workflows/       # CI on every push, uptime check every 30 min
 └── README.md
 ```
@@ -123,6 +123,7 @@ Or run the whole stack with Docker: `docker compose --profile local-db up --buil
 - **Deploy:** on the server, `~/IntelliHire/ops/deploy.sh` pulls `main`, rebuilds and restarts the containers.
 - **Backups:** `ops/backup.sh` writes `~/backups/intellihire-<date>.tar.gz` (MongoDB collections as BSON plus uploaded PDFs) and keeps the newest 7. Set `BACKUP_S3_URI=s3://<bucket>/backups` in `.env` to also copy each one off the server (needs the `aws` CLI and an instance role that may write there). Run it nightly from root's crontab: `30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh >> /home/ubuntu/backups/backup.log 2>&1`.
 - **Weekly email:** `ops/weekly-email.sh` asks the running backend to email opted-in candidates (it needs the `SMTP_*` settings). Root's crontab, Mondays 03:30 UTC: `30 3 * * 1 /home/ubuntu/IntelliHire/ops/weekly-email.sh >> /home/ubuntu/backups/weekly-email.log 2>&1`. The endpoint only answers requests from inside the container.
+- **Recruiter approval:** a new recruiter's jobs stay hidden from candidates (so nobody can sign up to collect CVs) until you run `ops/approve-recruiter.sh their@email.com` on the server. Without an email it lists the recruiters waiting.
 - **DuckDNS:** `ops/duckdns.sh` keeps the domain pointed at the server when AWS changes its IP. Put the token in `~/.duckdns-token` (`chmod 600`), then add to ubuntu's crontab: `*/5 * * * * /home/ubuntu/IntelliHire/ops/duckdns.sh >> /home/ubuntu/backups/duckdns.log 2>&1`.
 - **Restore:** `tar xzf intellihire-<date>.tar.gz`, then `mongorestore --uri "$MONGO_URI" dump/` and copy `uploads/` into the backend's uploads volume.
 - **Rate limits:** nginx allows 10 auth requests/min (bursts of 30), 30 AI requests/min (feedback, tailoring, interview, study plans) and 10 API requests/s per IP; extra requests get HTTP 429.
