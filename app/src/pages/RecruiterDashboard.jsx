@@ -98,8 +98,8 @@ const RecruiterDashboard = () => {
         c.resume_id === resumeId ? { ...c, status } : c
       ));
     } catch (error) {
-      console.error("Error updating status:", error);
-      setNotice({ type: "error", text: "Couldn't update the candidate's status. Try again in a moment." });
+      if (error.response?.status === 404) setCandidates(candidates.filter((c) => c.resume_id !== resumeId)); // withdrew since the list loaded
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.") });
     }
   };
   
@@ -216,6 +216,15 @@ const RecruiterDashboard = () => {
 
 
 
+  // how a match score was made, so a ranking that the skills column alone can't explain still makes sense
+  const scoreWhy = (p, score) => {
+    const bits = [`Skills ${p.skills} of 60`, `Resume fits the description ${p.fit} of 40`];
+    if (p.title) bits.push(`Job title word in summary +${p.title}`);
+    if (p.level) bits.push(`Same seniority +${p.level}`);
+    const sum = p.skills + p.fit + p.title + p.level;
+    const note = p.skills === 0 ? " (cut to 30% because no skills match)" : sum > score + 1 ? " (capped: no 100 while skills are missing)" : "";
+    return `Score ${score} = ${bits.join(" · ")}${note}`;
+  };
   const avgMatchScoreNum = candidates.length > 0 
     ? parseFloat((candidates.reduce((acc, c) => acc + c.similarity_score, 0) / candidates.length).toFixed(1))
     : 0;
@@ -415,6 +424,7 @@ const RecruiterDashboard = () => {
                           </tr>
                           {open && (
                             <tr className="detail"><td colSpan={6}>
+                              {c.parts && <p className="why">{scoreWhy(c.parts, score)}</p>}
                               <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>
                               {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               <p className="phone-acts">{actions}</p>

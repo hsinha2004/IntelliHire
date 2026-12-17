@@ -111,3 +111,11 @@ def test_token_round_trip_and_tamper():
     assert core.read_token("64b000000000000000000002." + rest) is None
     assert core.read_token(token[:-1] + ("0" if token[-1] != "0" else "1")) is None
     assert core.read_token("") is None
+
+
+def test_score_parts_add_up_to_the_score():
+    # one of three skills: under every cap, and not the no-skills penalty
+    r = nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python"], ["python", "rust", "go"], "Backend Engineer")
+    p = r["parts"]
+    assert p["title"] == 8 and p["level"] == 5  # "backend" in the header, "senior" in both
+    assert abs(sum(p.values()) - r["similarity_score"]) <= 2  # each part is rounded on its own

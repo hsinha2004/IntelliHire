@@ -421,6 +421,9 @@ class NLPPipeline:
             "similarity_score": round(combined_score * 100, 2),
             "text_similarity": round(text_similarity * 100, 2),
             "skill_match_ratio": round(skill_match_ratio * 100, 2),
+            # points each part added, so a ranking can be explained (before the no-skills penalty and the cap)
+            "parts": {"skills": round(skill_match_ratio * 60), "fit": round(text_similarity * 40),
+                      "title": round(title_match_bonus * 100), "level": round(seniority_bonus * 100)},
             "matched_skills": matched_skills,
             "missing_skills": missing_skills,
         }
