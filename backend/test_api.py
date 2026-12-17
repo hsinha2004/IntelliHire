@@ -37,9 +37,11 @@ def clean_db():
     core.client.drop_database("intellihire_test")
 
 
-def register(email, role="candidate"):
+def register(email, role="candidate", approved=True):
     r = api.post("/api/auth/register", json={"email": email, "name": "Test", "password": "secret123", "role": role})
     assert r.status_code == 200, r.text
+    if role == "recruiter" and approved:  # what ops/approve-recruiter.sh does
+        core.users_collection.update_one({"email": email}, {"$set": {"approved": True}})
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -217,6 +219,51 @@ def test_recruiter_and_candidate_see_the_same_score():
     assert seen_by_recruiter["similarity_score"] == tracked["match"]["score"]
     assert seen_by_recruiter["missing_skills"] == tracked["match"]["missing_skills"]
     assert seen_by_recruiter["name"] == "Test"  # the applicant's account name, not just a resume id
+
+    # The Overview board counts skills marked as learned, as the tracker does.
+    board = lambda: next(j for j in api.get(f"/api/resumes/{resume_id}/recommendations", headers=cand).json()["recommendations"]
+                         if j["job_id"] == job["job_id"])
+    before = board()["similarity_score"]
+    api.put("/api/learning-plan/learned", headers=cand, json={"skill": "css", "learned": True})
+    tracked = next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id") == job["job_id"])
+    assert board()["similarity_score"] == tracked["match"]["score"] > before
+
+
+def test_unapproved_recruiters_cannot_reach_candidates():
+    cand, rec = register("u@test.dev"), register("ru@test.dev", "recruiter", approved=False)
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "Fake", "description": "Python developer"}).json()["job_id"]
+    assert api.get("/api/jobs/", headers=rec).json()[0]["live"] is False
+
+    listed = lambda: [j["job_id"] for j in api.get(f"/api/resumes/{resume_id}/recommendations", headers=cand).json()["recommendations"]]
+    assert job_id not in listed()
+    assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 404  # no CVs to collect
+
+    core.users_collection.update_one({"email": "ru@test.dev"}, {"$set": {"approved": True}})
+    assert job_id in listed() and api.get("/api/jobs/", headers=rec).json()[0]["live"] is True
+    assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 200
+
+
+def test_resume_review_is_cached_per_resume_and_job(monkeypatch):
+    me = register("review@test.dev")
+    rid = upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
+    calls = []
+
+    def fake_ai(prompt, model, **k):
+        calls.append(prompt)
+        return model(overall_score=len(calls), overall_summary="s", strongest_section="a", weakest_section="b",
+                     tone_feedback="t", sections=[], top_missing_keywords=[], ats_tips=[])
+    monkeypatch.setattr(resumes, "ai_json", fake_ai)
+    review = lambda job=None: api.post(f"/api/resumes/{rid}/feedback", headers=me, json={"job_description": job}).json()
+
+    assert review()["overall_score"] == 1
+    assert review("Python job")["overall_score"] == 2  # a job review is not the general one
+    assert review()["overall_score"] == 1 and review("Python job")["overall_score"] == 2 and len(calls) == 2  # both saved
+    assert "Python job" in calls[1]
+
+    key = next(d["_id"] for d in core.ai_feedback_cache.find({"resume_id": rid}) if d["data"]["overall_score"] == 1)
+    core.ai_feedback_cache.update_one({"_id": key}, {"$set": {"data": {"broken": True}}})
+    assert review()["overall_score"] == 3  # an unreadable saved review is made again
 
 
 def test_tracker_follows_portal_applications():

@@ -319,6 +319,7 @@ const RecruiterDashboard = () => {
                       <td className="wrap">
                         <button type="button" className="rowlink" onClick={() => openJob(job)} aria-label={`${job.title} at ${job.company}: open ranked applicants`}>
                           <span className="main">{job.title}</span><span className="sub">{job.company}{job.experience_required ? ` · ${job.experience_required}` : ""}</span>
+                          {job.live === false && <span className="sub amber">Waiting for approval: candidates see this job once IntelliHire approves your account</span>}
                         </button>
                       </td>
                       <td className="opt wrap dim" style={{ maxWidth: 200 }}>{job.location || "—"}</td>

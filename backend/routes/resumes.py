@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from core import (ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
-                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota)
+                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, with_learned)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import BulletRewrite, score_against, track_portal_application
 
@@ -194,7 +194,8 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
 def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Apply to a job using a resume"""
     own_resume(resume_id, user)
-    job = jobs_collection.find_one({"_id": oid(job_id)}, {"title": 1, "company": 1, "description": 1, "location": 1})
+    job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": {"$in": approved_recruiter_ids()}},
+                                   {"title": 1, "company": 1, "description": 1, "location": 1})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     # One application per candidate, whichever resume it was sent with.
@@ -288,10 +289,10 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
 @router.get("/resumes/{resume_id}/recommendations")
 def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     """Get job recommendations for a resume"""
-    resume = own_resume(resume_id, user)
+    resume = with_learned(own_resume(resume_id, user), user)  # same score as the tracker and Live jobs show
 
     # shortcut: scores every job on each call; add a prefilter on required_skills when jobs reach the thousands.
-    jobs = list(jobs_collection.find())
+    jobs = list(jobs_collection.find({"recruiter_id": {"$in": approved_recruiter_ids()}}))
     recommendations = []
 
     for job in jobs:
@@ -310,43 +311,4 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     return {
         "resume_id": resume_id,
         "recommendations": recommendations[:10]
-    }
-
-
-@router.get("/users/{user_id}/skill-profile")
-def get_user_skill_profile(user_id: str, user: dict = Depends(current_user)):
-    """Get comprehensive skill profile for a user"""
-    if user_id != user["id"]:
-        raise HTTPException(status_code=403, detail="Not allowed")
-    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}))
-
-    if not resumes:
-        return {
-            "user_id": user_id,
-            "total_resumes": 0,
-            "all_skills": [],
-            "skill_strengths": {},
-            "skill_gaps": [],
-        }
-
-    all_skills = set()
-    all_strengths = {}
-
-    for resume in resumes:
-        if resume.get("skills"):
-            all_skills.update(resume["skills"])
-        if resume.get("skill_strength"):
-            for skill, strength in resume["skill_strength"].items():
-                if skill not in all_strengths or strength > all_strengths[skill]:
-                    all_strengths[skill] = strength
-
-    latest_resume = max(resumes, key=lambda r: r.get("created_at", datetime.min))
-
-    return {
-        "user_id": user_id,
-        "total_resumes": len(resumes),
-        "all_skills": list(all_skills),
-        "skill_strengths": all_strengths,
-        "skill_gaps": latest_resume.get("skill_gaps", []),
-        "last_updated": latest_resume.get("created_at")
     }

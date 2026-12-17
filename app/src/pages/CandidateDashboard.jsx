@@ -18,7 +18,6 @@ const CandidateDashboard = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
-  const [skillProfile, setSkillProfile] = useState(null);
   const [activeTab, setActiveTab] = useState("overview");
   const [isDragging, setIsDragging] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
@@ -83,12 +82,8 @@ const CandidateDashboard = () => {
   const fetchDashboardData = async () => {
     try {
       const userData = JSON.parse(localStorage.getItem("user"));
-      
-      // 1. Fetch overall skill profile for stats
-      const profileResponse = await resumeAPI.getSkillProfile(userData.id);
-      setSkillProfile(profileResponse.data);
-      
-      // 2. Fetch user's resumes to load the most recent one
+
+      // The user's resumes; the most recent one is the active one
       const resumesResponse = await resumeAPI.getUserResumes(userData.id);
       const resumes = resumesResponse.data;
       setResumesList(resumes || []);
@@ -239,8 +234,8 @@ const CandidateDashboard = () => {
         .sort((a, b) => b.strength - a.strength)
     : [];
 
-  const strengths = Object.values(skillProfile?.skill_strengths || {});
-  const avgStrength = strengths.length ? Math.round(strengths.reduce((a, b) => a + b, 0) / strengths.length) : null;
+  // Figures are for the active resume, like everything else on the page.
+  const avgStrength = skillStrengthData.length ? Math.round(skillStrengthData.reduce((a, s) => a + s.strength, 0) / skillStrengthData.length) : null;
   const firstName = (user?.name || "").split(" ")[0];
   // An application belongs to the candidate, so it counts whichever resume sent it.
   const appliedStatus = (jobId) => {
@@ -360,8 +355,8 @@ const CandidateDashboard = () => {
           {analysis && (
             <div className="cc-grid-2 cc-section">
               <div className="cc-figures" style={{ alignSelf: "start" }}>
-                <div className="cc-figure"><b><Flap value={skillProfile?.total_resumes || 0} /></b><span>Resumes uploaded</span></div>
-                <div className="cc-figure"><b><Flap value={skillProfile?.all_skills?.length || 0} /></b><span>Skills found</span></div>
+                <div className="cc-figure"><b><Flap value={resumesList.length} /></b><span>Resumes uploaded</span></div>
+                <div className="cc-figure"><b><Flap value={analysis.skills?.length || 0} /></b><span>Skills found</span></div>
                 <div className="cc-figure"><b><Flap value={avgStrength ?? "—"} /></b><span>Average strength</span></div>
                 <div className="cc-figure"><b><Flap value={recommendations.length} /></b><span>Job matches</span></div>
               </div>

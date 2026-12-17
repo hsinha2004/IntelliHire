@@ -94,9 +94,7 @@ export const resumeAPI = {
   getUserResumes: (userId) => api.get(`/users/${userId}/resumes`),
   
   getRecommendations: (resumeId) => api.get(`/resumes/${resumeId}/recommendations`),
-  
-  getSkillProfile: (userId) => api.get(`/users/${userId}/skill-profile`),
-  
+
   applyToJob: (resumeId, jobId) => api.post(`/resumes/${resumeId}/apply/${jobId}`),
   
   withdrawFromJob: (resumeId, jobId) => api.post(`/resumes/${resumeId}/withdraw/${jobId}`),
