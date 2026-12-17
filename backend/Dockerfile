@@ -19,6 +19,8 @@ RUN pip install --no-cache-dir -r requirements.txt --extra-index-url https://dow
 # and the first scanned CV after a deploy waited for a 100 MB OCR download.
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2'); import easyocr; easyocr.Reader(['en'], gpu=False, verbose=False)"
 ENV HF_HUB_OFFLINE=1
+# print() reaches docker logs straight away, so log lines show when things really happened
+ENV PYTHONUNBUFFERED=1
 
 # Copy backend source code
 COPY . .
