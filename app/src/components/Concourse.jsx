@@ -94,8 +94,9 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
     localStorage.removeItem("user");
     navigate("/login");
   };
-  // on a phone the tab strip scrolls; keep the selected tab in view
+  // a new tab opens at its top; on a phone the tab strip scrolls, so keep the selected tab in view
   useEffect(() => {
+    window.scrollTo(0, 0);
     document.getElementById(`tab-${active}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
   // arrow keys move between tabs, as a tablist should
