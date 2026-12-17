@@ -35,6 +35,7 @@ const css = `
   .lp-cta a:hover { background: #fff; }
   .lp-foot { border-top: 1px solid var(--cc-line); padding-top: 28px; padding-bottom: 28px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 14px; color: var(--cc-muted); }
   .lp-foot strong { color: var(--cc-ink); }
+  .lp-foot a { color: inherit; }
   @media (max-width: 960px) {
     .lp-wrap { padding-left: 20px; padding-right: 20px; }
     .lp-hero { grid-template-columns: 1fr; gap: 36px; padding-top: 32px; padding-bottom: 56px; }
@@ -359,7 +360,7 @@ export default function LandingPage() {
       <footer className="lp-wrap">
         <div className="lp-foot">
           <span><strong>IntelliHire</strong> ranks jobs against your resume and shows what is missing.</span>
-          <span>© 2026 IntelliHire. All rights reserved.</span>
+          <span><Link to="/terms">Terms</Link> · <Link to="/privacy">Privacy</Link> · <Link to="/grievance">Grievance</Link> · © 2026 IntelliHire</span>
         </div>
       </footer>
     </div>

@@ -231,7 +231,7 @@ const Register = () => {
                     I agree to the{" "}
                     <Link to="/terms" className="form-link">Terms of Service</Link>
                     {" "}and{" "}
-                    <Link to="/privacy" className="form-link">Privacy Policy</Link>
+                    <Link to="/privacy" className="form-link">Privacy Policy</Link>, and I am 18 or older
                   </span>
                 </label>
               </div>

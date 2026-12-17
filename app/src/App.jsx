@@ -13,6 +13,7 @@ import LandingPage from "./pages/LandingPage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import { ForgotPassword, ResetPassword } from "./pages/PasswordReset";
+import Legal from "./pages/Legal";
 // Dashboards load on demand so the landing and auth pages ship without them.
 const CandidateDashboard = lazy(() => import("./pages/CandidateDashboard"));
 const RecruiterDashboard = lazy(() => import("./pages/RecruiterDashboard"));
@@ -83,6 +84,9 @@ function AnimatedRoutes() {
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/terms" element={<Legal doc="terms" />} />
+          <Route path="/privacy" element={<Legal doc="privacy" />} />
+          <Route path="/grievance" element={<Navigate to="/privacy#grievance" replace />} />
 
           {/* Protected Routes */}
           <Route path="/account" element={<ProtectedRoute><Account /></ProtectedRoute>} />

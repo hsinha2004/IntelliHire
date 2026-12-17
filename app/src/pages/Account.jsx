@@ -143,6 +143,7 @@ export default function Account() {
         </div>
       )}
 
+      <p className="cc-muted" style={{ fontSize: 14 }}><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/privacy#grievance">Grievance Officer</a></p>
       <Notice notice={notice} onClose={() => setNotice(null)} />
       <style>{`
         .acct { columns: 2 380px; column-gap: 20px; }
