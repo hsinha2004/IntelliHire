@@ -435,3 +435,4 @@
 .rf-after { background: var(--cc-tint-green); }
 .rf-after .rf-label { color: var(--cc-green-ink); }
 .rf-before p, .rf-after p { margin: 0; }
+.board .detail .why { font-size: var(--fs-sm); font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--cc-letter-dim); white-space: normal; }

@@ -74,7 +74,7 @@ def score_against(resume: Optional[dict], title: str, description: str) -> Optio
     m = nlp_pipeline.match_resume_to_job(resume.get("extracted_text", ""), description,
                                          resume.get("skills", []), job_skills, title)
     return {"score": m["similarity_score"], "matched_skills": m["matched_skills"],
-            "missing_skills": m["missing_skills"], "resume_id": str(resume["_id"]), "at": datetime.utcnow()}
+            "missing_skills": m["missing_skills"], "parts": m["parts"], "resume_id": str(resume["_id"]), "at": datetime.utcnow()}
 
 
 def apply_score(app: dict, resume: Optional[dict]) -> dict:

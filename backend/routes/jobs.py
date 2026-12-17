@@ -184,6 +184,7 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
                 "similarity_score": m["score"],
                 "matched_skills": m["matched_skills"],
                 "missing_skills": m["missing_skills"],
+                "parts": m.get("parts"),
                 "status": status
             })
 
@@ -207,7 +208,7 @@ def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRe
         {"$set": {f"application_status.{job_id}": request.status}}
     )
     if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Candidate not found for this job")
+        raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job. They may have withdrawn.")
 
     return {"message": "Status updated successfully", "status": request.status}
 
