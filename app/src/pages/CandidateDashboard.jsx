@@ -108,6 +108,7 @@ const CandidateDashboard = () => {
         setAnalysis(null);
         setRecommendations([]);
       }
+      return resumes;
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load your dashboard. Check your connection and refresh.") });
     }
@@ -119,16 +120,12 @@ const CandidateDashboard = () => {
     setIsDeleting(resumeId);
     try {
       await resumeAPI.delete(resumeId);
-      
-      // If the deleted resume was the currently loaded active one
-      if (analysis && analysis.resume_id === resumeId) {
-        setAnalysis(null);
-        setRecommendations([]);
-        setActiveTab("upload");
+      // Wait for the reload, so the page never sits empty while another resume is still there.
+      const left = await fetchDashboardData();
+      if (!left?.length) setActiveTab("upload");
+      if (analysis?.resume_id === resumeId) {
+        applicationsAPI.rescore().catch(() => {}); // tracker scores follow the resume now in use, as after an upload
       }
-      
-      // Refresh the dashboard data (this will auto-select the next most recent resume)
-      fetchDashboardData();
     } catch (error) {
       console.error("Error deleting resume:", error);
       setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't delete the resume. Check your connection and try again." });
