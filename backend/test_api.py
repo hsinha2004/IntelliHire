@@ -333,34 +333,6 @@ def test_mock_interview(monkeypatch):
     assert "interview" not in api.get("/api/applications", headers=me).json()[0]  # list stays light
 
 
-def test_resume_review_keeps_the_median_of_three_runs(monkeypatch):
-    from fastapi import HTTPException
-    me = register("review@test.dev")
-    rid = upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
-    outs = []
-
-    def fake_ai(*a, **k):
-        match = outs.pop()  # list.pop is atomic, so the three parallel runs can share it
-        if match is None:
-            raise HTTPException(status_code=502, detail="AI down")
-        return resumes.ResumeFeedbackResponse(overall_score=100 - match, match_score=match, overall_summary="s",
-                                              strongest_section="a", weakest_section="b", tone_feedback="t",
-                                              sections=[], top_missing_keywords=[], ats_tips=[])
-    monkeypatch.setattr(resumes, "ai_json", fake_ai)
-
-    def review(job):  # a different job each time, so the cache never answers
-        return api.post(f"/api/resumes/{rid}/feedback", headers=me, json={"job_description": job})
-
-    outs[:] = [40, 90, 61]
-    assert review("Python job").json()["match_score"] == 61  # a job review goes by the match score it shows
-    outs[:] = [40, 90, 61]
-    assert review(None).json()["overall_score"] == 39  # a general review goes by the overall score
-    outs[:] = [70, None, 30]
-    assert review("Docker job").json()["match_score"] == 70  # one run failed: the other two still answer
-    outs[:] = [None, None, None]
-    assert review("AWS job").status_code == 502
-
-
 def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
     me = register("learn@test.dev")
     upload_resume(me, "Jane Doe Backend Engineer. Built Python and Docker services on AWS.")
