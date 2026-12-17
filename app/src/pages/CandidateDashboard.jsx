@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
-import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, errorMessage } from "../services/api";
+import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, errorMessage } from "../services/api";
 import ApplicationTracker from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
-import WeeklyEmailToggle from "../components/WeeklyEmailToggle";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
@@ -33,6 +32,8 @@ const CandidateDashboard = () => {
   const [resumesList, setResumesList] = useState([]);
   const [isDeleting, setIsDeleting] = useState(null);
   const [openRow, setOpenRow] = useState(null);
+  const [learnNext, setLearnNext] = useState(null); // same list as the Learn tab, so the button leads where the chips say
+  const [apps, setApps] = useState(null); // tracker entries for the overview summary
   const navigate = useNavigate();
 
   const groupedSkills = useMemo(() => {
@@ -67,6 +68,13 @@ const CandidateDashboard = () => {
 
   useEffect(() => {
     if (activeTab === "live_jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
+  }, [activeTab, analysis?.resume_id]);
+
+  useEffect(() => {
+    // refetched on each visit: tracking a job or marking a skill learned changes it
+    if (activeTab !== "overview" || !analysis?.resume_id) return;
+    learningAPI.get().then((res) => setLearnNext(res.data), () => {});
+    applicationsAPI.list().then((res) => setApps(res.data), () => {});
   }, [activeTab, analysis?.resume_id]);
 
   useEffect(() => {
@@ -235,6 +243,18 @@ const CandidateDashboard = () => {
     : [];
 
   // Figures are for the active resume, like everything else on the page.
+  const strengthRow = (s) => (
+    <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
+      <span style={{ fontWeight: 600, color: "var(--cc-ink)" }}>{skillName(s.name)}</span>
+      <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
+        <span className="cc-bar-fill" style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
+      </span>
+      <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round(s.strength)}</span>
+    </div>
+  );
+  const STAGES = [["saved", "Saved"], ["applied", "Applied"], ["interview", "Interview"], ["offer", "Offer"]];
+  const STAGE_LABEL = { ...Object.fromEntries(STAGES), rejected: "Rejected" };
+  const nextSkills = (learnNext?.skills || []).filter((s) => !s.learned).slice(0, 6).map((s) => s.skill);
   const avgStrength = skillStrengthData.length ? Math.round(skillStrengthData.reduce((a, s) => a + s.strength, 0) / skillStrengthData.length) : null;
   const firstName = (user?.name || "").split(" ")[0];
   // An application belongs to the candidate, so it counts whichever resume sent it.
@@ -362,14 +382,51 @@ const CandidateDashboard = () => {
               </div>
               <section className="cc-panel" aria-labelledby="next-h">
                 <h2 id="next-h">Learn next</h2>
-                {analysis.skill_gaps?.length ? (
+                {nextSkills.length ? (
                   <>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      {analysis.skill_gaps.slice(0, 6).map((s) => <span key={s} className="ltag need">{skillName(s)}</span>)}
+                      {nextSkills.map((s) => <span key={s} className="ltag need">{skillName(s)}</span>)}
                     </div>
+                    {learnNext.source === "resume" && <p className="cc-muted" style={{ margin: "10px 0 0", fontSize: 13 }}>A guess from your CV. Track jobs to see what they really ask for.</p>}
                     <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("learn")}>Open learning plan</button>
                   </>
-                ) : <p className="cc-muted" style={{ margin: 0 }}>No gaps found against your matches.</p>}
+                ) : <p className="cc-muted" style={{ margin: 0 }}>{learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
+              </section>
+            </div>
+          )}
+
+          {analysis && (
+            <div className="cc-grid-2 cc-section">
+              <section className="cc-panel" aria-labelledby="apps-h">
+                <h2 id="apps-h">Your applications</h2>
+                {!apps ? <p className="cc-muted" style={{ margin: 0 }}>Loading…</p> : apps.length === 0 ? (
+                  <>
+                    <p className="cc-muted" style={{ margin: 0 }}>Nothing tracked yet. Save jobs from Live jobs to follow them here.</p>
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("live_jobs")}>Find live jobs</button>
+                  </>
+                ) : (
+                  <>
+                    <div className="ov-stages">
+                      {STAGES.map(([id, label]) => (
+                        <div key={id}><b>{apps.filter((a) => a.status === id).length}</b><span>{label}</span></div>
+                      ))}
+                    </div>
+                    <ul className="ov-apps">
+                      {apps.slice(0, 3).map((a) => (
+                        <li key={a.id}>
+                          <span className={`ov-score ${scoreTone(a.match?.score)}`}>{a.match ? Math.round(a.match.score) : "—"}</span>
+                          <span className="ov-app"><b>{a.title}</b><span className="cc-muted">{a.company} · {STAGE_LABEL[a.status] || a.status}</span></span>
+                        </li>
+                      ))}
+                    </ul>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveTab("tracker")}>Open tracker</button>
+                  </>
+                )}
+              </section>
+              <section className="cc-panel" aria-labelledby="top-h">
+                <h2 id="top-h">Strongest skills</h2>
+                {skillStrengthData.slice(0, 5).map(strengthRow)}
+                <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 10 }} onClick={() => setActiveTab("skills")}>See all skills</button>
               </section>
             </div>
           )}
@@ -434,15 +491,7 @@ const CandidateDashboard = () => {
             <section className="cc-panel" aria-labelledby="str-h">
               <h2 id="str-h">Strength</h2>
               <p className="cc-muted" style={{ margin: "-6px 0 14px", fontSize: 14 }}>How much evidence your resume gives for each skill, out of 100.</p>
-              {skillStrengthData.slice(0, 12).map((s) => (
-                <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
-                  <span style={{ fontWeight: 600, color: "var(--cc-ink)" }}>{skillName(s.name)}</span>
-                  <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
-                    <span className="cc-bar-fill" style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
-                  </span>
-                  <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round(s.strength)}</span>
-                </div>
-              ))}
+              {skillStrengthData.slice(0, 12).map(strengthRow)}
             </section>
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
               <section className="cc-panel" aria-labelledby="gap-h">
@@ -518,7 +567,6 @@ const CandidateDashboard = () => {
                   {isFetchingLiveJobs ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Globe size={16} aria-hidden="true" />}
                   {isFetchingLiveJobs ? "Searching…" : hasSearchedLiveJobs ? "Search again" : "Find live jobs"}
                 </button>
-                <div style={{ marginLeft: "auto" }}><WeeklyEmailToggle onNotice={setNotice} /></div>
               </div>
 
               <div className="board-frame" aria-busy={isFetchingLiveJobs}>

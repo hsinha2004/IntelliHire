@@ -1,0 +1,56 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { authAPI, errorMessage } from "../services/api";
+
+let gsi; // Google's script, loaded once per page
+const loadGsi = () => (gsi ||= new Promise((resolve, reject) => {
+  const s = document.createElement("script");
+  s.src = "https://accounts.google.com/gsi/client";
+  s.onload = resolve;
+  s.onerror = () => { gsi = null; reject(); };
+  document.head.appendChild(s);
+}));
+
+/** "Continue with Google", hidden until the server has a Google client ID. role is used only for a brand-new account. */
+export default function GoogleButton({ role = "candidate", onError }) {
+  const box = useRef(null);
+  const roleRef = useRef(role);
+  roleRef.current = role;
+  const [clientId, setClientId] = useState("");
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    authAPI.config().then((res) => setClientId(res.data.google_client_id), () => {});
+  }, []);
+
+  useEffect(() => {
+    if (!clientId) return;
+    loadGsi().then(() => {
+      if (!box.current) return;
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async ({ credential }) => {
+          try {
+            const res = await authAPI.google(credential, roleRef.current);
+            localStorage.setItem("token", res.data.access_token);
+            localStorage.setItem("user", JSON.stringify(res.data.user));
+            navigate(res.data.user.role === "recruiter" ? "/recruiter" : "/candidate");
+          } catch (err) {
+            onError(errorMessage(err, "Google sign-in failed. Try again."));
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(box.current, {
+        theme: "outline", size: "large", text: "continue_with", width: Math.min(box.current.offsetWidth || 400, 400),
+      });
+    }, () => onError("Couldn't load Google sign-in. Check your connection."));
+  }, [clientId]);
+
+  if (!clientId) return null;
+  return (
+    <>
+      <p className="auth-or" aria-hidden="true"><span>or</span></p>
+      <div ref={box} style={{ minHeight: 44, display: "flex", justifyContent: "center" }} />
+    </>
+  );
+}

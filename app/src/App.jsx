@@ -16,6 +16,7 @@ import { ForgotPassword, ResetPassword } from "./pages/PasswordReset";
 // Dashboards load on demand so the landing and auth pages ship without them.
 const CandidateDashboard = lazy(() => import("./pages/CandidateDashboard"));
 const RecruiterDashboard = lazy(() => import("./pages/RecruiterDashboard"));
+const Account = lazy(() => import("./pages/Account"));
 
 // Protected Route Component
 const ProtectedRoute = ({ children, allowedRole }) => {
@@ -84,6 +85,7 @@ function AnimatedRoutes() {
           <Route path="/reset-password" element={<ResetPassword />} />
 
           {/* Protected Routes */}
+          <Route path="/account" element={<ProtectedRoute><Account /></ProtectedRoute>} />
           <Route
             path="/candidate"
             element={

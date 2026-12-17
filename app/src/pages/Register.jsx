@@ -4,6 +4,7 @@ import { Flap } from "../components/Concourse";
 import { authStyles } from "./Login";
 import { Eye, EyeOff, AlertCircle } from "lucide-react";
 import { authAPI } from "../services/api";
+import GoogleButton from "../components/GoogleButton";
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -250,6 +251,7 @@ const Register = () => {
                 )}
               </button>
             </form>
+            <GoogleButton role={formData.role} onError={setError} />
 
             <div className="form-footer">
               <p>

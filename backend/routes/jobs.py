@@ -130,13 +130,17 @@ def update_job(job_id: str, job_update: JobUpdate, user: dict = Depends(current_
 def delete_job(job_id: str, user: dict = Depends(current_recruiter)):
     """Delete a job, the resumes uploaded for it, and candidates' applications to it"""
     own_job(job_id, user)
+    remove_job(job_id)
+    return {"message": "Job deleted successfully"}
+
+
+def remove_job(job_id: str):
     jobs_collection.delete_one({"_id": oid(job_id)})
     remove_resumes({"job_id": job_id, "user_id": "recruiter_upload"})
     resumes_collection.update_many(
         {"applied_jobs": job_id},
         {"$pull": {"applied_jobs": job_id}, "$unset": {f"application_status.{job_id}": ""}}
     )
-    return {"message": "Job deleted successfully"}
 
 
 MAX_FILES_PER_UPLOAD = 20

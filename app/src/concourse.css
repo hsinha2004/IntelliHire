@@ -107,6 +107,19 @@
 .cc-panel h2, .cc-panel h3 { font-size: 16px; font-weight: 700; margin: 0 0 12px; }
 .cc-muted { color: var(--cc-muted); }
 .cc-grid-2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 20px; }
+/* overview: tracker summary */
+.ov-stages { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--cc-line); border-radius: var(--radius-md); margin-bottom: 14px; }
+.ov-stages > div { padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.ov-stages > div + div { border-left: 1px solid var(--cc-line); }
+.ov-stages b { font: 600 24px/1 var(--cc-cond); color: var(--cc-ink); font-variant-numeric: tabular-nums; }
+.ov-stages span { font-size: 13px; color: var(--cc-muted); }
+.ov-apps { list-style: none; margin: 0 0 14px; padding: 0; }
+.ov-apps li { display: flex; align-items: center; gap: 14px; padding: 8px 0; border-top: 1px solid var(--cc-line); }
+.ov-score { font: 600 22px/1 var(--cc-cond); min-width: 30px; font-variant-numeric: tabular-nums; }
+.ov-score.hi { color: var(--cc-green-ink); } .ov-score.mid { color: var(--cc-ink); } .ov-score.lo { color: var(--cc-red); } .ov-score.dim { color: var(--cc-muted); }
+.ov-app { display: flex; flex-direction: column; min-width: 0; }
+.ov-app b { color: var(--cc-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-app span { font-size: 13px; }
 
 /* figures: one strip, numerals in the board face */
 .cc-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: var(--cc-panel); border: 1px solid var(--cc-line); border-radius: var(--radius-xl); }

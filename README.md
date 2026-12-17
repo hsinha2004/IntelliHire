@@ -87,6 +87,7 @@ Create `backend/.env` (or a root `.env` for Docker Compose):
 | `AI_DAILY_LIMIT` | no (defaults to 30) | AI feedback/tailoring calls per user per day |
 | `APP_URL` | for password reset | Public site URL used in reset emails, e.g. `https://intellihire-app.duckdns.org` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | for password reset | Any SMTP provider with STARTTLS (port 587), e.g. Brevo's free tier. Without them, "Forgot password" says it is not set up |
+| `GOOGLE_CLIENT_ID` | for Google sign-in | OAuth client ID (type Web application) from Google Cloud Console, with the site's URL as an Authorized JavaScript origin. Without it, the Google button is hidden |
 
 ### 2. Start the Backend
 

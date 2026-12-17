@@ -27,7 +27,7 @@ const Navbar = () => {
     navigate("/login");
   };
 
-  if (/^\/(candidate|recruiter)/.test(location.pathname)) return null;
+  if (/^\/(candidate|recruiter|account)/.test(location.pathname)) return null;
 
   const dashboard = user?.role === "recruiter" ? "/recruiter" : user?.role === "candidate" ? "/candidate" : null;
   const links = (

@@ -49,6 +49,17 @@ export const authAPI = {
   forgotPassword: (email) => api.post("/auth/forgot-password", { email }),
 
   resetPassword: (token, password) => api.post("/auth/reset-password", { token, password }),
+
+  config: () => api.get("/auth/config"),
+  google: (credential, role) => api.post("/auth/google", { credential, role }),
+};
+
+// Account API
+export const accountAPI = {
+  get: () => api.get("/users/me"),
+  rename: (name) => api.patch("/users/me", { name }),
+  changePassword: (current_password, new_password) => api.put("/users/me/password", { current_password, new_password }),
+  remove: (email) => api.delete("/users/me", { data: { email } }),
 };
 
 // Application tracker API
