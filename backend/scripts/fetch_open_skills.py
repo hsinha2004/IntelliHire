@@ -45,7 +45,7 @@ OPEN_SKILLS = [
     "anti-money laundering", "financial products", "treasury", "wealth management",
     
     "recruitment", "talent acquisition", "hr management", "employee relations",
-    "hrms", "labor law", "performance management", "onboarding", "training",
+    "hrms", "labor law", "performance management", "onboarding",
     "compensation", "hris", "organizational development", "succession planning",
     
     "autocad", "structural design", "construction management", "revit", "staad pro",
@@ -67,7 +67,7 @@ OPEN_SKILLS = [
     "ethical hacking", "cybersecurity", "network administration", "vpn",
     "information security", "owasp", "cryptography",
     
-    "sales", "crm", "salesforce", "lead generation", "b2b", "b2c",
+    "crm", "salesforce", "lead generation", "b2b", "b2c",
     "hubspot", "business development", "account management", "customer success",
     
     "selenium", "manual testing", "automation testing", "testng", "junit",

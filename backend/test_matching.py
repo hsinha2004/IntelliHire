@@ -29,6 +29,8 @@ def test_everyday_words_are_not_skills():
     assert not {"go", "r"} & set(found)
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Services in Golang; analysis in R programming"))
     assert {"go", "r"} <= set(found)
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Built a Sales Dashboard; ran model training for the sales team."))
+    assert not {"sales", "training"} & set(found)
 
 
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
@@ -109,4 +111,3 @@ def test_token_round_trip_and_tamper():
     assert core.read_token("64b000000000000000000002." + rest) is None
     assert core.read_token(token[:-1] + ("0" if token[-1] != "0" else "1")) is None
     assert core.read_token("") is None
-

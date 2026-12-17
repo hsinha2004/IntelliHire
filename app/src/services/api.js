@@ -59,7 +59,7 @@ export const accountAPI = {
   get: () => api.get("/users/me"),
   rename: (name) => api.patch("/users/me", { name }),
   changePassword: (current_password, new_password) => api.put("/users/me/password", { current_password, new_password }),
-  remove: (email) => api.delete("/users/me", { data: { email } }),
+  remove: (email, password) => api.delete("/users/me", { data: { email, password } }),
 };
 
 // Application tracker API
@@ -150,7 +150,7 @@ export const jobsAPI = {
 };
 
 // Live Jobs API
-export const getLiveJobs = (resumeId, location = 'in', limit = 20) =>
-  api.get(`/resumes/${resumeId}/live-jobs`, { params: { location, limit } });
+export const getLiveJobs = (resumeId, location = 'in', limit = 20, refresh = false) =>
+  api.get(`/resumes/${resumeId}/live-jobs`, { params: { location, limit, refresh } });
 
 export default api;

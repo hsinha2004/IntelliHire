@@ -1,7 +1,6 @@
 """Resume parsing, skill extraction and resume-to-job matching."""
 import io
 import json
-import os
 import re
 import threading
 import uuid
@@ -473,7 +472,7 @@ except Exception as e:  # the DB is not reachable yet
 
 def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
     """Saves an uploaded PDF and returns (file path, its text with aliases normalised, its skills)."""
-    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4()}.pdf")  # never the client's filename: it can contain "../"
+    file_path = f"{UPLOAD_DIR}/{uuid.uuid4()}.pdf"  # never the client's filename (it can contain "../"); "/" so paths work on every OS
     with open(file_path, "wb") as f:
         f.write(content)
     text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))

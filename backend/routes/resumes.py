@@ -150,7 +150,6 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "filename": file.filename,
         "skills": skills,
         "skill_strength": skill_strength,
-        "skill_gaps": recommendations,
     }
 
 
@@ -164,7 +163,6 @@ def get_resume(resume_id: str, user: dict = Depends(current_user)):
         "filename": resume["filename"],
         "skills": resume.get("skills"),
         "skill_strength": resume.get("skill_strength"),
-        "skill_gaps": resume.get("skill_gaps"),
         "applied_jobs": resume.get("applied_jobs", []),
         "application_status": resume.get("application_status", {}),
         "created_at": resume.get("created_at")
