@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, AlertCircle } from "lucide-react";
 import { authAPI } from "../services/api";
 import { Flap } from "../components/Concourse";
+import GoogleButton from "../components/GoogleButton";
 
 // Shared with the password reset pages.
 export const authStyles = `
@@ -25,6 +26,8 @@ export const authStyles = `
   .forgot-password, .form-link { color: var(--cc-ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--cc-amber); text-decoration-thickness: 2px; text-underline-offset: 3px; }
   .forgot-password:hover, .form-link:hover { text-decoration-color: var(--cc-ink); }
   .btn-full { width: 100%; padding-top: 12px; padding-bottom: 12px; }
+  .auth-or { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; color: var(--cc-muted); font-size: 13px; }
+  .auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid var(--cc-line); }
   .form-footer { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--cc-line); }
   .form-footer p { margin: 0; color: var(--cc-muted); font-size: 14px; }
   .role-selection { display: flex; gap: 4px; background: var(--bg-secondary); padding: 4px; border-radius: 6px; }
@@ -180,6 +183,7 @@ const Login = () => {
                 )}
               </button>
             </form>
+            <GoogleButton onError={setError} />
 
             <div className="form-footer">
               <p>

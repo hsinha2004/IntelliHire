@@ -28,7 +28,7 @@ export default function WeeklyEmailToggle({ onNotice }) {
   };
 
   return (
-    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.875rem", color: "var(--text-secondary)", cursor: "pointer", marginBottom: "1rem" }}>
+    <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: "0.875rem", color: "var(--text-secondary)", cursor: "pointer" }}>
       <input type="checkbox" checked={prefs.weekly_email} onChange={toggle} disabled={saving || (!prefs.email_available && !prefs.weekly_email)}
         style={{ width: 16, height: 16, accentColor: "var(--primary)" }} />
       <Mail size={15} aria-hidden="true" />

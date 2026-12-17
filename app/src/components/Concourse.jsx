@@ -133,7 +133,7 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
             ))}
           </nav>
           <div className="cc-who">
-            <span>{userName}</span>
+            <button type="button" onClick={() => navigate("/account")} title="Account settings">{userName || "Account"}</button>
             <ThemeToggle />
             <button type="button" onClick={signOut}>Sign out</button>
           </div>

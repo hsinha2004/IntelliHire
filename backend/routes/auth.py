@@ -1,15 +1,20 @@
 import hashlib
+import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Form, HTTPException
+import httpx
+from fastapi import APIRouter, Depends, Form, HTTPException
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
-from core import (APP_URL, email_configured, hash_password, make_token, parse_mongo_id,
+from core import (APP_URL, ai_usage_collection, applications_collection, current_user, email_configured,
+                  hash_password, jobs_collection, make_token, oid, parse_mongo_id, remove_resumes,
                   send_email, users_collection, verify_password)
+from routes.jobs import remove_job
 
 router = APIRouter()
 
@@ -112,3 +117,91 @@ def reset_password(body: ResetPasswordRequest):
     })
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
+
+
+# ============== GOOGLE SIGN-IN ==============
+
+class GoogleLogin(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+    role: Literal["candidate", "recruiter"] = "candidate"  # only used when the email has no account yet
+
+@router.get("/auth/config")
+def auth_config():
+    """The Google client ID is public; the sign-in button stays hidden until the server has one."""
+    return {"google_client_id": os.getenv("GOOGLE_CLIENT_ID") or ""}
+
+@router.post("/auth/google", response_model=AuthResponse)
+def google_login(body: GoogleLogin):
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        raise HTTPException(status_code=503, detail="Google sign-in is not set up on this server")
+    # shortcut: Google checks the signature and expiry for us, one call per sign-in; verify locally with its JWKS if sign-ins get heavy.
+    try:
+        r = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential}, timeout=10)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Could not reach Google, please try again")
+    info = r.json() if r.status_code == 200 else {}
+    if (info.get("aud") != client_id or info.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
+            or info.get("email_verified") != "true" or not info.get("email")):
+        raise HTTPException(status_code=401, detail="Google sign-in failed")
+
+    email = clean_email(info["email"])
+    # Google has verified the address, so an existing account with it is theirs.
+    user = users_collection.find_one({"email": email})
+    if not user:
+        try:
+            users_collection.insert_one({"email": email, "name": (info.get("name") or email.split("@")[0])[:100],
+                                         "role": body.role, "created_at": datetime.utcnow()})
+        except DuplicateKeyError:  # signed up twice at the same moment
+            pass
+    user = users_collection.find_one_and_update({"email": email}, {"$set": {"google_sub": info["sub"]}}, return_document=True)
+    user = parse_mongo_id(user)
+    return {"access_token": make_token(user["id"]), "user": user}
+
+
+# ============== ACCOUNT ==============
+
+class NameUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+class PasswordChange(BaseModel):
+    current_password: Optional[str] = Field(default=None, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+class DeleteAccount(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+@router.get("/users/me")
+def get_me(user: dict = Depends(current_user)):
+    return {"name": user.get("name", ""), "email": user["email"], "role": user["role"],
+            "has_password": bool(user.get("password_hash")), "google_linked": bool(user.get("google_sub"))}
+
+@router.patch("/users/me")
+def update_me(body: NameUpdate, user: dict = Depends(current_user)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is empty")
+    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"name": name}})
+    return {"name": name}
+
+@router.put("/users/me/password", response_model=AuthResponse)
+def change_password(body: PasswordChange, user: dict = Depends(current_user)):
+    """Signs out every other session; this one gets a fresh token. A Google-only account sets its first password."""
+    if user.get("password_hash") and not verify_password(body.current_password or "", user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Current password is wrong")
+    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {
+        "password_hash": hash_password(body.new_password), "password_changed_at": int(time.time())}})
+    return {"access_token": make_token(user["id"]), "user": user}
+
+@router.delete("/users/me")
+def delete_me(body: DeleteAccount, user: dict = Depends(current_user)):
+    """Deletes the account and everything it owns. Typing the email is the confirmation."""
+    if clean_email(body.email) != user["email"]:
+        raise HTTPException(status_code=400, detail="That is not your account's email")
+    for job in jobs_collection.find({"recruiter_id": user["id"]}, {"_id": 1}):
+        remove_job(str(job["_id"]))
+    remove_resumes({"user_id": user["id"]})
+    applications_collection.delete_many({"user_id": user["id"]})
+    ai_usage_collection.delete_many({"_id": {"$regex": f"^{re.escape(user['id'])}:"}})
+    users_collection.delete_one({"_id": oid(user["id"])})
+    return {"message": "Account deleted"}

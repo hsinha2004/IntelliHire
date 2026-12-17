@@ -516,3 +516,64 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
 
     me = register("live@test.dev")
     assert api.get("/api/resumes/0123456789abcdef01234567/live-jobs", headers=me, params={"location": "../x"}).status_code == 422
+
+
+def test_google_sign_in(monkeypatch):
+    class Reply:
+        def __init__(self, info): self.status_code, self.info = (200 if info else 400), info
+        def json(self): return self.info
+    claims = {}
+    monkeypatch.setattr(auth.httpx, "get", lambda url, params, timeout: Reply(claims))
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    assert api.get("/api/auth/config").json() == {"google_client_id": ""}  # button hidden
+    assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 503
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "app-id")
+
+    good = {"aud": "app-id", "iss": "https://accounts.google.com", "email_verified": "true", "sub": "g1"}
+    claims.update(good, email="New.Person@test.dev", name="New Person")
+    r = api.post("/api/auth/google", json={"credential": "x" * 30})
+    assert r.status_code == 200 and r.json()["user"]["role"] == "candidate"
+    me = api.get("/api/users/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me == {"name": "New Person", "email": "new.person@test.dev", "role": "candidate", "has_password": False, "google_linked": True}
+
+    register("pw.user@test.dev")  # an existing password account: Google signs into it, role unchanged
+    claims.update(email="pw.user@test.dev", sub="g2")
+    r = api.post("/api/auth/google", json={"credential": "x" * 30, "role": "recruiter"})
+    assert r.status_code == 200 and r.json()["user"]["email"] == "pw.user@test.dev" and r.json()["user"]["role"] == "candidate"
+    assert core.users_collection.count_documents({"email": "pw.user@test.dev"}) == 1
+
+    for bad in ({"aud": "other-app"}, {"email_verified": "false"}, {"iss": "evil.example"}):
+        claims.clear(); claims.update(good, email="x@test.dev", **bad)
+        assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
+    claims.clear()  # Google rejects the token itself
+    assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
+    assert not core.users_collection.find_one({"email": "x@test.dev"})
+
+
+def test_account_rename_password_and_delete(monkeypatch):
+    old = register("acct@test.dev")
+    assert api.patch("/api/users/me", headers=old, json={"name": "  Asha  "}).json() == {"name": "Asha"}
+    assert api.patch("/api/users/me", headers=old, json={"name": "   "}).status_code == 400
+
+    assert api.put("/api/users/me/password", headers=old, json={"current_password": "wrong", "new_password": "newpass99"}).status_code == 400
+    time.sleep(1.1)  # tokens carry whole seconds
+    r = api.put("/api/users/me/password", headers=old, json={"current_password": "secret123", "new_password": "newpass99"})
+    assert r.status_code == 200
+    new = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert api.get("/api/users/me", headers=old).status_code == 401  # other sessions signed out
+    assert api.get("/api/users/me", headers=new).json()["name"] == "Asha"
+    assert api.post("/api/auth/login", data={"username": "acct@test.dev", "password": "newpass99"}).status_code == 200
+
+    upload_resume(new, "Python developer with Docker and AWS")
+    api.post("/api/applications", headers=new, json={"title": "Dev", "company": "Acme", "url": "https://x.dev/acct"})
+    uid = api.post("/api/auth/login", data={"username": "acct@test.dev", "password": "newpass99"}).json()["user"]["id"]
+    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": "someone@test.dev"}).status_code == 400
+    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": " ACCT@test.dev"}).status_code == 200
+    assert api.get("/api/users/me", headers=new).status_code == 401
+    assert core.resumes_collection.count_documents({"user_id": uid}) == 0
+    assert core.applications_collection.count_documents({"user_id": uid}) == 0
+
+    rec = register("acct.rec@test.dev", role="recruiter")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()["job_id"]
+    assert api.request("DELETE", "/api/users/me", headers=rec, json={"email": "acct.rec@test.dev"}).status_code == 200
+    assert not core.jobs_collection.find_one({"_id": core.oid(job_id)})
