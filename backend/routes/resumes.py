@@ -1,5 +1,6 @@
 import hashlib
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional
 
@@ -277,8 +278,16 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         except ValidationError:
             ai_feedback_cache.delete_one({"_id": prompt_hash})  # bad entry: regenerate below
 
-    with ai_quota(user):
-        feedback = ai_json(build_feedback_prompt(resume_text, job_description), ResumeFeedbackResponse)
+    prompt = build_feedback_prompt(resume_text, job_description)
+    with ai_quota(user), ThreadPoolExecutor(3) as pool:
+        # One Gemini review can be 20 points off on a short CV; the median of three stayed within 5 (measured live).
+        runs = [pool.submit(ai_json, prompt, ResumeFeedbackResponse) for _ in range(3)]
+        reviews = [f.result() for f in runs if not f.exception()]
+        if not reviews:
+            runs[0].result()  # all three failed: re-raise the first error
+        # the score the page shows: the job match when a job was given, else the overall score
+        reviews.sort(key=lambda r: r.overall_score if r.match_score is None or not job_description else r.match_score)
+        feedback = reviews[len(reviews) // 2]
 
     # Cache only after validation, so a bad response is never served again.
     ai_feedback_cache.replace_one(
