@@ -1,6 +1,5 @@
 import hashlib
 import os
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional
 
@@ -50,12 +49,8 @@ class ResumeFeedbackResponse(BaseModel):
 
 def build_feedback_prompt(resume_text: str, job_description: Optional[str]) -> str:
     job_str = job_description if job_description else "None provided."
+    # No "be extremely critical / never round" lines: with them the same CV scored 42 on some runs and 58 on others.
     return f"""You are an expert resume coach and ATS optimization specialist. Analyze the provided resume — and job description if given.
-
-CRITICAL SCORING INSTRUCTIONS:
-- Do NOT round off scores to the nearest 5 or 10 (e.g., avoid giving exactly 80, 85, or 90).
-- Calculate exact, highly precise scores (e.g., 73, 86, 91, 68) based on a strict point deduction system.
-- Be extremely critical and rigorous. Subtract exact points for every missing keyword, lack of metrics, weak verb, or formatting flaw.
 
 Return ONLY a valid JSON object with no markdown fences, no backticks, and no text before or after the JSON.
 
@@ -115,6 +110,7 @@ Rules:
 - matched_skills and missing_skills: only populate when a job is provided, else use []
 - keyword_matches: extract the 8-12 most important keywords from the job description; use [] if no job
 - match_score and match_label: only when job given, else null
+- sections: one entry for every section the resume has (contact details excepted), named Summary, Experience, Projects, Skills, Education or Certifications, in that order; never skip one the resume has
 - overall_score = weighted average of section scores
 - ats_tips: always 3-5 items
 - Never invent numbers, metrics, employers, tools or achievements the resume does not state. Where a metric would help but the resume has none, write a placeholder such as "[X]%" or "[N] users" for the candidate to fill in
@@ -269,8 +265,8 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         if job:
             job_description = job.get("description")
 
-    # v2: added precise scoring instructions to the prompt
-    prompt_hash = hashlib.sha256(f"v2|resume:{resume_text}|job:{job_description}".encode('utf-8')).hexdigest()
+    # v3: steadier scoring prompt; older cached reviews were scored on a harsher, jumpier scale
+    prompt_hash = hashlib.sha256(f"v3|resume:{resume_text}|job:{job_description}".encode('utf-8')).hexdigest()
     cached_feedback = ai_feedback_cache.find_one({"_id": prompt_hash})
     if cached_feedback:
         try:
@@ -278,16 +274,8 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         except ValidationError:
             ai_feedback_cache.delete_one({"_id": prompt_hash})  # bad entry: regenerate below
 
-    prompt = build_feedback_prompt(resume_text, job_description)
-    with ai_quota(user), ThreadPoolExecutor(3) as pool:
-        # One Gemini review can be 20 points off on a short CV; the median of three stayed within 5 (measured live).
-        runs = [pool.submit(ai_json, prompt, ResumeFeedbackResponse) for _ in range(3)]
-        reviews = [f.result() for f in runs if not f.exception()]
-        if not reviews:
-            runs[0].result()  # all three failed: re-raise the first error
-        # the score the page shows: the job match when a job was given, else the overall score
-        reviews.sort(key=lambda r: r.overall_score if r.match_score is None or not job_description else r.match_score)
-        feedback = reviews[len(reviews) // 2]
+    with ai_quota(user):
+        feedback = ai_json(build_feedback_prompt(resume_text, job_description), ResumeFeedbackResponse)
 
     # Cache only after validation, so a bad response is never served again.
     ai_feedback_cache.replace_one(
