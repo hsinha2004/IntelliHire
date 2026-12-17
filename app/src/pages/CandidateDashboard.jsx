@@ -16,7 +16,8 @@ const CandidateDashboard = () => {
   const [analysis, setAnalysis] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
-  const [recommendations, setRecommendations] = useState([]);
+  const [recs, setRecommendations] = useState(null); // null while loading, so the board never says "no matches" too early
+  const recommendations = recs || [];
   const [activeTab, setActiveTab] = useState("overview");
   const [isDragging, setIsDragging] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
@@ -333,6 +334,7 @@ const CandidateDashboard = () => {
           <tbody>{jobs.length ? jobs.map((job, i) => matchRow(job, `${keyPrefix}${i}`, withDetail)) : (
             <tr className="empty"><td colSpan={4}>
               {loadFailed ? "Couldn't load your matches. Refresh to try again."
+                : recs === null ? "Loading your matches…"
                 : analysis ? "No posted jobs match yet. Openings from job sites are on the Jobs tab."
                 : "No matches yet. They appear here once your resume is in."}
             </td></tr>
@@ -377,7 +379,7 @@ const CandidateDashboard = () => {
                 <div className="cc-figure"><b><Flap value={resumesList.length} /></b><span>Resumes uploaded</span></div>
                 <div className="cc-figure"><b><Flap value={analysis.skills?.length || 0} /></b><span>Skills found</span></div>
                 <div className="cc-figure"><b><Flap value={avgStrength ?? "—"} /></b><span>Average strength</span></div>
-                <div className="cc-figure"><b><Flap value={recommendations.length} /></b><span>Job matches</span></div>
+                <div className="cc-figure"><b><Flap value={recs ? recs.length : "—"} /></b><span>Job matches</span></div>
               </div>
               <section className="cc-panel" aria-labelledby="next-h">
                 <h2 id="next-h">Learn next</h2>
