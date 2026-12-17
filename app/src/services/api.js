@@ -122,8 +122,6 @@ export const resumeAPI = {
 export const jobsAPI = {
   getAll: () => api.get("/jobs/"),
   
-  getById: (jobId) => api.get(`/jobs/${jobId}`),
-  
   create: (data) => api.post("/jobs/", data),
 
   update: (jobId, data) => api.put(`/jobs/${jobId}`, data),

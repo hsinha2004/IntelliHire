@@ -69,8 +69,13 @@ const CandidateDashboard = () => {
   };
 
   useEffect(() => {
+    // results belong to one resume: a new active resume starts over
+    setLiveJobs([]); setHasSearchedLiveJobs(false); setLiveJobsError(null); setJobGaps(null);
+  }, [analysis?.resume_id]);
+
+  useEffect(() => {
     if (activeTab === "jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
-  }, [activeTab, analysis?.resume_id]);
+  }, [activeTab, analysis?.resume_id, hasSearchedLiveJobs]);
 
   useEffect(() => {
     // refetched on each visit: tracking a job or marking a skill learned changes it
@@ -483,7 +488,7 @@ const CandidateDashboard = () => {
               </table>
             </section>
           )}
-          {analysis && <section className="cc-section"><ResumeFeedback resumeId={analysis.resume_id} jobs={recommendations} onTabChange={setActiveTab} /></section>}
+          {analysis && <section className="cc-section"><ResumeFeedback resumeId={analysis.resume_id} jobs={recommendations} /></section>}
         </>
       )}
 

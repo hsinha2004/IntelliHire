@@ -303,7 +303,7 @@ export default function LandingPage() {
 
       <section className="lp-wrap lp-hero">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}>
-          <h1>Hiring, without the guesswork.</h1>
+          <h1>Hiring, with less guesswork.</h1>
           <p className="lead">Upload your resume and see which jobs fit, which skills you are missing, and what to learn next. Recruiters get applicants ranked against each job, with the reasons shown.</p>
           <div className="lp-ctas">
             <Link to="/register" className="btn btn-primary">Create account</Link>

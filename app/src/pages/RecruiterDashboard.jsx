@@ -10,7 +10,9 @@ import { skillName } from "../lib/skills";
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [jobs, setJobs] = useState([]);
+  const [jobList, setJobs] = useState(null); // null while loading, so the board never says "no postings" too early
+  const jobs = jobList || [];
+  const [loadFailed, setLoadFailed] = useState(false);
   const [candidates, setCandidates] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
   const [activeTab, setActiveTab] = useState("jobs");
@@ -62,7 +64,10 @@ const RecruiterDashboard = () => {
     try {
       const response = await jobsAPI.getAll();
       setJobs(response.data);
+      setLoadFailed(false);
+      return response.data;
     } catch (error) {
+      setLoadFailed(true);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load your jobs. Refresh to try again.") });
     }
   };
@@ -142,11 +147,8 @@ const RecruiterDashboard = () => {
       await jobsAPI.update(editingJobId, editJobForm);
       setShowEditJob(false);
       setEditingJobId(null);
-      fetchJobs();
-      if (selectedJob?.job_id === editingJobId) {
-        const updated = await jobsAPI.getById(editingJobId);
-        setSelectedJob(updated.data);
-      }
+      const list = await fetchJobs();
+      if (list && selectedJob?.job_id === editingJobId) setSelectedJob(list.find((j) => j.job_id === editingJobId));
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't save your changes. Check the fields; the description can be up to 20,000 characters.") });
     } finally {
@@ -292,7 +294,7 @@ const RecruiterDashboard = () => {
           <div className="cc-title">
             <div>
               <h1>Job postings</h1>
-              <p>{jobs.length} open · {totalApplicants} applicant{totalApplicants === 1 ? "" : "s"}. Open a posting to see its applicants ranked.</p>
+              <p>{jobList === null ? "— open · — applicants." : `${jobs.length} open · ${totalApplicants} applicant${totalApplicants === 1 ? "" : "s"}.`} Open a posting to see its applicants ranked.</p>
             </div>
             <div className="cc-actions">
               <button type="button" className="btn btn-primary" onClick={() => setShowCreateJob(true)}><Plus size={16} aria-hidden="true" />Post a job</button>
@@ -310,7 +312,7 @@ const RecruiterDashboard = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {jobs.length === 0 && <tr className="empty"><td colSpan={6}>No postings yet. Press Post a job to add your first role.</td></tr>}
+                  {jobs.length === 0 && <tr className="empty"><td colSpan={6}>{loadFailed ? "Couldn't load your postings. Refresh to try again." : jobList === null ? "Loading your postings…" : "No postings yet. Press Post a job to add your first role."}</td></tr>}
                   {jobs.map((job) => (
                     <tr key={job.job_id} className={selectedJob?.job_id === job.job_id ? "row-open" : undefined}>
                       <td className={`opt ${isToday(job.created_at) ? "amber" : "dim"}`}>

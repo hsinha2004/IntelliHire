@@ -91,25 +91,6 @@ def get_jobs(user: dict = Depends(current_recruiter)):
     ]
 
 
-@router.get("/jobs/{job_id}")
-def get_job(job_id: str, user: dict = Depends(current_user)):
-    """Get job details"""
-    job = jobs_collection.find_one({"_id": oid(job_id)})
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    return {
-        "job_id": str(job["_id"]),
-        "title": job["title"],
-        "company": job["company"],
-        "description": job["description"],
-        "location": job.get("location"),
-        "job_type": job.get("job_type"),
-        "experience_required": job.get("experience_required"),
-        "required_skills": job.get("required_skills", [])
-    }
-
-
 @router.put("/jobs/{job_id}")
 def update_job(job_id: str, job_update: JobUpdate, user: dict = Depends(current_recruiter)):
     """Update an existing job posting"""

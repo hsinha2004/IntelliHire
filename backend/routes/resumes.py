@@ -174,7 +174,7 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
     """Get all resumes for a user"""
     if user_id != user["id"]:
         raise HTTPException(status_code=403, detail="Not allowed")
-    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}))  # skip the big fields
+    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}).sort("created_at", 1))  # skip the big fields; oldest first, so the last is the one the server scores with
     return [
         {
             "resume_id": str(r["_id"]),
