@@ -215,7 +215,8 @@
   .cc-brand { min-height: 52px; }
   .cc-who { margin-left: auto; }
   .cc-who span { display: none; }
-  .cc-tabs { order: 3; flex-basis: 100%; min-height: 44px; border-top: 1px solid var(--cc-line); }
+  .cc-tabs { order: 3; flex-basis: 100%; min-height: 44px; border-top: 1px solid var(--cc-line); gap: 14px; }  /* five tabs fit at 360 px */
+  .cc-tab { letter-spacing: 0.03em; }
   .cc-main { padding: 20px 16px 48px; }
   .cc-title h1 { font-size: var(--fs-xl); }
   .cc-grid-2 { grid-template-columns: 1fr; }
@@ -227,11 +228,14 @@
   .board .acts.wide { display: none; }
   .board .phone-acts { display: flex; flex-wrap: wrap; gap: 8px; }
   .board .phone-acts .bbtn + .bbtn { margin-left: 0; }
-  .board .bbtn, .board .bsel, .cc-seg button { min-height: 36px; }  /* finger-sized */
+  .board .bbtn, .board .bsel, .cc-seg button, .cc .btn-sm, .rf-jobs button { min-height: 36px; }  /* finger-sized */
+  .cc .cc-strength { grid-template-columns: minmax(80px, 38%) 1fr 32px; }  /* the bar keeps room to show its length */
   .board .flap.cells .ch { background: none; border: 0; box-shadow: none; min-width: 0; padding: 0; }
   .board .flap.cells .ch::after { display: none; }
+  .cc-figures { grid-template-columns: 1fr 1fr; }
   .cc-figure { border-left: none; border-top: 1px solid var(--cc-line); }
-  .cc-figure:first-child { border-top: none; }
+  .cc-figure:nth-child(-n+2) { border-top: none; }
+  .cc-figure:nth-child(even) { border-left: 1px solid var(--cc-line); }
   .cc-steps { grid-template-columns: 1fr; }
   .cc-steps li { border-left: none; border-top: 1px solid var(--cc-line); }
   .cc-steps li:first-child { border-top: none; }

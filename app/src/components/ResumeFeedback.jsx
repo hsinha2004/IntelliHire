@@ -150,7 +150,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], onTabChange }) => {
       <div style={{ background: "var(--cc-panel)", border: "1px solid rgba(var(--cc-fg-rgb),0.1)", borderRadius: 10, padding: 24 }}>
 
         {/* Row 2 */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20, position: "relative" }}>
+        <div className="rf-jobs" style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20, position: "relative" }}>
           {renderJobPill("", "General feedback")}
           {visibleJobs.map(job => renderJobPill(job.id || job.job_id, `${job.title} — ${job.company}`))}
           
