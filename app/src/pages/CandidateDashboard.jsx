@@ -34,6 +34,7 @@ const CandidateDashboard = () => {
   const [openRow, setOpenRow] = useState(null);
   const [learnNext, setLearnNext] = useState(null); // same list as the Learn tab, so the button leads where the chips say
   const [apps, setApps] = useState(null); // tracker entries for the overview summary
+  const [loadFailed, setLoadFailed] = useState(false); // so a failed load never reads as "no matches"
   const navigate = useNavigate();
 
   const groupedSkills = useMemo(() => {
@@ -67,7 +68,7 @@ const CandidateDashboard = () => {
   };
 
   useEffect(() => {
-    if (activeTab === "live_jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
+    if (activeTab === "jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
   }, [activeTab, analysis?.resume_id]);
 
   useEffect(() => {
@@ -94,6 +95,7 @@ const CandidateDashboard = () => {
       // The user's resumes; the most recent one is the active one
       const resumesResponse = await resumeAPI.getUserResumes(userData.id);
       const resumes = resumesResponse.data;
+      setLoadFailed(false);
       setResumesList(resumes || []);
       
       if (resumes && resumes.length > 0) {
@@ -113,6 +115,7 @@ const CandidateDashboard = () => {
       }
       return resumes;
     } catch (error) {
+      setLoadFailed(true);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load your dashboard. Check your connection and refresh.") });
     }
   };
@@ -244,12 +247,12 @@ const CandidateDashboard = () => {
 
   // Figures are for the active resume, like everything else on the page.
   const strengthRow = (s) => (
-    <div key={s.name} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 180px) 1fr 40px", gap: 12, alignItems: "center", padding: "6px 0" }}>
-      <span style={{ fontWeight: 600, color: "var(--cc-ink)" }}>{skillName(s.name)}</span>
-      <span style={{ height: 8, background: "var(--bg-secondary)", borderRadius: 2, overflow: "hidden" }}>
-        <span className="cc-bar-fill" style={{ display: "block", height: "100%", width: `${s.strength}%`, background: s.strength >= 75 ? "var(--cc-ink)" : s.strength >= 50 ? "var(--cc-steel-dark)" : "var(--cc-steel)" }} />
+    <div key={s.name} className="cc-strength">
+      <span className="nm">{skillName(s.name)}</span>
+      <span className="track">
+        <span className={`cc-bar-fill ${s.strength >= 75 ? "hi" : s.strength >= 50 ? "mid" : ""}`} style={{ width: `${s.strength}%` }} />
       </span>
-      <span style={{ font: "600 17px/1 var(--cc-cond)", color: "var(--cc-ink)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round(s.strength)}</span>
+      <span className="val">{Math.round(s.strength)}</span>
     </div>
   );
   const STAGES = [["saved", "Saved"], ["applied", "Applied"], ["interview", "Interview"], ["offer", "Offer"]];
@@ -268,14 +271,16 @@ const CandidateDashboard = () => {
 
   const tabs = [
     { id: "overview", label: "Overview" },
-    { id: "upload", label: "Resume" },
+    { id: "jobs", label: "Jobs", disabled: !analysis, why: "Upload a resume first" },
     { id: "skills", label: "Skills", disabled: !analysis, why: "Upload a resume first" },
-    { id: "jobs", label: "Job matches", disabled: recommendations.length === 0, why: "No matches yet" },
-    { id: "live_jobs", label: "Live jobs", disabled: !analysis, why: "Upload a resume first" },
+    { id: "upload", label: "Resume" },
     { id: "tracker", label: "Tracker" },
-    { id: "learn", label: "Learn" },
-    { id: "ai_feedback", label: "AI feedback" },
   ];
+  const openPlan = () => {
+    setActiveTab("skills");
+    // the tab swaps after a 0.2 s fade, so the plan exists only a moment later
+    setTimeout(() => document.getElementById("plan")?.scrollIntoView({ behavior: "smooth", block: "start" }), 450);
+  };
 
   // one row of the job-matches board, used on Overview and Job matches
   const matchRow = (job, key, withDetail) => {
@@ -325,7 +330,13 @@ const CandidateDashboard = () => {
         <table className="board">
           <caption>{caption}</caption>
           <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">Gaps</th><th scope="col">Status</th></tr></thead>
-          <tbody>{jobs.map((job, i) => matchRow(job, `${keyPrefix}${i}`, withDetail))}</tbody>
+          <tbody>{jobs.length ? jobs.map((job, i) => matchRow(job, `${keyPrefix}${i}`, withDetail)) : (
+            <tr className="empty"><td colSpan={4}>
+              {loadFailed ? "Couldn't load your matches. Refresh to try again."
+                : analysis ? "No posted jobs match yet. Openings from job sites are on the Jobs tab."
+                : "No matches yet. They appear here once your resume is in."}
+            </td></tr>
+          )}</tbody>
         </table>
       </div>
     </div>
@@ -338,32 +349,20 @@ const CandidateDashboard = () => {
           <div className="cc-title">
             <div>
               <h1>{firstName ? `Hello, ${firstName}` : "Your board"}</h1>
-              <p>{analysis ? `Matching on ${analysis.filename || "your latest resume"} · ${analysis.skills?.length || 0} skills found` : "Upload your resume to fill your board."}</p>
+              <p>{analysis ? `Matching on ${analysis.filename || "your latest resume"} · ${analysis.skills?.length || 0} skills found` : loadFailed ? "Couldn't reach IntelliHire. Refresh to try again." : "Upload your resume to fill your board."}</p>
             </div>
             <div className="cc-actions">
               <button type="button" className="btn btn-primary" onClick={() => setActiveTab("upload")}><Upload size={16} aria-hidden="true" />{analysis ? "Upload new version" : "Upload resume"}</button>
             </div>
           </div>
 
-          {recommendations.length > 0 ? (
-            <>
-              {matchBoard(recommendations.slice(0, 6), "ov", false, "Best matches")}
-              {recommendations.length > 6 && (
-                <p style={{ margin: "10px 2px 0" }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab("jobs")}>All {recommendations.length} matches <ChevronRight size={14} aria-hidden="true" /></button></p>
-              )}
-            </>
-          ) : (
-            <div className="board-frame"><div className="board-scroll">
-              <table className="board">
-                <caption>Best matches</caption>
-                <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col">Status</th></tr></thead>
-                <tbody><tr className="empty"><td colSpan={3}>{analysis ? "No posted jobs match yet. Try Live jobs for openings from job boards." : "No departures yet. Your matches appear here once your resume is in."}</td></tr></tbody>
-              </table>
-            </div></div>
+          {matchBoard(recommendations.slice(0, 6), "ov", false, "Best matches")}
+          {recommendations.length > 6 && (
+            <p className="cc-more"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab("jobs")}>All {recommendations.length} matches <ChevronRight size={14} aria-hidden="true" /></button></p>
           )}
 
-          {!analysis && (
-            <section className="cc-panel cc-section" style={{ padding: 0 }} aria-label="Getting started">
+          {!analysis && !loadFailed && (
+            <section className="cc-panel cc-section cc-bare" aria-label="Getting started">
               <ol className="cc-steps">
                 <li className="now"><b>Upload your resume</b>PDF, scanned or digital.</li>
                 <li><b>See your skills</b>What we found and how strong each one reads.</li>
@@ -374,7 +373,7 @@ const CandidateDashboard = () => {
 
           {analysis && (
             <div className="cc-grid-2 cc-section">
-              <div className="cc-figures" style={{ alignSelf: "start" }}>
+              <div className="cc-figures cc-top-align">
                 <div className="cc-figure"><b><Flap value={resumesList.length} /></b><span>Resumes uploaded</span></div>
                 <div className="cc-figure"><b><Flap value={analysis.skills?.length || 0} /></b><span>Skills found</span></div>
                 <div className="cc-figure"><b><Flap value={avgStrength ?? "—"} /></b><span>Average strength</span></div>
@@ -384,13 +383,13 @@ const CandidateDashboard = () => {
                 <h2 id="next-h">Learn next</h2>
                 {nextSkills.length ? (
                   <>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <div className="cc-chips">
                       {nextSkills.map((s) => <span key={s} className="ltag need">{skillName(s)}</span>)}
                     </div>
-                    {learnNext.source === "resume" && <p className="cc-muted" style={{ margin: "10px 0 0", fontSize: 13 }}>A guess from your CV. Track jobs to see what they really ask for.</p>}
-                    <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("learn")}>Open learning plan</button>
+                    {learnNext.source === "resume" && <p className="cc-note">A guess from your CV. Track jobs to see what they really ask for.</p>}
+                    <button type="button" className="btn btn-secondary btn-sm cc-after" onClick={openPlan}>Open learning plan</button>
                   </>
-                ) : <p className="cc-muted" style={{ margin: 0 }}>{learnNext === "error" ? "Couldn't load this. Refresh to try again." : learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
+                ) : <p className="cc-muted cc-flush">{learnNext === "error" ? "Couldn't load this. Refresh to try again." : learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
               </section>
             </div>
           )}
@@ -399,10 +398,10 @@ const CandidateDashboard = () => {
             <div className="cc-grid-2 cc-section">
               <section className="cc-panel" aria-labelledby="apps-h">
                 <h2 id="apps-h">Your applications</h2>
-                {!apps || apps === "error" ? <p className="cc-muted" style={{ margin: 0 }}>{apps ? "Couldn't load this. Refresh to try again." : "Loading…"}</p> : apps.length === 0 ? (
+                {!apps || apps === "error" ? <p className="cc-muted cc-flush">{apps ? "Couldn't load this. Refresh to try again." : "Loading…"}</p> : apps.length === 0 ? (
                   <>
-                    <p className="cc-muted" style={{ margin: 0 }}>Nothing tracked yet. Save jobs from Live jobs to follow them here.</p>
-                    <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("live_jobs")}>Find live jobs</button>
+                    <p className="cc-muted cc-flush">Nothing tracked yet. Save openings from the Jobs tab to follow them here.</p>
+                    <button type="button" className="btn btn-secondary btn-sm cc-after" onClick={() => setActiveTab("jobs")}>Find jobs</button>
                   </>
                 ) : (
                   <>
@@ -426,7 +425,7 @@ const CandidateDashboard = () => {
               <section className="cc-panel" aria-labelledby="top-h">
                 <h2 id="top-h">Strongest skills</h2>
                 {skillStrengthData.slice(0, 5).map(strengthRow)}
-                <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 10 }} onClick={() => setActiveTab("skills")}>See all skills</button>
+                <button type="button" className="btn btn-secondary btn-sm cc-after" onClick={() => setActiveTab("skills")}>See all skills</button>
               </section>
             </div>
           )}
@@ -446,33 +445,33 @@ const CandidateDashboard = () => {
               setIsDragging(false);
               if (!isUploading) handleFileUpload({ target: { files: e.dataTransfer.files } });
             }}
-            style={{ display: "block", borderRadius: "var(--radius-xl)", padding: "44px 24px" }}
+            
           >
             <input type="file" id="resume-input" accept=".pdf" onChange={handleFileUpload} className="sr-only" disabled={isUploading} />
             {isUploading ? <RefreshCw size={36} className="animate-spin" aria-hidden="true" /> : <Upload size={36} aria-hidden="true" />}
-            <h2 style={{ fontSize: 20, margin: "12px 0 4px" }}>{isUploading ? "Reading your resume…" : "Drop your PDF here, or choose a file"}</h2>
-            <p className="cc-muted" style={{ margin: 0 }}>PDF up to 10 MB. Scanned resumes are read with OCR, which takes a little longer.</p>
-            <p className="cc-muted" style={{ margin: "6px 0 0", fontSize: 13 }}>AI reviews send your resume text to Google Gemini. See the <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>
+            <h2 className="cc-drop-h">{isUploading ? "Reading your resume…" : "Drop your PDF here, or choose a file"}</h2>
+            <p className="cc-muted cc-flush">PDF up to 10 MB. Scanned resumes are read with OCR, which takes a little longer.</p>
+            <p className="cc-note">AI reviews send your resume text to Google Gemini. See the <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>
           </label>
 
-          {uploadError && <div className="ltag need" role="alert" style={{ marginTop: 14, padding: "10px 14px" }}><AlertCircle size={16} aria-hidden="true" />{uploadError}</div>}
-          {analysis && !uploadError && <p className="cc-muted" style={{ marginTop: 14 }}><CheckCircle2 size={15} aria-hidden="true" style={{ verticalAlign: "-2px", color: "var(--cc-green-ink)" }} /> Active resume: {analysis.filename || "latest upload"}, {analysis.skills?.length || 0} skills found.</p>}
+          {uploadError && <div className="ltag need cc-alert" role="alert"><AlertCircle size={16} aria-hidden="true" />{uploadError}</div>}
+          {analysis && !uploadError && <p className="cc-muted cc-after"><CheckCircle2 size={16} aria-hidden="true" className="cc-ok" /> Active resume: {analysis.filename || "latest upload"}, {analysis.skills?.length || 0} skills found.</p>}
 
           {resumesList.length > 0 && (
-            <section className="cc-panel cc-section" aria-labelledby="prev-h" style={{ padding: 0 }}>
-              <h2 id="prev-h" style={{ padding: "18px 22px 6px", margin: 0 }}>Your uploads</h2>
-              <table className="cc-uploads" style={{ width: "100%", borderCollapse: "collapse", fontSize: 14.5 }}>
-                <thead><tr style={{ textAlign: "left", color: "var(--cc-muted)", fontSize: 13 }}><th style={{ padding: "8px 22px" }}>File</th><th className="opt">Uploaded</th><th>Skills</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <section className="cc-panel cc-section cc-bare" aria-labelledby="prev-h">
+              <h2 id="prev-h" className="cc-bare-h">Your uploads</h2>
+              <table className="cc-uploads">
+                <thead><tr><th>File</th><th className="opt">Uploaded</th><th>Skills</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {[...resumesList].reverse().map((r) => (
-                    <tr key={r.resume_id} style={{ borderTop: "1px solid var(--cc-line)" }}>
-                      <td style={{ padding: "12px 22px", fontWeight: 600, color: "var(--cc-ink)", overflowWrap: "anywhere" }}>
-                        {r.filename}{analysis?.resume_id === r.resume_id && <span className="ltag" style={{ marginLeft: 8, fontSize: 12, padding: "2px 7px" }}>Active</span>}
+                    <tr key={r.resume_id}>
+                      <td className="file">
+                        {r.filename}{analysis?.resume_id === r.resume_id && <span className="ltag cc-pill">Active</span>}
                       </td>
                       <td className="opt cc-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : "—"}</td>
-                      <td style={{ fontVariantNumeric: "tabular-nums" }}>{Object.keys(r.skill_strength || {}).length}</td>
-                      <td style={{ textAlign: "right", paddingRight: 14 }}>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteResume(r.resume_id)} disabled={isDeleting === r.resume_id} aria-label={`Delete ${r.filename}`} style={{ color: "var(--cc-red)" }}>
+                      <td className="n">{Object.keys(r.skill_strength || {}).length}</td>
+                      <td className="act">
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteResume(r.resume_id)} disabled={isDeleting === r.resume_id} aria-label={`Delete ${r.filename}`}>
                           {isDeleting === r.resume_id ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
                         </button>
                       </td>
@@ -482,6 +481,7 @@ const CandidateDashboard = () => {
               </table>
             </section>
           )}
+          {analysis && <section className="cc-section"><ResumeFeedback resumeId={analysis.resume_id} jobs={recommendations} onTabChange={setActiveTab} /></section>}
         </>
       )}
 
@@ -491,69 +491,61 @@ const CandidateDashboard = () => {
           <div className="cc-grid-2">
             <section className="cc-panel" aria-labelledby="str-h">
               <h2 id="str-h">Strength</h2>
-              <p className="cc-muted" style={{ margin: "-6px 0 14px", fontSize: 14 }}>How much evidence your resume gives for each skill, out of 100.</p>
+              <p className="cc-sub">How much evidence your resume gives for each skill, out of 100.</p>
               {skillStrengthData.slice(0, 12).map(strengthRow)}
             </section>
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div className="cc-stack">
               <section className="cc-panel" aria-labelledby="gap-h">
                 <h2 id="gap-h">Gaps against a job</h2>
-                <label htmlFor="target-jd" className="cc-muted" style={{ display: "block", fontSize: 14, marginBottom: 8 }}>Paste a job description to see which of its skills you're missing.</label>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <input id="target-jd" type="text" className="form-input" placeholder="Paste the job description…" value={targetJobDescription}
-                    onChange={(e) => setTargetJobDescription(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleAnalyzeJobGaps(); }}
-                    style={{ flex: "1 1 200px", width: "auto", padding: "9px 12px" }} />
+                <label htmlFor="target-jd" className="cc-sub">Paste a job description to see which of its skills you're missing.</label>
+                <div className="cc-chips">
+                  <input id="target-jd" type="text" className="form-input cc-grow" placeholder="Paste the job description…" value={targetJobDescription}
+                    onChange={(e) => setTargetJobDescription(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleAnalyzeJobGaps(); }} />
                   <button type="button" className="btn btn-primary" onClick={handleAnalyzeJobGaps} disabled={isAnalyzingGaps || !targetJobDescription.trim()}>
                     {isAnalyzingGaps ? "Checking…" : "Find gaps"}
                   </button>
                 </div>
                 {jobGaps && (
-                  <div style={{ marginTop: 14 }} aria-live="polite">
-                    <p className="cc-muted" style={{ margin: "0 0 8px", fontSize: 14 }}>
+                  <div className="cc-after" aria-live="polite">
+                    <p className="cc-sub">
                       {jobGaps.length ? `This job asks for ${jobGaps.length} skill${jobGaps.length === 1 ? "" : "s"} your resume doesn't show:` : "Your resume covers every skill this job asks for."}
                     </p>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <div className="cc-chips">
                       {jobGaps.map((g) => <span key={g} className="ltag need">{skillName(g)}</span>)}
                     </div>
                   </div>
                 )}
-              </section>
-              <section className="cc-panel" aria-labelledby="next-skills-h">
-                <h2 id="next-skills-h">What to learn next</h2>
-                <p className="cc-muted" style={{ margin: "-6px 0 12px", fontSize: 14 }}>Study plans for the skills your target jobs want, and a switch to count one in your scores once you've learned it.</p>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveTab("learn")}>Open learning plan <ChevronRight size={14} aria-hidden="true" /></button>
               </section>
             </div>
           </div>
           <section className="cc-panel cc-section" aria-labelledby="found-h">
             <h2 id="found-h">Found in your resume</h2>
             {Object.entries(groupedSkills).map(([category, skills]) => (
-              <div key={category} style={{ marginBottom: 14 }}>
-                <h3 style={{ font: "600 13px/1 var(--cc-cond)", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--cc-muted)", margin: "0 0 8px" }}>{category}</h3>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <div key={category} className="cc-group">
+                <h3>{category}</h3>
+                <div className="cc-chips">
                   {skills.map((skill) => (
-                    <span key={skill} className="ltag">{skillName(skill)}<span style={{ font: "600 14px/1 var(--cc-cond)", color: "var(--cc-muted)", marginLeft: 4 }}>{analysis.skill_strength?.[skill] != null ? Math.round(analysis.skill_strength[skill]) : "—"}</span></span>
+                    <span key={skill} className="ltag">{skillName(skill)}<span className="cc-tagnum">{analysis.skill_strength?.[skill] != null ? Math.round(analysis.skill_strength[skill]) : "—"}</span></span>
                   ))}
                 </div>
               </div>
             ))}
           </section>
+          <section id="plan" className="cc-section cc-anchor"><LearningPlan onNotice={setNotice} /></section>
         </>
       )}
 
       {activeTab === "jobs" && (
         <>
-          <div className="cc-title"><div><h1>Job matches</h1><p>Jobs posted on IntelliHire, ranked against your resume. Open a row to see the skills behind its score.</p></div></div>
-          {matchBoard(recommendations, "jb", true, `${recommendations.length} matches`)}
-        </>
-      )}
+          <div className="cc-title"><div><h1>Jobs</h1><p>Everything ranked against your resume. Open a row to see the skills behind its score.</p></div></div>
+          <h2 className="cc-h2">Posted on IntelliHire</h2>
+          <p className="cc-sub">Apply here and the recruiter sees your resume and score.</p>
+          {matchBoard(recommendations, "jb", true, `${recommendations.length} posted ${recommendations.length === 1 ? "job" : "jobs"}`)}
 
-      {activeTab === "live_jobs" && (
-        <>
-          <div className="cc-title"><div><h1>Live jobs</h1><p>Openings from public job boards, searched with your strongest skills and ranked against your resume. Jobs that barely match are left out.</p></div></div>
-          {!analysis ? (
-            <div className="cc-panel cc-empty"><h3>Upload your resume first</h3><p style={{ margin: 0 }}>Live jobs are ranked against it.</p></div>
-          ) : (
-            <>
+          {analysis && (
+            <section className="cc-section" aria-labelledby="live-h">
+              <h2 id="live-h" className="cc-h2">From job sites</h2>
+              <p className="cc-sub">Openings from public job boards, searched with your strongest skills. Apply opens their site; weak matches are left out.</p>
               <div className="cc-toolbar">
                 <label className="cc-field" htmlFor="live-jobs-market">Job market
                   <select id="live-jobs-market" value={liveJobsLocation} onChange={(e) => setLiveJobsLocation(e.target.value)}>
@@ -564,7 +556,7 @@ const CandidateDashboard = () => {
                     <option value="ca">Canada</option>
                   </select>
                 </label>
-                <button type="button" className="btn btn-primary" onClick={() => fetchLiveJobs(hasSearchedLiveJobs)} disabled={isFetchingLiveJobs} style={{ minHeight: 38, padding: "0 16px" }}>
+                <button type="button" className="btn btn-primary" onClick={() => fetchLiveJobs(hasSearchedLiveJobs)} disabled={isFetchingLiveJobs}>
                   {isFetchingLiveJobs ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Globe size={16} aria-hidden="true" />}
                   {isFetchingLiveJobs ? "Searching…" : hasSearchedLiveJobs ? "Search again" : "Find live jobs"}
                 </button>
@@ -595,7 +587,7 @@ const CandidateDashboard = () => {
                                   <span className="main">{job.title}</span><span className="sub">{job.company}</span>
                                 </button>
                               </td>
-                              <td className="opt wrap dim" style={{ maxWidth: 220 }}>{job.location || "Remote"}</td>
+                              <td className="opt wrap dim loc">{job.location || "Remote"}</td>
                               <td className="opt dim">{job.source}</td>
                               <td className="acts">
                                 {tracked[job.url]
@@ -606,7 +598,7 @@ const CandidateDashboard = () => {
                             </tr>
                             {open && (
                               <tr className="detail"><td colSpan={5}>
-                                {job.salary && <p><b style={{ color: "var(--cc-letter)" }}>{job.salary}</b></p>}
+                                {job.salary && <p><b className="sal">{job.salary}</b></p>}
                                 {job.description && <p>{job.description.length > 420 ? `${job.description.slice(0, 420)}…` : job.description}</p>}
                                 {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
                               </td></tr>
@@ -618,14 +610,12 @@ const CandidateDashboard = () => {
                   </table>
                 </div>
               </div>
-            </>
+            </section>
           )}
         </>
       )}
 
       {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} />}
-      {activeTab === "learn" && <LearningPlan onNotice={setNotice} />}
-      {activeTab === "ai_feedback" && <ResumeFeedback resumeId={analysis?.resume_id} jobs={recommendations || []} onTabChange={setActiveTab} />}
 
       <Notice notice={notice} onClose={() => setNotice(null)} />
     </DashShell>
