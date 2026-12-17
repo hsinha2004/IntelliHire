@@ -42,7 +42,7 @@ const CandidateDashboard = () => {
     return Object.fromEntries(Object.entries(groups).filter(([, skills]) => skills.length > 0));
   }, [analysis?.skills]);
 
-  const fetchLiveJobs = async () => {
+  const fetchLiveJobs = async (refresh = false) => {
     if (!analysis?.resume_id) return;
     
     setIsFetchingLiveJobs(true);
@@ -50,7 +50,7 @@ const CandidateDashboard = () => {
     setHasSearchedLiveJobs(true);
     
     try {
-      const response = await getLiveJobs(analysis.resume_id, liveJobsLocation, 30);
+      const response = await getLiveJobs(analysis.resume_id, liveJobsLocation, 30, refresh);
       setLiveJobs(response.data.jobs || []);
       setLiveJobsCached(response.data.cached || false);
       setLiveJobsSources(response.data.sources_used || []);
@@ -73,8 +73,8 @@ const CandidateDashboard = () => {
   useEffect(() => {
     // refetched on each visit: tracking a job or marking a skill learned changes it
     if (activeTab !== "overview" || !analysis?.resume_id) return;
-    learningAPI.get().then((res) => setLearnNext(res.data), () => {});
-    applicationsAPI.list().then((res) => setApps(res.data), () => {});
+    learningAPI.get().then((res) => setLearnNext(res.data), () => setLearnNext("error"));
+    applicationsAPI.list().then((res) => setApps(res.data), () => setApps("error"));
   }, [activeTab, analysis?.resume_id]);
 
   useEffect(() => {
@@ -390,7 +390,7 @@ const CandidateDashboard = () => {
                     {learnNext.source === "resume" && <p className="cc-muted" style={{ margin: "10px 0 0", fontSize: 13 }}>A guess from your CV. Track jobs to see what they really ask for.</p>}
                     <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("learn")}>Open learning plan</button>
                   </>
-                ) : <p className="cc-muted" style={{ margin: 0 }}>{learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
+                ) : <p className="cc-muted" style={{ margin: 0 }}>{learnNext === "error" ? "Couldn't load this. Refresh to try again." : learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
               </section>
             </div>
           )}
@@ -399,7 +399,7 @@ const CandidateDashboard = () => {
             <div className="cc-grid-2 cc-section">
               <section className="cc-panel" aria-labelledby="apps-h">
                 <h2 id="apps-h">Your applications</h2>
-                {!apps ? <p className="cc-muted" style={{ margin: 0 }}>Loading…</p> : apps.length === 0 ? (
+                {!apps || apps === "error" ? <p className="cc-muted" style={{ margin: 0 }}>{apps ? "Couldn't load this. Refresh to try again." : "Loading…"}</p> : apps.length === 0 ? (
                   <>
                     <p className="cc-muted" style={{ margin: 0 }}>Nothing tracked yet. Save jobs from Live jobs to follow them here.</p>
                     <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={() => setActiveTab("live_jobs")}>Find live jobs</button>
@@ -563,7 +563,7 @@ const CandidateDashboard = () => {
                     <option value="ca">Canada</option>
                   </select>
                 </label>
-                <button type="button" className="btn btn-primary" onClick={fetchLiveJobs} disabled={isFetchingLiveJobs} style={{ minHeight: 38, padding: "0 16px" }}>
+                <button type="button" className="btn btn-primary" onClick={() => fetchLiveJobs(hasSearchedLiveJobs)} disabled={isFetchingLiveJobs} style={{ minHeight: 38, padding: "0 16px" }}>
                   {isFetchingLiveJobs ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Globe size={16} aria-hidden="true" />}
                   {isFetchingLiveJobs ? "Searching…" : hasSearchedLiveJobs ? "Search again" : "Find live jobs"}
                 </button>

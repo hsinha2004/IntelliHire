@@ -33,7 +33,7 @@ def is_fresher_role(title: str) -> bool:
 COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
              "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
-CACHE_VERSION = 4  # bump when the search changes, so saved results from the old search are not shown
+CACHE_VERSION = 4  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi) -> str:
     return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")
@@ -117,10 +117,10 @@ def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
-async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, user: dict = Depends(current_user)):
+async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, refresh: bool = False, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
     cache = resume.get("live_job_cache")
-    if cache and cache.get("location") == location and cache.get("v") == CACHE_VERSION and "cached_at" in cache:
+    if not refresh and cache and cache.get("location") == location and cache.get("v") == CACHE_VERSION and "cached_at" in cache:
         if (datetime.utcnow() - cache["cached_at"]).total_seconds() < 7200:
             jobs = cache.get("jobs", [])
             return {

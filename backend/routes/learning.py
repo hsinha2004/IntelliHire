@@ -7,7 +7,7 @@ from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, db, ai_json, latest_resume, oid,
+from core import (ai_quota, applications_collection, current_user, db, ai_json, latest_resume, oid, resumes_collection,
                   users_collection)
 from nlp import DOMAIN_SKILLS
 from routes.applications import rescore_all
@@ -108,6 +108,8 @@ def set_learned(body: LearnedBody, user: dict = Depends(current_user)):
         raise HTTPException(status_code=400, detail=f"You can mark up to {MAX_LEARNED} skills as learned. Unmark some first.")
     op = "$addToSet" if body.learned else "$pull"
     users_collection.update_one({"_id": oid(user["id"])}, {op: {"learned_skills": skill}})
+    # saved live jobs were scored without this change; drop only their age so the weekly email keeps the location
+    resumes_collection.update_many({"user_id": user["id"]}, {"$unset": {"live_job_cache.cached_at": ""}})
     learned = set(user.get("learned_skills", []))
     learned = learned | {skill} if body.learned else learned - {skill}
     return {"learned": body.learned, "rescored": rescore_all({**user, "learned_skills": sorted(learned)})}

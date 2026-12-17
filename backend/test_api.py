@@ -536,17 +536,26 @@ def test_google_sign_in(monkeypatch):
     me = api.get("/api/users/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
     assert me == {"name": "New Person", "email": "new.person@test.dev", "role": "candidate", "has_password": False, "google_linked": True}
 
-    register("pw.user@test.dev")  # an existing password account: Google signs into it, role unchanged
+    squatter = register("pw.user@test.dev")  # made by someone else? sign-up never checks the email is theirs
+    time.sleep(1.1)  # tokens carry whole seconds
     claims.update(email="pw.user@test.dev", sub="g2")
     r = api.post("/api/auth/google", json={"credential": "x" * 30, "role": "recruiter"})
     assert r.status_code == 200 and r.json()["user"]["email"] == "pw.user@test.dev" and r.json()["user"]["role"] == "candidate"
     assert core.users_collection.count_documents({"email": "pw.user@test.dev"}) == 1
+    owner = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert api.get("/api/users/me", headers=squatter).status_code == 401  # the earlier password's sessions end
+    assert api.post("/api/auth/login", data={"username": "pw.user@test.dev", "password": "secret123"}).status_code == 401
+    assert api.put("/api/users/me/password", headers=owner, json={"new_password": "mine12345"}).status_code == 200
+    assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 200  # linked already: password kept
+    assert api.post("/api/auth/login", data={"username": "pw.user@test.dev", "password": "mine12345"}).status_code == 200
 
     for bad in ({"aud": "other-app"}, {"email_verified": "false"}, {"iss": "evil.example"}):
         claims.clear(); claims.update(good, email="x@test.dev", **bad)
         assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
     claims.clear()  # Google rejects the token itself
     assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
+    monkeypatch.setattr(auth.httpx, "get", lambda url, params, timeout: type("R", (), {"status_code": 503})())
+    assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 502  # Google down: try again
     assert not core.users_collection.find_one({"email": "x@test.dev"})
 
 
@@ -568,12 +577,32 @@ def test_account_rename_password_and_delete(monkeypatch):
     api.post("/api/applications", headers=new, json={"title": "Dev", "company": "Acme", "url": "https://x.dev/acct"})
     uid = api.post("/api/auth/login", data={"username": "acct@test.dev", "password": "newpass99"}).json()["user"]["id"]
     assert api.request("DELETE", "/api/users/me", headers=new, json={"email": "someone@test.dev"}).status_code == 400
-    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": " ACCT@test.dev"}).status_code == 200
+    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": "acct@test.dev"}).status_code == 400  # no password
+    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": "acct@test.dev", "password": "wrong"}).status_code == 400
+    assert api.request("DELETE", "/api/users/me", headers=new, json={"email": " ACCT@test.dev", "password": "newpass99"}).status_code == 200
     assert api.get("/api/users/me", headers=new).status_code == 401
     assert core.resumes_collection.count_documents({"user_id": uid}) == 0
     assert core.applications_collection.count_documents({"user_id": uid}) == 0
 
     rec = register("acct.rec@test.dev", role="recruiter")
     job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "A", "description": "Python developer"}).json()["job_id"]
-    assert api.request("DELETE", "/api/users/me", headers=rec, json={"email": "acct.rec@test.dev"}).status_code == 200
+    assert api.request("DELETE", "/api/users/me", headers=rec, json={"email": "acct.rec@test.dev", "password": "secret123"}).status_code == 200
     assert not core.jobs_collection.find_one({"_id": core.oid(job_id)})
+
+
+def test_live_jobs_refresh_and_learning_skip_saved_results(monkeypatch):
+    calls = []
+    async def fake_fetch(skills, location="in"):
+        calls.append(location)
+        return [{"title": "Python Developer", "company": "A", "description": "Python developer with Docker", "url": "https://a.dev/1", "source": "x"}]
+    monkeypatch.setattr(live_jobs, "fetch_live_jobs", fake_fetch)
+    me = register("refresh@test.dev")
+    rid = upload_resume(me, "Python developer with Docker and AWS")
+    assert "\\" not in core.resumes_collection.find_one({"_id": core.oid(rid)})["file_path"]  # same path on every OS
+    url = f"/api/resumes/{rid}/live-jobs"
+    assert api.get(url, headers=me).json()["cached"] is False
+    assert api.get(url, headers=me).json()["cached"] is True and len(calls) == 1
+    assert api.get(url, headers=me, params={"refresh": True}).json()["cached"] is False and len(calls) == 2  # "Search again"
+    api.put("/api/learning-plan/learned", headers=me, json={"skill": "kubernetes", "learned": True})
+    assert api.get(url, headers=me).json()["cached"] is False and len(calls) == 3  # rescored with the learned skill
+    assert core.resumes_collection.find_one({"_id": core.oid(rid)})["live_job_cache"]["location"] == "in"  # weekly email keeps it

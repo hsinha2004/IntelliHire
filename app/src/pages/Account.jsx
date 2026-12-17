@@ -11,6 +11,7 @@ export default function Account() {
   const [name, setName] = useState("");
   const [pw, setPw] = useState({ current: "", next: "" });
   const [confirmEmail, setConfirmEmail] = useState("");
+  const [deletePw, setDeletePw] = useState("");
   const [busy, setBusy] = useState(null); // which form is saving
   const [notice, setNotice] = useState(null);
 
@@ -55,7 +56,7 @@ export default function Account() {
   const deleteAccount = (e) => {
     e.preventDefault();
     run("delete", async () => {
-      await accountAPI.remove(confirmEmail);
+      await accountAPI.remove(confirmEmail, deletePw || null);
       localStorage.removeItem("token");
       localStorage.removeItem("user");
       navigate("/", { replace: true });
@@ -126,8 +127,17 @@ export default function Account() {
               <label htmlFor="acct-del" className="form-label">Type your email to confirm</label>
               <div className="acct-row">
                 <input id="acct-del" className="form-input" autoComplete="off" value={confirmEmail} onChange={(e) => setConfirmEmail(e.target.value)} />
-                <button className="btn acct-del-btn" disabled={busy === "delete" || confirmEmail.trim().toLowerCase() !== me.email}>Delete account</button>
+                {!me.has_password && <button className="btn acct-del-btn" disabled={busy === "delete" || confirmEmail.trim().toLowerCase() !== me.email}>Delete account</button>}
               </div>
+              {me.has_password && (
+                <>
+                  <label htmlFor="acct-del-pw" className="form-label" style={{ marginTop: 12 }}>Your password</label>
+                  <div className="acct-row">
+                    <input id="acct-del-pw" type="password" autoComplete="current-password" className="form-input" value={deletePw} onChange={(e) => setDeletePw(e.target.value)} />
+                    <button className="btn acct-del-btn" disabled={busy === "delete" || confirmEmail.trim().toLowerCase() !== me.email || !deletePw}>Delete account</button>
+                  </div>
+                </>
+              )}
             </form>
           </section>
         </div>

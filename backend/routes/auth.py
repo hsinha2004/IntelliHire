@@ -140,6 +140,8 @@ def google_login(body: GoogleLogin):
         r = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential}, timeout=10)
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="Could not reach Google, please try again")
+    if r.status_code >= 500:
+        raise HTTPException(status_code=502, detail="Could not reach Google, please try again")
     info = r.json() if r.status_code == 200 else {}
     if (info.get("aud") != client_id or info.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
             or info.get("email_verified") != "true" or not info.get("email")):
@@ -154,7 +156,12 @@ def google_login(body: GoogleLogin):
                                          "role": body.role, "created_at": datetime.utcnow()})
         except DuplicateKeyError:  # signed up twice at the same moment
             pass
-    user = users_collection.find_one_and_update({"email": email}, {"$set": {"google_sub": info["sub"]}}, return_document=True)
+    update = {"$set": {"google_sub": info["sub"]}}
+    if user and user.get("password_hash") and not user.get("google_sub"):
+        # Sign-up never checks email ownership, so someone else may have made this account first and know its
+        # password: on first Google link the password and every session made with it stop working.
+        update = {"$set": {"google_sub": info["sub"], "password_changed_at": int(time.time())}, "$unset": {"password_hash": ""}}
+    user = users_collection.find_one_and_update({"email": email}, update, return_document=True)
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
 
@@ -170,6 +177,7 @@ class PasswordChange(BaseModel):
 
 class DeleteAccount(BaseModel):
     email: str = Field(min_length=3, max_length=254)
+    password: Optional[str] = Field(default=None, max_length=128)
 
 @router.get("/users/me")
 def get_me(user: dict = Depends(current_user)):
@@ -198,6 +206,9 @@ def delete_me(body: DeleteAccount, user: dict = Depends(current_user)):
     """Deletes the account and everything it owns. Typing the email is the confirmation."""
     if clean_email(body.email) != user["email"]:
         raise HTTPException(status_code=400, detail="That is not your account's email")
+    # a stolen session alone must not be enough to wipe an account that has a password
+    if user.get("password_hash") and not verify_password(body.password or "", user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Password is wrong")
     for job in jobs_collection.find({"recruiter_id": user["id"]}, {"_id": 1}):
         remove_job(str(job["_id"]))
     remove_resumes({"user_id": user["id"]})
