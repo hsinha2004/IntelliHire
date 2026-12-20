@@ -62,6 +62,11 @@ UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"
                      "adobe": [f"adobe {p}" for p in ("photoshop", "illustrator", "indesign", "xd", "premiere", "after effects",
                                                       "lightroom", "audition", "animate", "acrobat", "creative suite",
                                                       "creative cloud", "analytics", "experience manager", "aem", "firefly")]}
+# Products named after their maker: a bare "Tableau" is the tool, but "intern at Oracle" or "SAP Labs India" is the employer.
+EMPLOYERS = {"salesforce", "tableau", "hubspot", "oracle", "sap"}
+EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
+EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technologies|hackathon)(?![a-z0-9]))'
+RECHECKED_SKILLS = [*UNAMBIGUOUS_FORMS, *EMPLOYERS]
 
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 
@@ -70,6 +75,8 @@ def skill_pattern(skill: str) -> str:
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
     forms = UNAMBIGUOUS_FORMS.get(skill, [skill])
     body = "|".join(r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', f))) for f in forms)
+    if skill in EMPLOYERS:
+        return EMPLOYER_NOT_BEFORE + r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])' + EMPLOYER_NOT_AFTER
     return r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])'
 
 class NLPPipeline:
@@ -467,9 +474,9 @@ nlp_pipeline = NLPPipeline()
 # shortcut: re-checks old resumes on every start; drop once all deployments have run it.
 # Resumes read before "go"/"r" needed an unambiguous form may list them for "go-to-market" or "R&D".
 try:
-    for r in db["resumes"].find({"skills": {"$in": list(UNAMBIGUOUS_FORMS)}}, {"skills": 1, "extracted_text": 1}):
+    for r in db["resumes"].find({"skills": {"$in": RECHECKED_SKILLS}}, {"skills": 1, "extracted_text": 1}):
         text = nlp_pipeline.preprocess_text(nlp_pipeline.normalize_aliases(r.get("extracted_text") or ""))
-        wrong = [k for k in UNAMBIGUOUS_FORMS if k in r["skills"] and not re.search(skill_pattern(k), text)]
+        wrong = [k for k in RECHECKED_SKILLS if k in r["skills"] and not re.search(skill_pattern(k), text)]
         if wrong:
             db["resumes"].update_one({"_id": r["_id"]}, {"$pull": {"skills": {"$in": wrong}},
                                                          "$unset": {f"skill_strength.{k}": "" for k in wrong}})
