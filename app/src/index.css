@@ -79,10 +79,6 @@
   --transition-normal: 250ms ease-out;
   --transition-slow: 350ms ease-out;
 
-  /* Glassmorphism */
-  --glass-border: rgba(255, 255, 255, 0.5);
-  --glass-bg: rgba(255, 255, 255, 0.3);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.07);
 }
 
 /* ── Reset ── */
@@ -255,21 +251,6 @@ a:hover {
   resize: vertical;
 }
 
-/* ── Layout ── */
-.container {
-  width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 var(--space-xl);
-}
-
-.grid { display: grid; gap: var(--space-lg); }
-.grid-2 { grid-template-columns: repeat(2, 1fr); }
-.flex { display: flex; }
-.text-primary { color: var(--text-primary); }
-.text-secondary { color: var(--text-secondary); }
-.text-muted { color: var(--text-muted); }
-
 /* ── Animations ── */
 @keyframes spin {
   from { transform: rotate(0deg); }
@@ -316,11 +297,9 @@ a:hover {
 }
 
 @media (max-width: 768px) {
-  .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   h1 { font-size: 2rem; }
   h2 { font-size: 1.5rem; }
   h3 { font-size: 1.25rem; }
-  .container { padding: 0 var(--space-md); }
 }
 
 /* ── File Upload ── */

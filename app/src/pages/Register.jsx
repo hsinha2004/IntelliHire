@@ -37,8 +37,8 @@ const Register = () => {
       return;
     }
 
-    if (formData.password.length < 6) {
-      setError("Password must be at least 6 characters");
+    if (formData.password.length < 8) {
+      setError("Password must be at least 8 characters");
       return;
     }
 
@@ -180,7 +180,7 @@ const Register = () => {
                       placeholder="Create password"
                       className="form-input"
                       required
-                      minLength={6}
+                      minLength={8}
                       disabled={isLoading}
                     />
                     <button

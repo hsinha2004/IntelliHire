@@ -3,6 +3,7 @@ Local: `docker run -d -p 27017:27017 mongo:7`, then `python -m pytest` from back
 import asyncio
 import os
 import time
+from datetime import datetime, timedelta
 
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:27017/?serverSelectionTimeoutMS=1500")
 os.environ["MONGO_DB"] = "intellihire_test"
@@ -232,7 +233,13 @@ def test_recruiter_and_candidate_see_the_same_score():
 def test_unapproved_recruiters_cannot_reach_candidates():
     cand, rec = register("u@test.dev"), register("ru@test.dev", "recruiter", approved=False)
     resume_id = upload_resume(cand, "Python developer.")
-    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "Fake", "description": "Python developer"}).json()["job_id"]
+    post = lambda: api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "Fake", "description": "Python developer"})
+    assert post().status_code == 403  # a fresh sign-up can neither post nor fill the disk with CVs
+    assert api.post("/api/jobs/000000000000000000000000/upload-candidates", headers=rec,
+                    files={"files": ("cv.pdf", b"%PDF", "application/pdf")}).status_code == 403
+    core.users_collection.update_one({"email": "ru@test.dev"}, {"$set": {"approved": True}})
+    job_id = post().json()["job_id"]
+    core.users_collection.update_one({"email": "ru@test.dev"}, {"$set": {"approved": False}})  # approval withdrawn
     assert api.get("/api/jobs/", headers=rec).json()[0]["live"] is False
 
     listed = lambda: [j["job_id"] for j in api.get(f"/api/resumes/{resume_id}/recommendations", headers=cand).json()["recommendations"]]
@@ -545,6 +552,9 @@ def test_google_sign_in(monkeypatch):
     owner = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert api.get("/api/users/me", headers=squatter).status_code == 401  # the earlier password's sessions end
     assert api.post("/api/auth/login", data={"username": "pw.user@test.dev", "password": "secret123"}).status_code == 401
+    monkeypatch.setattr(auth, "FRESH_SIGN_IN_SECONDS", -1)  # as if this Google session were 10 minutes old
+    assert api.put("/api/users/me/password", headers=owner, json={"new_password": "mine12345"}).status_code == 403
+    monkeypatch.setattr(auth, "FRESH_SIGN_IN_SECONDS", 600)
     assert api.put("/api/users/me/password", headers=owner, json={"new_password": "mine12345"}).status_code == 200
     assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 200  # linked already: password kept
     assert api.post("/api/auth/login", data={"username": "pw.user@test.dev", "password": "mine12345"}).status_code == 200
@@ -602,7 +612,32 @@ def test_live_jobs_refresh_and_learning_skip_saved_results(monkeypatch):
     url = f"/api/resumes/{rid}/live-jobs"
     assert api.get(url, headers=me).json()["cached"] is False
     assert api.get(url, headers=me).json()["cached"] is True and len(calls) == 1
+    assert api.get(url, headers=me, params={"refresh": True}).json()["cached"] is True and len(calls) == 1  # cool-down
+    core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$set": {"live_job_cache.cached_at": datetime.utcnow() - timedelta(minutes=11)}})
     assert api.get(url, headers=me, params={"refresh": True}).json()["cached"] is False and len(calls) == 2  # "Search again"
     api.put("/api/learning-plan/learned", headers=me, json={"skill": "kubernetes", "learned": True})
     assert api.get(url, headers=me).json()["cached"] is False and len(calls) == 3  # rescored with the learned skill
     assert core.resumes_collection.find_one({"_id": core.oid(rid)})["live_job_cache"]["location"] == "in"  # weekly email keeps it
+
+
+def test_sign_up_rules_and_sign_out_everywhere():
+    bad = lambda **kw: api.post("/api/auth/register", json={"email": "rules@test.dev", "name": "T", "password": "secret123", "role": "candidate", **kw})
+    assert bad(email="not-an-email").status_code == 422
+    assert bad(password="short12").status_code == 422  # 7 characters
+    me = register("rules@test.dev")
+    assert api.get("/api/users/me", headers={"Authorization": "Bearer \u00e9.1.x".encode("latin-1")}).status_code == 401  # not a 500
+    assert api.post("/api/users/me/sign-out-everywhere", headers=me).status_code == 200
+    assert api.get("/api/users/me", headers=me).status_code == 401
+    time.sleep(1.1)  # tokens carry whole seconds
+    assert api.post("/api/auth/login", data={"username": "rules@test.dev", "password": "secret123"}).status_code == 200
+
+
+def test_ai_cap_per_network(monkeypatch):
+    plan = learning.SkillPlan(why="w", steps=["a", "b"], resources=[{"title": "t", "kind": "docs"}], project={"title": "p", "description": "d"})
+    monkeypatch.setattr(learning, "ai_json", lambda *a, **k: plan)
+    monkeypatch.setattr(core, "AI_IP_DAILY_LIMIT", 1)
+    a, b = register("ip.a@test.dev"), register("ip.b@test.dev")
+    ask = lambda who, skill, ip: api.post("/api/learning-plan/plan", headers={**who, "X-Real-IP": ip}, json={"skill": skill})
+    assert ask(a, "ip-skill-1", "10.0.0.1").status_code == 200
+    assert ask(b, "ip-skill-2", "10.0.0.1").status_code == 429  # a second account on the same network
+    assert ask(b, "ip-skill-2", "10.0.0.2").status_code == 200

@@ -53,6 +53,13 @@ export default function Account() {
     }, me.has_password ? "Password changed. Other devices are signed out." : "Password set. You can now sign in with it too.");
   };
 
+  const signOutEverywhere = () => run("everywhere", async () => {
+    await accountAPI.signOutEverywhere(); // this session ends too
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    navigate("/login", { replace: true });
+  });
+
   const deleteAccount = (e) => {
     e.preventDefault();
     run("delete", async () => {
@@ -94,7 +101,7 @@ export default function Account() {
               )}
               <div>
                 <label htmlFor="acct-new" className="form-label">New password</label>
-                <input id="acct-new" type="password" autoComplete="new-password" className="form-input" required minLength={6} maxLength={128}
+                <input id="acct-new" type="password" autoComplete="new-password" className="form-input" required minLength={8} maxLength={128}
                   value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
               </div>
               <div><button className="btn btn-primary" disabled={busy === "password"}>{me.has_password ? "Change password" : "Set password"}</button></div>
@@ -107,6 +114,8 @@ export default function Account() {
             <p className="acct-note" style={{ margin: 0 }}>Email and password: <b>{me.has_password ? "on" : "not set"}</b></p>
             <p className="acct-note" style={{ margin: "6px 0 0" }}>Google: <b>{me.google_linked ? "linked" : "not linked"}</b>
               {!me.google_linked && <span className="cc-muted">. Sign in once with Google using {me.email} to link it.</span>}</p>
+            <p className="acct-note">Lost a device or used a shared computer? End every session, including this one.</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={signOutEverywhere} disabled={busy === "everywhere"}>Sign out everywhere</button>
           </section>
 
           {me.role === "candidate" && (

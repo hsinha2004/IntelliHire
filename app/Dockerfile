@@ -1,6 +1,6 @@
 # Build stage
 # Official images from the AWS public mirror: Docker Hub refuses anonymous pulls at times, which broke CI.
-FROM public.ecr.aws/docker/library/node:20-alpine AS builder
+FROM public.ecr.aws/docker/library/node:22-alpine AS builder
 
 WORKDIR /app
 COPY package*.json ./

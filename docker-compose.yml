@@ -1,3 +1,8 @@
+# Docker keeps every log line (with visitors' IPs) forever unless capped: at most 3 x 10 MB per service.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   backend:
     build:
@@ -20,6 +25,7 @@ services:
     volumes:
       - uploads:/app/uploads  # resume PDFs must survive rebuilds
     restart: always
+    logging: *logging
 
   # Local database, off by default (production uses MONGO_URI). Start it with: docker compose --profile local-db up
   mongodb:
@@ -43,6 +49,7 @@ services:
     depends_on:
       - backend
     restart: always
+    logging: *logging
 
 volumes:
   mongo_data:

@@ -33,6 +33,7 @@ def is_fresher_role(title: str) -> bool:
 COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
              "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
+REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
 CACHE_VERSION = 4  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi) -> str:
@@ -120,8 +121,10 @@ def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
 async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, refresh: bool = False, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
     cache = resume.get("live_job_cache")
-    if not refresh and cache and cache.get("location") == location and cache.get("v") == CACHE_VERSION and "cached_at" in cache:
-        if (datetime.utcnow() - cache["cached_at"]).total_seconds() < 7200:
+    if cache and cache.get("location") == location and cache.get("v") == CACHE_VERSION and "cached_at" in cache:
+        age = (datetime.utcnow() - cache["cached_at"]).total_seconds()
+        # each search makes up to 9 calls to the job boards; "Search again" within minutes would only get us blocked
+        if age < (REFRESH_COOLDOWN if refresh else 7200):
             jobs = cache.get("jobs", [])
             return {
                 "resume_id": resume_id,

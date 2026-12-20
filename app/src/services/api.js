@@ -60,6 +60,7 @@ export const accountAPI = {
   rename: (name) => api.patch("/users/me", { name }),
   changePassword: (current_password, new_password) => api.put("/users/me/password", { current_password, new_password }),
   remove: (email, password) => api.delete("/users/me", { data: { email, password } }),
+  signOutEverywhere: () => api.post("/users/me/sign-out-everywhere"),
 };
 
 // Application tracker API

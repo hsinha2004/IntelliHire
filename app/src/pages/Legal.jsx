@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 // Plain-English Terms and Privacy Policy (IT Act 2000 §43A, SPDI Rules 2011, Intermediary Rules 2021, DPDP Act 2023).
-const UPDATED = "17 December 2026";
+const UPDATED = "20 December 2026";
 const OFFICER = "Harsh Sinha";
 const OFFICER_EMAIL = "harshsinha2911@gmail.com";
 
@@ -18,17 +18,19 @@ const privacy = (
     <ul>
       <li><b>Account:</b> your name, email and role. Your password is stored only as a salted hash, never as text. If you use Google sign-in we keep your Google account ID, not your Google password.</li>
       <li><b>Resumes:</b> the PDFs you upload, the text read from them, and the skills found in that text.</li>
-      <li><b>Your activity:</b> jobs you track and their stages, applications you send to posted jobs, skills you mark as learned, your weekly-email choice, and how many AI reviews you used today.</li>
+      <li><b>Your activity:</b> jobs you track and their stages, applications you send to posted jobs, skills you mark as learned, your weekly-email choice, and how many AI requests you and your network (IP address) made today. These counters are deleted after 2 days.</li>
       <li><b>Recruiters:</b> the job postings you create and your decisions on applicants.</li>
+      <li><b>CVs added by recruiters:</b> a recruiter can add CVs of people who applied to them elsewhere, after confirming those people agreed. We keep these CVs, their text and skills until the recruiter removes the job. If your CV was added this way and you want it removed, write to the Grievance Officer below.</li>
       <li><b>Server logs:</b> IP address, time and page requested, kept for security and debugging.</li>
     </ul>
 
     <h2>Why we use it</h2>
-    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, and send the weekly job email if you turned it on. We do not sell your data, show ads, or use it to train AI models.</p>
+    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, and send the weekly job email if you turned it on. We do not sell your data or show ads. We do not train AI models on it ourselves; see Google Gemini below for what Google may do.</p>
 
     <h2>Who else receives it</h2>
     <ul>
-      <li><b>Google Gemini</b> receives your resume text when you ask for an AI review or learning plan.</li>
+      <li><b>Google Gemini</b> receives your resume text and the job's text when you ask for an AI review, a tailored resume or a mock interview (with your answers), and only a skill name when you ask for a study plan. IntelliHire uses Gemini's free tier, under which Google may use what it receives to improve its products, and people at Google may read it. If you do not want that, do not use the AI features; matching and everything else work without them.</li>
+      <li><b>Google Fonts</b> sends the site's fonts, so Google sees your IP address when a page loads.</li>
       <li><b>Google</b> receives your sign-in request if you choose "Continue with Google".</li>
       <li><b>Job sources</b> (Himalayas, Jobicy, Adzuna) receive only skill keywords and a location to search for jobs, never your name, email or resume.</li>
       <li><b>Recruiters</b> on IntelliHire see your resume, skills and match score only for jobs you apply to.</li>
@@ -93,11 +95,12 @@ const terms = (
       <li>Never ask candidates for money, fees or deposits.</li>
       <li>No discriminatory, misleading, obscene or unlawful content, and nothing that breaks Rule 3(1)(b) of the IT (Intermediary Guidelines) Rules, 2021.</li>
       <li>Use candidate data only to consider them for the job they applied to.</li>
-      <li>Recruiter accounts need approval before their jobs are shown to candidates.</li>
+      <li>Add someone's CV only if they agreed to share it with you, and remove the job when you no longer need their CVs.</li>
+      <li>Recruiter accounts need approval before they can post jobs or add CVs.</li>
     </ul>
 
     <h2>Jobs from other sites</h2>
-    <p>The Live jobs tab shows listings from third-party job sites. We do not check or vouch for them; apply on their sites at your own judgement.</p>
+    <p>The "From job sites" part of the Jobs tab shows listings from third-party job sites. We do not check or vouch for them; apply on their sites at your own judgement.</p>
 
     <h2>Not allowed</h2>
     <p>Scraping or bulk downloading, trying to break or overload the service, getting into other people's accounts, and using IntelliHire for anything illegal.</p>

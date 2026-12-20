@@ -110,14 +110,14 @@ export const ResetPassword = () => {
         <div className="form-group">
           <label htmlFor="password" className="form-label">New password</label>
           <input
-            type="password" id="password" className="form-input" minLength={6} autoComplete="new-password"
+            type="password" id="password" className="form-input" minLength={8} autoComplete="new-password"
             value={password} onChange={(e) => setPassword(e.target.value)} required disabled={isLoading || !token}
           />
         </div>
         <div className="form-group">
           <label htmlFor="confirm" className="form-label">Confirm password</label>
           <input
-            type="password" id="confirm" className="form-input" minLength={6} autoComplete="new-password"
+            type="password" id="confirm" className="form-input" minLength={8} autoComplete="new-password"
             value={confirm} onChange={(e) => setConfirm(e.target.value)} required disabled={isLoading || !token}
           />
         </div>

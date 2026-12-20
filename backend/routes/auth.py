@@ -21,10 +21,14 @@ router = APIRouter()
 def clean_email(email: str) -> str:
     return email.strip().lower()
 
+EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"  # the shape of an address; owning it is checked by reset links and Google sign-in
+MIN_PASSWORD = 8
+FRESH_SIGN_IN_SECONDS = 600
+
 class UserCreate(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL)
     name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD, max_length=128)
     role: Literal["candidate", "recruiter"]
 
 class UserResponse(BaseModel):
@@ -77,7 +81,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=20, max_length=200)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD, max_length=128)
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
@@ -173,7 +177,7 @@ class NameUpdate(BaseModel):
 
 class PasswordChange(BaseModel):
     current_password: Optional[str] = Field(default=None, max_length=128)
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=MIN_PASSWORD, max_length=128)
 
 class DeleteAccount(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -197,9 +201,19 @@ def change_password(body: PasswordChange, user: dict = Depends(current_user)):
     """Signs out every other session; this one gets a fresh token. A Google-only account sets its first password."""
     if user.get("password_hash") and not verify_password(body.current_password or "", user["password_hash"]):
         raise HTTPException(status_code=400, detail="Current password is wrong")
+    # A first password has no old one to ask for, so it needs a fresh Google sign-in: a stolen session must not be
+    # able to add a password and keep the account after the session ends.
+    if not user.get("password_hash") and time.time() - user["signed_in_at"] > FRESH_SIGN_IN_SECONDS:
+        raise HTTPException(status_code=403, detail="For your safety, sign out, sign in with Google again, then set your password within 10 minutes.")
     users_collection.update_one({"_id": oid(user["id"])}, {"$set": {
         "password_hash": hash_password(body.new_password), "password_changed_at": int(time.time())}})
     return {"access_token": make_token(user["id"]), "user": user}
+
+@router.post("/users/me/sign-out-everywhere")
+def sign_out_everywhere(user: dict = Depends(current_user)):
+    """Ends every session, this one too: tokens issued before now stop working, as after a password change."""
+    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"password_changed_at": int(time.time()) + 1}})
+    return {"message": "Signed out everywhere"}
 
 @router.delete("/users/me")
 def delete_me(body: DeleteAccount, user: dict = Depends(current_user)):

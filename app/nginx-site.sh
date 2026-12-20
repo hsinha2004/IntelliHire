@@ -4,8 +4,17 @@
 set -e
 CERT="/etc/letsencrypt/live/$DOMAIN"
 
+# Which sources the browser may load from: this site, Google sign-in (as Google documents it) and Google Fonts.
+# Stops an injected script from running, which matters because the sign-in token lives in local storage.
+CSP="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; \
+style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com; \
+font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com; \
+frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; \
+base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
 APP='
     client_max_body_size 12m;  # backend accepts resumes up to 10 MB
+    add_header Content-Security-Policy "'"$CSP"'" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;

@@ -112,11 +112,11 @@ def read_token(token: str) -> Optional[str]:
     payload, _, sig = token.rpartition(".")
     user_id, _, expires = payload.partition(".")
     expected = hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected) or not expires.isdigit() or int(expires) < time.time():
+    if not hmac.compare_digest(sig.encode(), expected.encode()) or not expires.isdigit() or int(expires) < time.time():
         return None
     return user_id
 
-def current_user(authorization: Optional[str] = Header(None)) -> dict:
+def current_user(authorization: Optional[str] = Header(None), x_real_ip: Optional[str] = Header(None)) -> dict:
     user_id = read_token((authorization or "").removeprefix("Bearer "))
     user = users_collection.find_one({"_id": ObjectId(user_id)}) if user_id and ObjectId.is_valid(user_id) else None
     if not user:
@@ -125,7 +125,8 @@ def current_user(authorization: Optional[str] = Header(None)) -> dict:
     issued_at = int(authorization.rsplit(".", 2)[-2]) - TOKEN_TTL_SECONDS
     if issued_at < user.get("password_changed_at", 0):
         raise HTTPException(status_code=401, detail="Session expired, please sign in again")
-    return parse_mongo_id(user)
+    # nginx sets X-Real-IP itself, so a client cannot fake it; absent when the API is called directly (local runs, tests)
+    return {**parse_mongo_id(user), "signed_in_at": issued_at, "ip": x_real_ip}
 
 def approved_recruiter_ids() -> list:
     """Recruiters checked by the site owner (ops/approve-recruiter.sh). Only their jobs reach candidates,
@@ -135,6 +136,12 @@ def approved_recruiter_ids() -> list:
 def current_recruiter(user: dict = Depends(current_user)) -> dict:
     if user.get("role") != "recruiter":
         raise HTTPException(status_code=403, detail="Recruiters only")
+    return user
+
+def approved_recruiter(user: dict = Depends(current_recruiter)) -> dict:
+    """Posting jobs and uploading CVs fill the disk and run OCR, so a fresh sign-up cannot do either until approved."""
+    if not user.get("approved"):
+        raise HTTPException(status_code=403, detail="Your recruiter account is waiting for approval. You can post jobs and add CVs once it is approved.")
     return user
 
 def own_resume(resume_id: str, user: dict) -> dict:
@@ -177,22 +184,35 @@ def sign(purpose: str, value: str) -> str:
 # ============== AI ==============
 
 AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)
+# Accounts are free to make, so the per-account cap alone would let one person use the whole project's Gemini quota.
+# Generous, because a whole campus can share one IP.
+AI_IP_DAILY_LIMIT = int(os.getenv("AI_IP_DAILY_LIMIT") or 100)
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 @contextmanager
 def ai_quota(user: dict):
     """Counts one AI generation against the user's daily cap (429 once used up); a failed generation is not counted."""
-    key = f"{user['id']}:{datetime.utcnow():%Y-%m-%d}"
-    doc = ai_usage_collection.find_one_and_update(
-        {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
-        upsert=True, return_document=True,
-    )
-    if doc["count"] > AI_DAILY_LIMIT:
-        raise HTTPException(status_code=429, detail=f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")
+    day = f"{datetime.utcnow():%Y-%m-%d}"
+    caps = [(f"{user['id']}:{day}", AI_DAILY_LIMIT, f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")]
+    if user.get("ip"):
+        caps.append((f"ip:{user['ip']}:{day}", AI_IP_DAILY_LIMIT, "Too many AI requests from your network today. It resets at midnight UTC."))
+    counted = []
+    def undo():
+        for k in counted:
+            ai_usage_collection.update_one({"_id": k}, {"$inc": {"count": -1}})
+    for key, limit, message in caps:
+        doc = ai_usage_collection.find_one_and_update(
+            {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
+            upsert=True, return_document=True,
+        )
+        counted.append(key)
+        if doc["count"] > limit:
+            undo()
+            raise HTTPException(status_code=429, detail=message)
     try:
         yield
     except Exception:
-        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
+        undo()
         raise
 
 # Flash-Lite: ~4 s per resume review vs ~30 s on Flash, and the free tier allows 500 requests/day vs 20.

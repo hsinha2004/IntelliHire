@@ -1,49 +1,35 @@
 # IntelliHire - Career Intelligence System
 
-A full-stack, premium web application that uses advanced NLP and machine learning to analyze resumes, extract skills, identify skill gaps, and match candidates with job opportunities.
-
-The interface is built with React and Framer Motion: staggered layout transitions, glassmorphic cards and animated dashboards.
+A web app that reads a resume, finds its skills, ranks jobs against it, shows the skills to learn next, and lets recruiters rank applicants. A free student project.
 
 ## Features
 
-### For Students/Users
-- **Candidate Dashboard**: Upload resumes, review your skill profile and track applications.
-- **Resume Upload & OCR Analysis**: Upload digital or scanned PDF resumes. Built-in EasyOCR rasterizes and extracts text from image-based PDFs automatically.
-- **AI Resume Feedback**: Get section-by-section AI-powered critique and rewrite suggestions dynamically tailored to specific job descriptions using LLMs (Google Gemini).
-- **Dynamic Skills Ontology**: Skills are matched against an open skills list stored in MongoDB (about 350 skills, seeded by `backend/scripts/fetch_open_skills.py`), falling back to `backend/skills_config.json`.
-- **Skill Strength & Gap Analysis**: Get proficiency scores based on experience context and pinpoint exact skills needed for your target jobs.
-- **Personalized Learning Path**: Get recommended learning sequences built from a skill-dependency map.
-- **Live Job Matching**: Find internships and jobs matched to your profile using deep AI similarity scoring.
-- **Application Tracker**: A Saved → Applied → Interview → Offer → Rejected board. Save live jobs or paste any job; each gets a match score, and the score history is charted as you update your resume.
-- **Per-job Tailoring**: One click rewrites your resume bullets and drafts a cover letter for a tracked job (Gemini). The last 5 versions are kept.
-- **Mock Interview**: Five AI questions per tracked job, built from the job and your skill gaps, with feedback and a stronger sample answer for each written answer.
-- **Learning Plan**: The skills your tracked jobs want most, each with a free study plan and a weekend project. "Mark as learned" counts the skill in your match scores.
-- **Weekly Job Email** (double opt-in: a confirmation link is emailed first): every Monday, new live jobs ranked against your resume, with one-click unsubscribe.
-- **Password Reset by Email**: One-hour, single-use links; resetting signs out every other session.
+### For candidates
+- **Resume upload**: digital or scanned PDFs. Scanned ones are read with EasyOCR (first 2 pages).
+- **Skills**: found by matching the resume text against the skill list in `backend/skills_config.json` (or the `open_skills` collection in MongoDB when it has been seeded by `backend/scripts/fetch_open_skills.py`), with a strength score for each.
+- **Job matches**: jobs posted on IntelliHire, ranked by a score made of skills matched (60), how close the whole resume reads to the job description with Sentence-Transformers (40), and small bonuses for a job-title word and the same seniority.
+- **Jobs from other sites**: Himalayas, Jobicy and (with keys) Adzuna, searched with the resume's top skills and ranked the same way.
+- **Skill gaps and learning plan**: the skills your tracked jobs ask for most, each with a short study plan from Gemini. "Mark as learned" counts the skill in your scores.
+- **AI resume feedback** (Gemini): section-by-section critique and rewrites, optionally for one job.
+- **Application tracker**: Saved → Applied → Interview → Offer → Rejected, with a match score and its history per job, per-job resume tailoring and a cover letter (Gemini), and a 5-question practice interview with feedback.
+- **Weekly job email** (double opt-in) and **password reset by email**, when SMTP is configured.
 
-### For Recruiters
-- **Dynamic Recruiter Dashboard**: High-performance dashboard with animated, staggered statistic count-ups and seamless layout groups.
-- **Job Posting & Management**: Create job listings via spring-animated modals with real-time backdrop blur effects.
-- **AI Candidate Ranking**: Applicants are ranked by a blend of semantic text similarity (Sentence-Transformers) and a weighted match on the job's required skills.
-- **Offline Resume Upload**: Upload a batch of PDF resumes straight into a job's candidate list.
-- **Recruitment Pipeline**: Track, shortlist, and interact with candidate application statuses instantly via UI pipeline actions.
+### For recruiters
+- **Job postings** (after the site owner approves the account with `ops/approve-recruiter.sh`).
+- **Ranked applicants** with the same score candidates see, its breakdown, matched and missing skills, and the CV.
+- **Pipeline**: shortlist, accept or reject; the candidate's tracker follows.
+- **CV upload**: add CVs of people who agreed to share them, one PDF at a time up to 10 MB each.
 
 ## Technology Stack
 
 ### Backend
-- **FastAPI**: Modern, lightning-fast web framework
-- **PyMongo**: NoSQL Database management with MongoDB
-- **Google Gemini API** (`gemini-3.5-flash-lite`, free tier: 500 requests a day): LLM for resume critique, rewriting, interviews and study plans
-- **EasyOCR / PyMuPDF (fitz)**: Advanced optical character recognition and PDF rendering
-- **Sentence-Transformers (BERT)**: Deep learning cosine similarity and embedding generation
-- **pdfplumber**: High-speed digital PDF text extraction
-- **NumPy**: Numeric helpers for scoring
+- **FastAPI** and **PyMongo** (MongoDB Atlas in production)
+- **Google Gemini API** (`gemini-3.5-flash-lite`, free tier: about 500 requests a day for the whole project)
+- **pdfplumber**, **PyMuPDF** and **EasyOCR** for reading PDFs
+- **Sentence-Transformers** (`all-MiniLM-L6-v2`) for text similarity
 
 ### Frontend
-- **React 18 & Vite**: Blazing-fast frontend and tooling
-- **Framer Motion**: Enterprise-grade physics, springs, layout transitions, and stagger cascades
-- **Axios**: Promised-based HTTP client
-- **Lucide React**: Premium icon library
+- **React 18** and **Vite**, **React Router**, **Axios**, **Framer Motion** for small transitions, **Lucide** icons
 
 ## Project Structure
 

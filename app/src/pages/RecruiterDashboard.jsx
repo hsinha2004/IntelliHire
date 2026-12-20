@@ -38,6 +38,7 @@ const RecruiterDashboard = () => {
     if (!modalOpen && modalOpener.current) { modalOpener.current.focus?.(); modalOpener.current = null; }
   }, [modalOpen]);
   const [openRow, setOpenRow] = useState(null);
+  const [cvConsent, setCvConsent] = useState(false);
   const navigate = useNavigate();
 
   const [jobForm, setJobForm] = useState({
@@ -363,8 +364,11 @@ const RecruiterDashboard = () => {
                 <p>{selectedJob.company}{selectedJob.location ? ` · ${selectedJob.location}` : ""} · {candidates.length} applicant{candidates.length === 1 ? "" : "s"}{candidates.length > 0 ? ` · average match ${Math.round(avgMatchScoreNum)}` : ""}</p>
               </div>
               <div className="cc-actions">
-                <input type="file" id="batch-upload" multiple accept=".pdf" onChange={handleBatchUpload} className="sr-only" disabled={isLoading} />
-                <label htmlFor="batch-upload" className="btn btn-secondary" style={{ cursor: isLoading ? "not-allowed" : "pointer" }}><Upload size={16} aria-hidden="true" />Add resumes (PDF)</label>
+                {/* these CVs belong to people without an account here, so the recruiter confirms they agreed */}
+                <label className="cc-consent"><input type="checkbox" checked={cvConsent} onChange={(e) => setCvConsent(e.target.checked)} />
+                  These people agreed to share their CVs with me. PDFs up to 10 MB each.</label>
+                <input type="file" id="batch-upload" multiple accept=".pdf" onChange={handleBatchUpload} className="sr-only" disabled={isLoading || !cvConsent} />
+                <label htmlFor="batch-upload" className="btn btn-secondary" aria-disabled={isLoading || !cvConsent} style={{ cursor: isLoading || !cvConsent ? "not-allowed" : "pointer", opacity: cvConsent ? 1 : 0.5 }}><Upload size={16} aria-hidden="true" />Add resumes (PDF)</label>
               </div>
             </div>
 

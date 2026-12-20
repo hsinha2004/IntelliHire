@@ -2,6 +2,7 @@
 # Nightly backup of the database and uploaded PDFs, keeping the newest 7.
 # Installed in root's crontab:  30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh
 set -eu
+umask 077  # backups hold every CV and password hash: readable by their owner only
 cd "$(dirname "$0")/.."
 DIR="${BACKUP_DIR:-/home/ubuntu/backups}"
 mkdir -p "$DIR"

@@ -6,7 +6,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from core import (current_recruiter, current_user, jobs_collection, oid, own_job,
+from core import (approved_recruiter, current_recruiter, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import score_against
@@ -31,7 +31,7 @@ class JobUpdate(BaseModel):
     experience_required: Optional[str] = Field(None, max_length=200)
 
 @router.post("/jobs/")
-def create_job(job: JobCreate, user: dict = Depends(current_recruiter)):
+def create_job(job: JobCreate, user: dict = Depends(approved_recruiter)):
     """Create a new job posting"""
     # Title and description, as score_against reads them, so the shown skills match the scores.
     required_skills = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(f"{job.title} {job.description}"))
@@ -129,7 +129,7 @@ MAX_UPLOADS_PER_JOB = 200  # each one is a PDF on the server's disk, like MAX_RE
 
 
 @router.post("/jobs/{job_id}/upload-candidates")
-def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...), user: dict = Depends(current_recruiter)):
+def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...), user: dict = Depends(approved_recruiter)):
     """Upload multiple resumes directly attached to one of the recruiter's jobs"""
     own_job(job_id, user)
     if len(files) > MAX_FILES_PER_UPLOAD:
