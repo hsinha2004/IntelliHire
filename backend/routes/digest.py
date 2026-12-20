@@ -3,8 +3,9 @@ Sent by ops/weekly-email.sh (cron, inside the backend container) so the already-
 import asyncio
 import hmac
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, Optional
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -20,8 +21,9 @@ MIN_SCORE = 30.0
 REMEMBER_SENT = 200  # job links remembered per user so the same job is not emailed twice
 
 
-class Preferences(BaseModel):
-    weekly_email: bool
+class Preferences(BaseModel):  # only the fields sent are changed
+    weekly_email: Optional[bool] = None
+    application_emails: Optional[bool] = None
 
 
 CONFIRM_RESEND = timedelta(hours=24)  # at most one confirmation email a day, so the site cannot be used to spam an address
@@ -49,45 +51,75 @@ def button_page(purpose: str, question: str, button: str, u: str, sig: str) -> s
                 f"<button style='padding:10px 20px;font-size:16px'>{button}</button></form>")
 
 
+def notify_applicant(user_id: str, subject: str, text: str, automatic: bool = True):
+    """Emails a candidate about an application on IntelliHire. Automatic updates respect the opt-out and never
+    raise, so a status change cannot fail on email; a recruiter's own message always goes and raises on failure."""
+    user = users_collection.find_one({"_id": ObjectId(user_id)}, {"email": 1, "name": 1, "application_emails": 1}) \
+        if ObjectId.is_valid(user_id) else None
+    if not user or (automatic and user.get("application_emails") is False):
+        return
+    subject = " ".join(subject.split())  # recruiter text in a header: a line break would break the email
+    body = f"Hi {user.get('name') or 'there'},\n\n{text}\n\nYour applications: {APP_URL}/candidate"
+    if automatic:
+        body += f"\n\nStop these emails: {email_link('updates_off', user_id)}"
+    if not email_configured():
+        # shortcut: local servers have no email, so it goes to the server log; production sets SMTP_HOST.
+        print(f"Email is not set up. Email to {user['email']}: {subject}\n{body}")
+        return
+    try:
+        send_email(user["email"], subject, body)
+    except Exception as e:
+        print(f"Application email failed: {e}")
+        if not automatic:
+            raise
+
+
 @router.get("/users/me/preferences")
 def get_preferences(user: dict = Depends(current_user)):
     return {"weekly_email": bool(user.get("weekly_email")), "pending": bool(user.get("weekly_confirm_sent_at")) and not user.get("weekly_email"),
-            "email_available": email_configured()}
+            "application_emails": user.get("application_emails") is not False, "email_available": email_configured()}
 
 
 @router.put("/users/me/preferences")
 def set_preferences(body: Preferences, user: dict = Depends(current_user)):
-    """Turning the email on sends a confirmation link first (double opt-in): an address is only mailed once its owner agrees."""
-    if not body.weekly_email:
-        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_email": False}, "$unset": {"weekly_confirm_sent_at": ""}})
-        return {"weekly_email": False, "pending": False, "email_available": email_configured()}
-    if user.get("weekly_email"):
-        return {"weekly_email": True, "pending": False, "email_available": True}
-    if not email_configured():
-        raise HTTPException(status_code=503, detail="Email is not set up on this server yet")
-    last = user.get("weekly_confirm_sent_at")
-    if not last or datetime.utcnow() - last > CONFIRM_RESEND:
-        try:
-            send_email(user["email"], "Confirm your weekly IntelliHire job email",
-                       f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
-                       f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
-        except Exception as e:
-            print(f"Confirmation email failed: {e}")
-            raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
-        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"weekly_confirm_sent_at": datetime.utcnow()}})
-    return {"weekly_email": False, "pending": True, "email_available": True}
+    """Turning the weekly email on sends a confirmation link first (double opt-in): an address is only mailed once its
+    owner agrees. Application emails are about something the candidate did on the site, so they start on."""
+    me = {"_id": oid(user["id"])}
+    if body.application_emails is not None:
+        users_collection.update_one(me, {"$set": {"application_emails": body.application_emails}})
+    if body.weekly_email is False:
+        users_collection.update_one(me, {"$set": {"weekly_email": False}, "$unset": {"weekly_confirm_sent_at": ""}})
+    elif body.weekly_email and not user.get("weekly_email"):
+        if not email_configured():
+            raise HTTPException(status_code=503, detail="Email is not set up on this server yet")
+        last = user.get("weekly_confirm_sent_at")
+        if not last or datetime.utcnow() - last > CONFIRM_RESEND:
+            try:
+                send_email(user["email"], "Confirm your weekly IntelliHire job email",
+                           f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
+                           f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
+            except Exception as e:
+                print(f"Confirmation email failed: {e}")
+                raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
+            users_collection.update_one(me, {"$set": {"weekly_confirm_sent_at": datetime.utcnow()}})
+    return get_preferences(users_collection.find_one(me))
 
 
 @router.get("/email/{purpose}", response_class=HTMLResponse)
-def email_link_page(purpose: Literal["confirm", "unsubscribe"], u: str, sig: str):
+def email_link_page(purpose: Literal["confirm", "unsubscribe", "updates_off"], u: str, sig: str):
     checked_user_id(purpose, u, sig)  # also proves u and sig are safe to put in the page
     if purpose == "confirm":
         return button_page(purpose, "Get new IntelliHire job matches by email every Monday?", "Yes, send them", u, sig)
+    if purpose == "updates_off":
+        return button_page(purpose, "Stop emails about your applications? Recruiters' own messages still reach you.", "Stop them", u, sig)
     return button_page(purpose, "Stop the weekly IntelliHire job email?", "Unsubscribe", u, sig)
 
 
 @router.post("/email/{purpose}", response_class=HTMLResponse)
-def email_link_action(purpose: Literal["confirm", "unsubscribe"], u: str = Form(...), sig: str = Form(...)):
+def email_link_action(purpose: Literal["confirm", "unsubscribe", "updates_off"], u: str = Form(...), sig: str = Form(...)):
+    if purpose == "updates_off":
+        users_collection.update_one({"_id": checked_user_id(purpose, u, sig)}, {"$set": {"application_emails": False}})
+        return page("Done. You won't get emails about your applications. Turn them back on from your account page.")
     on = purpose == "confirm"
     users_collection.update_one({"_id": checked_user_id(purpose, u, sig)}, {"$set": {"weekly_email": on}})
     return page("Done. You'll get new job matches every Monday." if on else "Done. You won't get the weekly job email any more.")

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -12,6 +12,7 @@ from core import (ai_feedback_cache, current_user, ai_json, jobs_collection, oid
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, with_learned)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import BulletRewrite, score_against, track_portal_application
+from routes.digest import notify_applicant
 
 router = APIRouter()
 
@@ -189,7 +190,7 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
     ]
 
 @router.post("/resumes/{resume_id}/apply/{job_id}")
-def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
+def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user: dict = Depends(current_user)):
     """Apply to a job using a resume"""
     own_resume(resume_id, user)
     job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": {"$in": approved_recruiter_ids()}},
@@ -206,6 +207,9 @@ def apply_to_job(resume_id: str, job_id: str, user: dict = Depends(current_user)
     resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id},
                                                             "$set": {f"application_status.{job_id}": status}})
     track_portal_application(user, job)
+    background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
+                        f"Your application for {job['title']} at {job['company']} was sent. The recruiter sees your resume "
+                        "and match score, and we'll email you when they shortlist, accept or reject it.")
     return {"message": "Successfully applied to job", "applied": True, "status": status}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")

@@ -3,13 +3,15 @@ from datetime import datetime
 from typing import List, Literal, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from pymongo import ReturnDocument
 
-from core import (approved_recruiter, current_recruiter, jobs_collection, oid, own_job,
+from core import (ai_usage_collection, approved_recruiter, current_recruiter, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import score_against
+from routes.digest import notify_applicant
 
 router = APIRouter()
 
@@ -200,15 +202,66 @@ class StatusUpdateRequest(BaseModel):
     status: Literal["pending", "shortlisted", "accepted", "rejected"]
 
 @router.put("/jobs/{job_id}/candidates/{resume_id}/status")
-def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRequest, user: dict = Depends(current_recruiter)):
-    """Update candidate pipeline status"""
-    own_job(job_id, user)
-    result = resumes_collection.update_one(
+def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRequest, background: BackgroundTasks,
+                            user: dict = Depends(current_recruiter)):
+    """Update candidate pipeline status; an applicant is emailed when shortlisted, accepted or rejected."""
+    job = own_job(job_id, user)
+    before = resumes_collection.find_one_and_update(
         {"_id": oid(resume_id), "$or": [{"applied_jobs": job_id}, {"job_id": job_id}]},
-        {"$set": {f"application_status.{job_id}": request.status}}
+        {"$set": {f"application_status.{job_id}": request.status}},
+        projection={"user_id": 1, "application_status": 1}, return_document=ReturnDocument.BEFORE,
     )
-    if result.matched_count == 0:
+    if not before:
         raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job. They may have withdrawn.")
+    changed = before.get("application_status", {}).get(job_id, "pending") != request.status
+    if changed and request.status in STATUS_EMAILS and before.get("user_id") != "recruiter_upload":
+        subject, text = STATUS_EMAILS[request.status]
+        role = f"{job['title']} at {job['company']}"
+        background.add_task(notify_applicant, before["user_id"], subject.format(role=role), text.format(role=role))
 
     return {"message": "Status updated successfully", "status": request.status}
+
+STATUS_EMAILS = {
+    "shortlisted": ("You've been shortlisted: {role}",
+                    "Good news: the recruiter shortlisted you for {role}. They may contact you about next steps."),
+    "accepted": ("Good news about your application: {role}",
+                 "The recruiter accepted your application for {role}. They should contact you about next steps."),
+    "rejected": ("Update on your application: {role}",
+                 "The recruiter has decided not to move forward with your application for {role}. Thank you for applying.\n"
+                 "Other jobs that match your resume are on the Jobs tab of your dashboard."),
+}
+
+MESSAGE_DAILY_LIMIT = 50
+
+class CandidateMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+@router.post("/jobs/{job_id}/candidates/{resume_id}/message")
+def message_candidate(job_id: str, resume_id: str, body: CandidateMessage, user: dict = Depends(approved_recruiter)):
+    """Emails an applicant the recruiter's own message. It comes from IntelliHire, so the recruiter's address stays
+    private and the candidate cannot reply by email. The text is not stored."""
+    job = own_job(job_id, user)
+    resume = resumes_collection.find_one({"_id": oid(resume_id), "applied_jobs": job_id}, {"user_id": 1})
+    if not resume:
+        raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job.")
+    if not body.message.strip():
+        raise HTTPException(status_code=422, detail="The message is empty")
+    key = f"msg:{user['id']}:{datetime.utcnow():%Y-%m-%d}"
+    count = ai_usage_collection.find_one_and_update(  # same daily counters as the AI cap; they expire after 2 days
+        {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
+        upsert=True, return_document=ReturnDocument.AFTER)["count"]
+    if count > MESSAGE_DAILY_LIMIT:
+        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
+        raise HTTPException(status_code=429, detail=f"Daily message limit reached ({MESSAGE_DAILY_LIMIT}). It resets at midnight UTC.")
+    try:
+        notify_applicant(resume["user_id"], f"Message from {job['company']} about {job['title']}",
+                         f"{user.get('name') or 'The recruiter'} at {job['company']} sent you a message about {job['title']}:\n\n"
+                         f"----------\n{body.message.strip()}\n----------\n\n"
+                         "IntelliHire passes this message on but did not write it. Be careful with links, and never pay a fee "
+                         "or share a password to get a job. Replies to this email are not read, so use the contact details "
+                         "in the message.", automatic=False)
+    except Exception:
+        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
+        raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
+    return {"message": "Message sent"}
 

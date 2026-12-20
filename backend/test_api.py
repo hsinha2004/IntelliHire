@@ -666,3 +666,49 @@ def test_ai_cap_per_network(monkeypatch):
     assert ask(a, "ip-skill-1", "10.0.0.1").status_code == 200
     assert ask(b, "ip-skill-2", "10.0.0.1").status_code == 429  # a second account on the same network
     assert ask(b, "ip-skill-2", "10.0.0.2").status_code == 200
+
+
+def test_application_emails_and_recruiter_messages(monkeypatch):
+    from routes import digest, jobs
+    sent = []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
+    cand, rec, other = register("mail.c@test.dev"), register("mail.r@test.dev", "recruiter"), register("mail.o@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev\nBcc: x@evil.dev", "company": "Acme", "description": "Python developer"}).json()["job_id"]
+    status = lambda rid, s: api.put(f"/api/jobs/{job_id}/candidates/{rid}/status", headers=rec, json={"status": s}).status_code
+
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    assert len(sent) == 1 and sent[0][0] == "mail.c@test.dev" and sent[0][1].startswith("Application sent")
+    assert "\n" not in sent[0][1]  # a line break in a job title cannot add email headers
+    assert status(resume_id, "shortlisted") == 200 and "shortlisted" in sent[-1][1] and len(sent) == 2
+    assert status(resume_id, "shortlisted") == 200 and len(sent) == 2  # no change, no email
+    assert status(resume_id, "pending") == 200 and len(sent) == 2
+
+    doc = fitz.open()
+    doc.new_page().insert_text((50, 72), "Python developer uploaded by the recruiter.")
+    uploaded = api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec,
+                        files={"files": ("cv.pdf", doc.tobytes(), "application/pdf")}).json()["inserted_ids"][0]
+    assert status(uploaded, "accepted") == 200 and len(sent) == 2  # no account, no email
+
+    # Opted out: no automatic emails, but the recruiter's own message still arrives.
+    assert api.put("/api/users/me/preferences", headers=cand, json={"application_emails": False}).json()["application_emails"] is False
+    assert status(resume_id, "accepted") == 200 and len(sent) == 2
+    msg = lambda who, rid, text="Interview: https://meet.example/abc": api.post(
+        f"/api/jobs/{job_id}/candidates/{rid}/message", headers=who, json={"message": text})
+    assert msg(rec, resume_id).status_code == 200 and "https://meet.example/abc" in sent[-1][2] and len(sent) == 3
+    assert "Stop these emails" not in sent[-1][2]
+    assert msg(other, resume_id).status_code == 404  # not their job
+    assert msg(rec, uploaded).status_code == 404  # did not apply
+    assert msg(rec, resume_id, "   ").status_code == 422
+    monkeypatch.setattr(jobs, "MESSAGE_DAILY_LIMIT", 1)
+    assert msg(rec, resume_id).status_code == 429 and len(sent) == 3
+
+    # The link in automatic emails turns them off, and only by the button's POST.
+    api.put("/api/users/me/preferences", headers=cand, json={"application_emails": True})
+    link = digest.email_link("updates_off", sent[0][2].split("u=")[1].split("&")[0])
+    u, sig = link.split("u=")[1].split("&sig=")
+    assert api.get(f"/api/email/updates_off?u={u}&sig={sig}").status_code == 200
+    assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is True
+    api.post("/api/email/updates_off", data={"u": u, "sig": sig})
+    assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is False

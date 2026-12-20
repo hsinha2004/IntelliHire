@@ -145,6 +145,7 @@ export const jobsAPI = {
     });
   },
   
+  messageCandidate: (jobId, resumeId, message) => api.post(`/jobs/${jobId}/candidates/${resumeId}/message`, { message }),
   updateCandidateStatus: (jobId, resumeId, status) => 
     api.put(`/jobs/${jobId}/candidates/${resumeId}/status`, { status }),
 };

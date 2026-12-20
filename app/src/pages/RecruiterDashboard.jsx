@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp } from "lucide-react";
+import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp, Mail } from "lucide-react";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
@@ -39,6 +39,7 @@ const RecruiterDashboard = () => {
   }, [modalOpen]);
   const [openRow, setOpenRow] = useState(null);
   const [cvConsent, setCvConsent] = useState(false);
+  const [draft, setDraft] = useState(null); // { id, text, sending } for the message being written
   const navigate = useNavigate();
 
   const [jobForm, setJobForm] = useState({
@@ -104,6 +105,19 @@ const RecruiterDashboard = () => {
     }
   };
   
+
+  const sendMessage = async (e, c) => {
+    e.preventDefault();
+    setDraft({ ...draft, sending: true });
+    try {
+      await jobsAPI.messageCandidate(selectedJob.job_id, c.resume_id, draft.text);
+      setDraft(null);
+      setNotice({ type: "success", text: `Message sent to ${c.name || "the candidate"}.` });
+    } catch (error) {
+      setDraft((d) => d && { ...d, sending: false });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't send the message. Try again in a moment.") });
+    }
+  };
 
   const handleCreateJob = async (e) => {
     e.preventDefault();
@@ -382,6 +396,7 @@ const RecruiterDashboard = () => {
                   <option value="rejected">Rejected</option>
                 </select>
               </label>
+              <p className="cc-note">Shortlist, Accept and Reject email the candidate.</p>
             </div>
 
             <div className="board-frame" aria-busy={isLoading}>
@@ -404,8 +419,10 @@ const RecruiterDashboard = () => {
                       const key = c.resume_id;
                       const open = openRow === key;
                       const score = Math.round(c.similarity_score);
+                      const who = c.name || `candidate ${c.resume_id.substring(0, 6)}`;
                       const actions = (
                         <>
+                          {c.user_id !== "recruiter_upload" && <button type="button" className="bbtn" onClick={() => { setOpenRow(key); setDraft({ id: key, text: "" }); }} aria-label={`Message ${who}`}><Mail size={14} aria-hidden="true" /><span className="lbl">Message</span></button>}
                           <button type="button" className="bbtn" onClick={() => viewCv(c.resume_id)} aria-label={`View CV of ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><FileText size={14} aria-hidden="true" /><span className="lbl">CV</span></button>
                           {status !== "shortlisted" && status !== "accepted" && <button type="button" className="bbtn" onClick={() => handleStatusUpdate(c.resume_id, "shortlisted")} aria-label={`Shortlist ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><Award size={14} aria-hidden="true" /><span className="lbl">Shortlist</span></button>}
                           {status !== "accepted" && <button type="button" className="bbtn go" onClick={() => handleStatusUpdate(c.resume_id, "accepted")} aria-label={`Accept ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><ThumbsUp size={14} aria-hidden="true" /><span className="lbl">Accept</span></button>}
@@ -432,6 +449,18 @@ const RecruiterDashboard = () => {
                               <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>
                               {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               <p className="phone-acts">{actions}</p>
+                              {draft?.id === key && (
+                                <form className="compose" onSubmit={(e) => sendMessage(e, c)}>
+                                  <label htmlFor={`msg-${key}`}>Message to {who}</label>
+                                  <textarea id={`msg-${key}`} rows={4} maxLength={2000} required autoFocus disabled={draft.sending}
+                                    value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+                                  <p className="cc-note">Sent by email from IntelliHire. Your email stays private and the candidate can't reply to it, so include how to reach you, such as a meeting link. {draft.text.length}/2000</p>
+                                  <p>
+                                    <button type="submit" className="bbtn go" disabled={draft.sending || !draft.text.trim()}><Mail size={14} aria-hidden="true" /><span className="lbl">{draft.sending ? "Sending…" : "Send"}</span></button>{" "}
+                                    <button type="button" className="bbtn" onClick={() => setDraft(null)}><span className="lbl">Cancel</span></button>
+                                  </p>
+                                </form>
+                              )}
                             </td></tr>
                           )}
                         </React.Fragment>
