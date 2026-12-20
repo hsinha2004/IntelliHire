@@ -93,12 +93,20 @@ const RecruiterDashboard = () => {
     setActiveTab("candidates");
   };
 
-  const handleStatusUpdate = async (resumeId, status) => {
+  const handleStatusUpdate = async (resumeId, status, undoing = false) => {
+    const c = candidates.find((x) => x.resume_id === resumeId);
+    const previous = c?.status || "pending";
     try {
-      await jobsAPI.updateCandidateStatus(selectedJob.job_id, resumeId, status);
-      setCandidates(candidates.map(c => 
-        c.resume_id === resumeId ? { ...c, status } : c
-      ));
+      const res = await jobsAPI.updateCandidateStatus(selectedJob.job_id, resumeId, status);
+      setCandidates((list) => list.map((x) => x.resume_id === resumeId ? { ...x, status } : x));
+      const who = c?.name || "The candidate";
+      const delay = res.data.email_delay;
+      if (undoing) setNotice({ type: "success", text: `Undone. ${who} is back to ${STATUS_LABEL[status].toLowerCase()}.` });
+      else if (delay && c?.user_id !== "recruiter_upload" && STATUS_EMAIL.includes(status)) {
+        // The server waits `delay` seconds before emailing; Undo goes a little sooner so it always lands in time.
+        setNotice({ type: "success", text: `${who}: ${STATUS_LABEL[status].toLowerCase()}. They'll be emailed in ${delay} seconds.`,
+                    ms: (delay - 5) * 1000, action: { label: "Undo", onClick: () => handleStatusUpdate(resumeId, previous, true) } });
+      }
     } catch (error) {
       if (error.response?.status === 404) setCandidates(candidates.filter((c) => c.resume_id !== resumeId)); // withdrew since the list loaded
       setNotice({ type: "error", text: errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.") });
@@ -244,6 +252,7 @@ const RecruiterDashboard = () => {
     ? parseFloat((candidates.reduce((acc, c) => acc + c.similarity_score, 0) / candidates.length).toFixed(1))
     : 0;
 
+  const STATUS_EMAIL = ["shortlisted", "accepted", "rejected"]; // the statuses the server emails about
   const STATUS_LABEL = { pending: "Pending", shortlisted: "Shortlisted", accepted: "Accepted", rejected: "Rejected" };
   const STATUS_TONE = { pending: "dim", shortlisted: "amber", accepted: "green", rejected: "red" };
   const totalApplicants = jobs.reduce((acc, j) => acc + (j.candidates_count || 0), 0);
@@ -396,7 +405,7 @@ const RecruiterDashboard = () => {
                   <option value="rejected">Rejected</option>
                 </select>
               </label>
-              <p className="cc-note">Shortlist, Accept and Reject email the candidate.</p>
+              <p className="cc-note">Shortlist, Accept and Reject email the candidate after 30 seconds, so a mis-click can be undone.</p>
             </div>
 
             <div className="board-frame" aria-busy={isLoading}>

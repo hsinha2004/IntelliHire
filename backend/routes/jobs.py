@@ -1,3 +1,4 @@
+import asyncio
 from collections import Counter
 from datetime import datetime
 from typing import List, Literal, Optional
@@ -204,22 +205,20 @@ class StatusUpdateRequest(BaseModel):
 @router.put("/jobs/{job_id}/candidates/{resume_id}/status")
 def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRequest, background: BackgroundTasks,
                             user: dict = Depends(current_recruiter)):
-    """Update candidate pipeline status; an applicant is emailed when shortlisted, accepted or rejected."""
+    """Update candidate pipeline status; an applicant is emailed when shortlisted, accepted or rejected, after
+    STATUS_EMAIL_DELAY so the recruiter can undo a mis-click by setting the status back."""
     job = own_job(job_id, user)
     before = resumes_collection.find_one_and_update(
         {"_id": oid(resume_id), "$or": [{"applied_jobs": job_id}, {"job_id": job_id}]},
         {"$set": {f"application_status.{job_id}": request.status}},
-        projection={"user_id": 1, "application_status": 1}, return_document=ReturnDocument.BEFORE,
+        projection={"user_id": 1},
     )
     if not before:
         raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job. They may have withdrawn.")
-    changed = before.get("application_status", {}).get(job_id, "pending") != request.status
-    if changed and request.status in STATUS_EMAILS and before.get("user_id") != "recruiter_upload":
-        subject, text = STATUS_EMAILS[request.status]
-        role = f"{job['title']} at {job['company']}"
-        background.add_task(notify_applicant, before["user_id"], subject.format(role=role), text.format(role=role))
+    if before.get("user_id") != "recruiter_upload":
+        background.add_task(email_status_later, resume_id, job_id, f"{job['title']} at {job['company']}", STATUS_EMAIL_DELAY)
 
-    return {"message": "Status updated successfully", "status": request.status}
+    return {"message": "Status updated successfully", "status": request.status, "email_delay": STATUS_EMAIL_DELAY}
 
 STATUS_EMAILS = {
     "shortlisted": ("You've been shortlisted: {role}",
@@ -230,6 +229,28 @@ STATUS_EMAILS = {
                  "The recruiter has decided not to move forward with your application for {role}. Thank you for applying.\n"
                  "Other jobs that match your resume are on the Jobs tab of your dashboard."),
 }
+
+STATUS_EMAIL_DELAY = 30  # seconds; the dashboard offers Undo for less than this
+
+async def email_status_later(resume_id: str, job_id: str, role: str, delay: float):
+    # shortcut: the wait lives in this process, so a restart during it drops the email; use a job queue if that matters.
+    await asyncio.sleep(delay)
+    await asyncio.to_thread(send_status_email, resume_id, job_id, role)
+
+def send_status_email(resume_id: str, job_id: str, role: str):
+    """Emails the status the application has now, unless the candidate was already emailed about it. So an undo
+    within the delay sends nothing, and Shortlist then Accept sends only Accepted."""
+    resume = resumes_collection.find_one({"_id": oid(resume_id), "applied_jobs": job_id}, {"application_status": 1})
+    status = resume and resume.get("application_status", {}).get(job_id)
+    if status not in STATUS_EMAILS:
+        return
+    # Claimed atomically, so two waiting changes cannot both send it.
+    claimed = resumes_collection.find_one_and_update(
+        {"_id": oid(resume_id), f"application_status.{job_id}": status, f"emailed_status.{job_id}": {"$ne": status}},
+        {"$set": {f"emailed_status.{job_id}": status}}, projection={"user_id": 1})
+    if claimed:
+        subject, text = STATUS_EMAILS[status]
+        notify_applicant(claimed["user_id"], subject.format(role=role), text.format(role=role))
 
 MESSAGE_DAILY_LIMIT = 50
 

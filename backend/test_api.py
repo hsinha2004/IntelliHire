@@ -23,7 +23,9 @@ import core  # noqa: E402
 import main  # noqa: E402
 import httpx  # noqa: E402
 
-from routes import applications, auth, digest, learning, live_jobs, resumes  # noqa: E402
+from routes import applications, auth, digest, jobs, learning, live_jobs, resumes  # noqa: E402
+
+jobs.STATUS_EMAIL_DELAY = 0  # tests do not wait out the undo window
 
 api = TestClient(main.app)
 JOB = ("We are hiring a backend engineer to build Python APIs with Docker and PostgreSQL on AWS. "
@@ -712,3 +714,34 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is True
     api.post("/api/email/updates_off", data={"u": u, "sig": sig})
     assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is False
+
+
+def test_status_email_waits_so_a_mis_click_can_be_undone(monkeypatch):
+    from routes import digest, jobs
+    sent, waiting = [], []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append(subject))
+    monkeypatch.setattr(jobs, "email_status_later", lambda *args: waiting.append(args[:3]))  # hold emails until we say
+    def wait_is_over():
+        for args in waiting:
+            jobs.send_status_email(*args)
+        waiting.clear()
+    cand, rec = register("undo.c@test.dev"), register("undo.r@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "Acme", "description": "Python developer"}).json()["job_id"]
+    api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    status = lambda s: api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec, json={"status": s}).json()
+
+    assert status("shortlisted")["email_delay"] == jobs.STATUS_EMAIL_DELAY
+    wait_is_over()
+    assert len(sent) == 2 and "shortlisted" in sent[-1]
+    status("rejected"), status("shortlisted")  # a mis-click, undone in time
+    wait_is_over()
+    assert len(sent) == 2
+    status("accepted"), status("rejected")  # changed their mind: only the last one goes out
+    wait_is_over()
+    assert len(sent) == 3 and sent[-1].startswith("Update on your application")
+    status("accepted")
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)  # withdrew while the email waited
+    wait_is_over()
+    assert len(sent) == 3

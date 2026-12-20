@@ -2,11 +2,12 @@ import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 
-/** Non-blocking message at the bottom of the screen. notice = { type: "success" | "error", text } or null. */
+/** Non-blocking message at the bottom of the screen.
+ *  notice = { type: "success" | "error", text, action?: { label, onClick }, ms?: how long it stays } or null. */
 export function Notice({ notice, onClose }) {
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(onClose, notice.type === "error" ? 8000 : 5000);
+    const timer = setTimeout(onClose, notice.ms || (notice.type === "error" ? 8000 : 5000));
     return () => clearTimeout(timer);
   }, [notice]); // onClose only clears the notice, so a new function each render must not restart the timer
 
@@ -33,6 +34,10 @@ export function Notice({ notice, onClose }) {
               ? <AlertTriangle size={18} color="var(--cc-red)" style={{ flexShrink: 0, marginTop: 1 }} />
               : <CheckCircle2 size={18} color="var(--cc-green-ink)" style={{ flexShrink: 0, marginTop: 1 }} />}
             <span style={{ flex: 1 }}>{notice.text}</span>
+            {notice.action && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ margin: "-4px 0" }}
+                onClick={() => { onClose(); notice.action.onClick(); }}>{notice.action.label}</button>
+            )}
             <button
               type="button"
               onClick={onClose}
