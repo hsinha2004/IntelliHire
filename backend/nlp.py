@@ -55,9 +55,13 @@ except Exception as e:
 
 # ============== NLP PIPELINE ==============
 
-# Skills whose name is also an everyday word ("go to market", "R&D") count only when written unambiguously.
+# Skills whose name is also an everyday word ("go to market", "R&D") or a company ("Adobe India Hackathon")
+# count only when written unambiguously.
 UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
-                     "r": ["r programming", "r language", "rstudio", "r studio"]}
+                     "r": ["r programming", "r language", "rstudio", "r studio"],
+                     "adobe": [f"adobe {p}" for p in ("photoshop", "illustrator", "indesign", "xd", "premiere", "after effects",
+                                                      "lightroom", "audition", "animate", "acrobat", "creative suite",
+                                                      "creative cloud", "analytics", "experience manager", "aem", "firefly")]}
 
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 

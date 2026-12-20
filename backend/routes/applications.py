@@ -134,7 +134,7 @@ def backfill_portal_applications(user: dict) -> None:
 
 def sync_portal_stages(user: dict, apps: List[dict]) -> None:
     """Keeps each portal job's stage in line with the recruiter's decision, and the decision on the row.
-    Only the recruiter moves these; the candidate cannot (see update_application)."""
+    Only the recruiter moves these, until the job is deleted (see update_application)."""
     portal = [a for a in apps if a.get("job_id")]
     if not portal:
         return
@@ -205,7 +205,8 @@ def get_application(app_id: str, user: dict = Depends(current_user)):
 def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
-    if app.get("job_id") and changes.get("status", app["status"]) != app["status"]:
+    # Once the recruiter deletes the job nobody else can move it, so the stage is the candidate's again.
+    if app.get("job_id") and app.get("decision") != "closed" and changes.get("status", app["status"]) != app["status"]:
         raise HTTPException(status_code=403, detail="The recruiter sets the status of jobs you applied to on IntelliHire")
     if changes.get("url") and changes["url"] != app.get("url") and applications_collection.find_one(
             {"user_id": user["id"], "url": changes["url"], "_id": {"$ne": app["_id"]}}, {"_id": 1}):

@@ -219,7 +219,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
             </div>
 
             <div className="trk-row">
-              {app.job_id ? (
+              {app.job_id && app.decision !== "closed" ? (
                 <div className="trk-field">
                   <span className="form-label">Status</span>
                   <p className="trk-fixed">
@@ -459,10 +459,10 @@ export default function ApplicationTracker({ onNotice }) {
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
                     {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
-                    {!app.job_id && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
+                    {!(app.job_id && app.decision !== "closed") && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
                   </td>
                   <td className="acts wide">
-                    {app.job_id ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
+                    {app.job_id && app.decision !== "closed" ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
                   </td>
                 </tr>
                 );

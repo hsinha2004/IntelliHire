@@ -315,6 +315,9 @@ def test_tracker_follows_portal_applications():
     assert tracked()["decision"] == "rejected"  # re-applying does not undo the recruiter's decision
     api.delete(f"/api/jobs/{job_id}", headers=rec)
     assert (tracked()["status"], tracked()["decision"]) == ("rejected", "closed")
+    # No recruiter can move it any more, so the candidate can, and the stage they pick sticks.
+    assert api.patch(f"/api/applications/{tracked()['id']}", headers=cand, json={"status": "saved"}).status_code == 200
+    assert (tracked()["status"], tracked()["decision"]) == ("saved", "closed")
 
     # An application made before the tracker followed them shows up once; deleting it afterwards sticks.
     old = api.post("/api/jobs/", headers=rec, json={"title": "Old", "company": "C", "description": "Python developer"}).json()["job_id"]

@@ -29,6 +29,10 @@ def test_everyday_words_are_not_skills():
     assert not {"go", "r"} & set(found)
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Services in Golang; analysis in R programming"))
     assert {"go", "r"} <= set(found)
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Participant, Adobe India Hackathon 2025."))
+    assert "adobe" not in found  # a company, not a tool
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Designed screens in Adobe XD and Adobe Photoshop."))
+    assert {"adobe", "photoshop"} <= set(found)
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Built a Sales Dashboard; ran model training for the sales team."))
     assert not {"sales", "training"} & set(found)
 
