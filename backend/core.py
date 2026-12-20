@@ -36,9 +36,7 @@ signups_collection = db["signups"]  # sign-up links not yet used; gone after a d
 def create_indexes():
     """Run at start (and by the tests after they reset the database)."""
     # Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
-    # shortcut: lower-cases old rows on every start; drop the update_many once all deployments have run it.
     try:
-        users_collection.update_many({"email": {"$regex": "[A-Z]"}}, [{"$set": {"email": {"$toLower": "$email"}}}])
         users_collection.create_index("email", unique=True)
     except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
         print(f"Warning: could not enforce unique emails: {e}")
@@ -196,17 +194,15 @@ AI_IP_DAILY_LIMIT = int(os.getenv("AI_IP_DAILY_LIMIT") or 100)
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 @contextmanager
-def ai_quota(user: dict):
-    """Counts one AI generation against the user's daily cap (429 once used up); a failed generation is not counted."""
+def daily_caps(caps: list):
+    """Counts one use against each (key, limit, message) for today, 429 once one is used up; a failed use is not counted."""
     day = f"{datetime.utcnow():%Y-%m-%d}"
-    caps = [(f"{user['id']}:{day}", AI_DAILY_LIMIT, f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")]
-    if user.get("ip"):
-        caps.append((f"ip:{user['ip']}:{day}", AI_IP_DAILY_LIMIT, "Too many AI requests from your network today. It resets at midnight UTC."))
     counted = []
     def undo():
         for k in counted:
             ai_usage_collection.update_one({"_id": k}, {"$inc": {"count": -1}})
     for key, limit, message in caps:
+        key = f"{key}:{day}"
         doc = ai_usage_collection.find_one_and_update(
             {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
             upsert=True, return_document=True,
@@ -220,6 +216,13 @@ def ai_quota(user: dict):
     except Exception:
         undo()
         raise
+
+def ai_quota(user: dict):
+    """Counts one AI generation against the user's and their network's daily caps."""
+    caps = [(user["id"], AI_DAILY_LIMIT, f"Daily AI limit reached ({AI_DAILY_LIMIT}). It resets at midnight UTC.")]
+    if user.get("ip"):
+        caps.append((f"ip:{user['ip']}", AI_IP_DAILY_LIMIT, "Too many AI requests from your network today. It resets at midnight UTC."))
+    return daily_caps(caps)
 
 # Flash-Lite: ~4 s per resume review vs ~30 s on Flash, and the free tier allows 500 requests/day vs 20.
 # shortcut: free-tier limits are per Google project, shared by all users; set up billing past ~500 AI calls a day.

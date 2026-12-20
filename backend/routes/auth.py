@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, Header, HTTPException
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
-from core import (APP_URL, ai_usage_collection, applications_collection, current_user, email_configured,
+from core import (APP_URL, ai_usage_collection, applications_collection, current_user, daily_caps, email_configured,
                   hash_password, jobs_collection, make_token, oid, parse_mongo_id, remove_resumes,
                   send_email, signups_collection, users_collection, verify_password)
 from routes.jobs import remove_job
@@ -46,7 +46,16 @@ class AuthResponse(BaseModel):
     access_token: str
     user: UserResponse
 
-@router.post("/auth/register")
+MAIL_IP_DAILY_LIMIT = 50  # generous, because a whole campus can share one IP
+MAIL_LIMIT_MESSAGE = "Too many emails requested from your network today. Please try again tomorrow."
+
+def mail_cap(x_real_ip: Optional[str] = Header(None)):
+    """Sign-up and reset emails go to any typed address: without a cap one script could use up the site's email quota.
+    Every request counts, emailed or not, so a 429 never tells which addresses have an account."""
+    with daily_caps([(f"mail:{x_real_ip}", MAIL_IP_DAILY_LIMIT, MAIL_LIMIT_MESSAGE)] if x_real_ip else []):
+        yield
+
+@router.post("/auth/register", dependencies=[Depends(mail_cap)])
 def register_user(user: UserCreate):
     """Emails a link to finish sign-up. Answers the same whether or not the email has an account,
     so sign-up cannot tell anyone who is registered; the password is chosen on the link, so nobody
@@ -120,12 +129,12 @@ class ResetPasswordRequest(BaseModel):
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
-@router.post("/auth/forgot-password")
+@router.post("/auth/forgot-password", dependencies=[Depends(mail_cap)])
 def forgot_password(body: ForgotPasswordRequest):
     """Emails a one-hour reset link. Answers the same whether or not the email is registered."""
     if not email_configured():
         raise HTTPException(status_code=503, detail="Password reset by email is not set up on this server yet")
-    user = users_collection.find_one({"email": clean_email(body.email)})
+    user =users_collection.find_one({"email": clean_email(body.email)})
     # At most one reset email per account every RESET_RESEND, so nobody can flood an inbox or burn the mail quota.
     if user and user.get("reset_expires", datetime.min) <= datetime.utcnow() + RESET_TTL - RESET_RESEND:
         token = secrets.token_urlsafe(32)

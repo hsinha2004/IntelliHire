@@ -356,6 +356,18 @@ def test_sign_up_does_not_reveal_who_has_an_account():
     assert api.post("/api/auth/login", data={"username": "fresh@test.dev", "password": "freshpass1"}).status_code == 200
 
 
+def test_sign_up_and_reset_emails_are_capped_per_network(monkeypatch):
+    monkeypatch.setattr(auth, "MAIL_IP_DAILY_LIMIT", 2)
+    monkeypatch.setattr(auth, "email_configured", lambda: True)
+    monkeypatch.setattr(auth, "send_email", lambda *a: None)
+    ip = {"X-Real-IP": "203.0.113.9"}
+    reg = lambda email, h=ip: api.post("/api/auth/register", headers=h, json={"email": email, "name": "T", "role": "candidate"}).status_code
+    forgot = lambda: api.post("/api/auth/forgot-password", headers=ip, json={"email": "nobody@test.dev"}).status_code
+    assert reg("cap1@test.dev") == 200 and forgot() == 200
+    assert reg("cap2@test.dev") == 429 and forgot() == 429  # a third email request from this network today
+    assert reg("cap2@test.dev", {"X-Real-IP": "203.0.113.10"}) == 200  # other networks are unaffected
+
+
 def test_account_without_password_cannot_be_claimed_by_logging_in():
     core.users_collection.insert_one({"email": "old@test.dev", "name": "Old", "role": "candidate"})
     assert api.post("/api/auth/login", data={"username": "old@test.dev", "password": "anything123"}).status_code == 401
@@ -678,6 +690,7 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     sent = []
     monkeypatch.setattr(digest, "email_configured", lambda: True)
     monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
+    monkeypatch.setattr(jobs, "email_configured", lambda: False)  # set below, once the "not set up" answer is checked
     cand, rec, other = register("mail.c@test.dev"), register("mail.r@test.dev", "recruiter"), register("mail.o@test.dev", "recruiter")
     resume_id = upload_resume(cand, "Python developer.")
     job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev\nBcc: x@evil.dev", "company": "Acme", "description": "Python developer"}).json()["job_id"]
@@ -701,6 +714,8 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     assert status(resume_id, "accepted") == 200 and len(sent) == 2
     msg = lambda who, rid, text="Interview: https://meet.example/abc": api.post(
         f"/api/jobs/{job_id}/candidates/{rid}/message", headers=who, json={"message": text})
+    assert msg(rec, resume_id).status_code == 503 and len(sent) == 2  # never "sent" when nothing can be sent
+    monkeypatch.setattr(jobs, "email_configured", lambda: True)
     assert msg(rec, resume_id).status_code == 200 and "https://meet.example/abc" in sent[-1][2] and len(sent) == 3
     assert "Stop these emails" not in sent[-1][2]
     assert msg(other, resume_id).status_code == 404  # not their job

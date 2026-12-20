@@ -66,7 +66,6 @@ UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"
 EMPLOYERS = {"salesforce", "tableau", "hubspot", "oracle", "sap"}
 EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
 EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technologies|hackathon)(?![a-z0-9]))'
-RECHECKED_SKILLS = [*UNAMBIGUOUS_FORMS, *EMPLOYERS]
 
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 
@@ -470,18 +469,6 @@ class NLPPipeline:
 
 # Initialize NLP pipeline
 nlp_pipeline = NLPPipeline()
-
-# shortcut: re-checks old resumes on every start; drop once all deployments have run it.
-# Resumes read before "go"/"r" needed an unambiguous form may list them for "go-to-market" or "R&D".
-try:
-    for r in db["resumes"].find({"skills": {"$in": RECHECKED_SKILLS}}, {"skills": 1, "extracted_text": 1}):
-        text = nlp_pipeline.preprocess_text(nlp_pipeline.normalize_aliases(r.get("extracted_text") or ""))
-        wrong = [k for k in RECHECKED_SKILLS if k in r["skills"] and not re.search(skill_pattern(k), text)]
-        if wrong:
-            db["resumes"].update_one({"_id": r["_id"]}, {"$pull": {"skills": {"$in": wrong}},
-                                                         "$unset": {f"skill_strength.{k}": "" for k in wrong}})
-except Exception as e:  # the DB is not reachable yet
-    print(f"Warning: could not re-check old resume skills: {e}")
 
 
 def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:

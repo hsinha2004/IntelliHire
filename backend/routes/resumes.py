@@ -204,8 +204,11 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
     earlier = resumes_collection.find_one({"user_id": user["id"], f"application_status.{job_id}": {"$exists": True}},
                                           {"application_status": 1})
     status = earlier["application_status"][job_id] if earlier else "pending"
-    resumes_collection.update_one({"_id": oid(resume_id)}, {"$addToSet": {"applied_jobs": job_id},
-                                                            "$set": {f"application_status.{job_id}": status}})
+    # Conditional, so a double-click that passed the check above twice applies (and emails) only once.
+    if not resumes_collection.update_one({"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
+                                         {"$push": {"applied_jobs": job_id},
+                                          "$set": {f"application_status.{job_id}": status}}).matched_count:
+        raise HTTPException(status_code=409, detail="You already applied to this job")
     track_portal_application(user, job)
     background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
                         f"Your application for {job['title']} at {job['company']} was sent. The recruiter sees your resume "

@@ -6,9 +6,7 @@ from typing import List, Literal, Optional
 from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from pymongo import ReturnDocument
-
-from core import (ai_usage_collection, approved_recruiter, current_recruiter, jobs_collection, oid, own_job,
+from core import (approved_recruiter, current_recruiter, daily_caps, email_configured, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import score_against
@@ -267,22 +265,18 @@ def message_candidate(job_id: str, resume_id: str, body: CandidateMessage, user:
         raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job.")
     if not body.message.strip():
         raise HTTPException(status_code=422, detail="The message is empty")
-    key = f"msg:{user['id']}:{datetime.utcnow():%Y-%m-%d}"
-    count = ai_usage_collection.find_one_and_update(  # same daily counters as the AI cap; they expire after 2 days
-        {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"created_at": datetime.utcnow()}},
-        upsert=True, return_document=ReturnDocument.AFTER)["count"]
-    if count > MESSAGE_DAILY_LIMIT:
-        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
-        raise HTTPException(status_code=429, detail=f"Daily message limit reached ({MESSAGE_DAILY_LIMIT}). It resets at midnight UTC.")
-    try:
-        notify_applicant(resume["user_id"], f"Message from {job['company']} about {job['title']}",
-                         f"{user.get('name') or 'The recruiter'} at {job['company']} sent you a message about {job['title']}:\n\n"
-                         f"----------\n{body.message.strip()}\n----------\n\n"
-                         "IntelliHire passes this message on but did not write it. Be careful with links, and never pay a fee "
-                         "or share a password to get a job. Replies to this email are not read, so use the contact details "
-                         "in the message.", automatic=False)
-    except Exception:
-        ai_usage_collection.update_one({"_id": key}, {"$inc": {"count": -1}})
-        raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
+    if not email_configured():  # notify_applicant would only log it, and the recruiter would think it was sent
+        raise HTTPException(status_code=503, detail="Email is not set up on this server, so messages cannot be sent")
+    with daily_caps([(f"msg:{user['id']}", MESSAGE_DAILY_LIMIT,
+                      f"Daily message limit reached ({MESSAGE_DAILY_LIMIT}). It resets at midnight UTC.")]):
+        try:
+            notify_applicant(resume["user_id"], f"Message from {job['company']} about {job['title']}",
+                             f"{user.get('name') or 'The recruiter'} at {job['company']} sent you a message about {job['title']}:\n\n"
+                             f"----------\n{body.message.strip()}\n----------\n\n"
+                             "IntelliHire passes this message on but did not write it. Be careful with links, and never pay a fee "
+                             "or share a password to get a job. Replies to this email are not read, so use the contact details "
+                             "in the message.", automatic=False)
+        except Exception:
+            raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
     return {"message": "Message sent"}
 
