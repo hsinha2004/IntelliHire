@@ -5,7 +5,7 @@ import { authAPI, errorMessage as errorText } from "../services/api";
 import { authStyles } from "./Login";
 import { Flap } from "../components/Concourse";
 
-const AuthCard = ({ title, subtitle, error, children }) => (
+const AuthCard = ({ title, subtitle, error, children, ask = "Remembered it?" }) => (
   <div className="auth-page">
       <div className="auth-form-container">
         <h1 className="auth-band"><Flap value={title} from="" /></h1>
@@ -22,7 +22,7 @@ const AuthCard = ({ title, subtitle, error, children }) => (
           {children}
           <div className="form-footer">
             <p>
-              Remembered it?{" "}
+              {ask}{" "}
               <Link to="/login" className="form-link">Sign in</Link>
             </p>
           </div>
@@ -77,12 +77,12 @@ export const ForgotPassword = () => {
   );
 };
 
-export const ResetPassword = () => {
+export const ResetPassword = ({ signUp = false }) => {
   const [params] = useSearchParams();
   const token = params.get("token") || "";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState(token ? null : "This reset link is incomplete. Request a new one.");
+  const [error, setError] = useState(token ? null : "This link is incomplete. Open the newest one from your email.");
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
 
@@ -92,23 +92,25 @@ export const ResetPassword = () => {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await authAPI.resetPassword(token, password);
+      const res = await (signUp ? authAPI.confirmSignUp : authAPI.resetPassword)(token, password);
       const user = res.data.user;
       localStorage.setItem("token", res.data.access_token);
       localStorage.setItem("user", JSON.stringify(user));
       navigate(user.role === "recruiter" ? "/recruiter" : "/candidate");
     } catch (err) {
-      setError(errorText(err, "Could not reset the password. Request a new link."));
+      setError(errorText(err, "Could not save the password. Try the link again."));
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <AuthCard title="Choose a new password" subtitle="This signs you out on every other device" error={error}>
+    <AuthCard error={error} {...(signUp
+      ? { title: "Choose a password", subtitle: "Saving it creates your account", ask: "Already have an account?" }
+      : { title: "Choose a new password", subtitle: "This signs you out on every other device" })}>
       <form onSubmit={handleSubmit} className="auth-form">
         <div className="form-group">
-          <label htmlFor="password" className="form-label">New password</label>
+          <label htmlFor="password" className="form-label">{signUp ? "Password (8+ characters)" : "New password"}</label>
           <input
             type="password" id="password" className="form-input" minLength={8} autoComplete="new-password"
             value={password} onChange={(e) => setPassword(e.target.value)} required disabled={isLoading || !token}
@@ -122,7 +124,7 @@ export const ResetPassword = () => {
           />
         </div>
         <button type="submit" className="btn btn-primary btn-full" disabled={isLoading || !token}>
-          {isLoading ? "Saving..." : "Save new password"}
+          {isLoading ? "Saving..." : signUp ? "Create account" : "Save new password"}
         </button>
       </form>
     </AuthCard>

@@ -13,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 
 from core import (APP_URL, ai_usage_collection, applications_collection, current_user, email_configured,
                   hash_password, jobs_collection, make_token, oid, parse_mongo_id, remove_resumes,
-                  send_email, users_collection, verify_password)
+                  send_email, signups_collection, users_collection, verify_password)
 from routes.jobs import remove_job
 
 router = APIRouter()
@@ -21,15 +21,20 @@ router = APIRouter()
 def clean_email(email: str) -> str:
     return email.strip().lower()
 
-EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"  # the shape of an address; owning it is checked by reset links and Google sign-in
+EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"  # the shape of an address; owning it is checked by the emailed links and Google
 MIN_PASSWORD = 8
 FRESH_SIGN_IN_SECONDS = 600
+SIGN_UP_TTL = timedelta(hours=24)
+SIGN_UP_SENT = {"message": "Check your email to finish signing up. If it doesn't arrive in a few minutes, look in spam."}
 
 class UserCreate(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=EMAIL)
     name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=MIN_PASSWORD, max_length=128)
     role: Literal["candidate", "recruiter"]
+
+class ConfirmSignUp(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=MIN_PASSWORD, max_length=128)
 
 class UserResponse(BaseModel):
     id: str
@@ -41,21 +46,50 @@ class AuthResponse(BaseModel):
     access_token: str
     user: UserResponse
 
-@router.post("/auth/register", response_model=AuthResponse)
+@router.post("/auth/register")
 def register_user(user: UserCreate):
-    """Register a new user"""
-    if users_collection.find_one({"email": clean_email(user.email)}):
-        raise HTTPException(status_code=400, detail="Email already registered")
-
-    user_dict = user.model_dump(exclude={"password"})
-    user_dict["email"] = clean_email(user.email)
-    user_dict["password_hash"] = hash_password(user.password)
-    user_dict["created_at"] = datetime.utcnow()
+    """Emails a link to finish sign-up. Answers the same whether or not the email has an account,
+    so sign-up cannot tell anyone who is registered; the password is chosen on the link, so nobody
+    can set one for an address they do not own."""
+    email, now = clean_email(user.email), datetime.utcnow()
+    if signups_collection.find_one({"email": email, "sent_at": {"$gt": now - RESET_RESEND}}):
+        return SIGN_UP_SENT  # one email per address every 5 minutes, so nobody can flood an inbox
+    if users_collection.find_one({"email": email}):
+        pending = {}
+        subject = "You already have an IntelliHire account"
+        body = (f"Hi,\n\nSomeone, maybe you, tried to sign up with this email, but it already has an account.\n"
+                f"Sign in: {APP_URL}/login\nForgot your password? {APP_URL}/forgot-password\n\n"
+                "If this wasn't you, ignore this email. Nothing has changed.")
+    else:
+        token = secrets.token_urlsafe(32)
+        pending = {"token_hash": _token_hash(token), "name": user.name, "role": user.role}
+        subject = "Finish creating your IntelliHire account"
+        body = (f"Hi {user.name},\n\nChoose a password to finish creating your account (the link works for 24 hours):\n"
+                f"{APP_URL}/confirm-sign-up?token={token}\n\nIf you did not sign up, ignore this email.")
+    signups_collection.replace_one({"email": email}, {"email": email, "sent_at": now, "expires": now + SIGN_UP_TTL, **pending},
+                                   upsert=True)
+    if not email_configured():
+        # shortcut: local servers have no email, so the link goes to the server log; production sets SMTP_HOST.
+        print(f"Email is not set up. Sign-up email for {email}:\n{body}")
+        return SIGN_UP_SENT
     try:
-        result = users_collection.insert_one(user_dict)
-    except DuplicateKeyError:  # the same email registered at the same moment
-        raise HTTPException(status_code=400, detail="Email already registered")
+        send_email(email, subject, body)
+    except Exception as e:
+        print(f"Sign-up email failed: {e}")
+        signups_collection.delete_one({"email": email})  # so "try again" really sends a new email
+        raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
+    return SIGN_UP_SENT
 
+@router.post("/auth/confirm-sign-up", response_model=AuthResponse)
+def confirm_sign_up(body: ConfirmSignUp):
+    pending = signups_collection.find_one_and_delete({"token_hash": _token_hash(body.token), "expires": {"$gt": datetime.utcnow()}})
+    if not pending:
+        raise HTTPException(status_code=400, detail="This sign-up link is invalid or has expired. Sign up again.")
+    try:
+        result = users_collection.insert_one({"email": pending["email"], "name": pending["name"], "role": pending["role"],
+                                              "password_hash": hash_password(body.password), "created_at": datetime.utcnow()})
+    except DuplicateKeyError:  # signed up with Google after the link was sent
+        raise HTTPException(status_code=400, detail="This email already has an account. Sign in instead.")
     new_user = parse_mongo_id(users_collection.find_one({"_id": result.inserted_id}))
     return {"access_token": make_token(new_user["id"]), "user": new_user}
 
@@ -162,7 +196,7 @@ def google_login(body: GoogleLogin):
             pass
     update = {"$set": {"google_sub": info["sub"]}}
     if user and user.get("password_hash") and not user.get("google_sub"):
-        # Sign-up never checks email ownership, so someone else may have made this account first and know its
+        # Accounts made before sign-up emailed a link never proved they own the email, so someone else may know its
         # password: on first Google link the password and every session made with it stop working.
         update = {"$set": {"google_sub": info["sub"], "password_changed_at": int(time.time())}, "$unset": {"password_hash": ""}}
     user = users_collection.find_one_and_update({"email": email}, update, return_document=True)

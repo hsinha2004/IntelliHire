@@ -49,6 +49,7 @@ export const authAPI = {
   forgotPassword: (email) => api.post("/auth/forgot-password", { email }),
 
   resetPassword: (token, password) => api.post("/auth/reset-password", { token, password }),
+  confirmSignUp: (token, password) => api.post("/auth/confirm-sign-up", { token, password }),
 
   config: () => api.get("/auth/config"),
   google: (credential, role) => api.post("/auth/google", { credential, role }),

@@ -31,6 +31,7 @@ jobs_collection = db["jobs"]
 ai_feedback_cache = db["ai_feedback_cache"]
 applications_collection = db["applications"]
 ai_usage_collection = db["ai_usage"]
+signups_collection = db["signups"]  # sign-up links not yet used; gone after a day
 
 def create_indexes():
     """Run at start (and by the tests after they reset the database)."""
@@ -45,6 +46,11 @@ def create_indexes():
         ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
     except Exception as e:
         print(f"Warning: could not set AI usage expiry: {e}")
+    try:
+        signups_collection.create_index("email", unique=True)
+        signups_collection.create_index("expires", expireAfterSeconds=0)
+    except Exception as e:
+        print(f"Warning: could not set sign-up indexes: {e}")
     # One tracker entry per portal job and per job link, so a double-click on Apply cannot add two.
     for field in ("job_id", "url"):
         try:

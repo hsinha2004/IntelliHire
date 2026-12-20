@@ -1,24 +1,20 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Flap } from "../components/Concourse";
 import { authStyles } from "./Login";
-import { Eye, EyeOff, AlertCircle } from "lucide-react";
-import { authAPI } from "../services/api";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { authAPI, errorMessage as errorText } from "../services/api";
 import GoogleButton from "../components/GoogleButton";
 
 const Register = () => {
   const [formData, setFormData] = useState({
     name: "",
     email: "",
-    password: "",
-    confirmPassword: "",
     role: "candidate",
   });
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
-  const navigate = useNavigate();
+  const [sent, setSent] = useState(null);
 
   const handleChange = (e) => {
     setFormData({
@@ -30,18 +26,6 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    // Validation
-    if (formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match");
-      return;
-    }
-
-    if (formData.password.length < 8) {
-      setError("Password must be at least 8 characters");
-      return;
-    }
-
     setIsLoading(true);
     setError(null);
 
@@ -49,26 +33,11 @@ const Register = () => {
       const response = await authAPI.register({
         name: formData.name,
         email: formData.email,
-        password: formData.password,
         role: formData.role,
       });
-
-      localStorage.setItem("token", response.data.access_token);
-      localStorage.setItem("user", JSON.stringify(response.data.user));
-
-      // Redirect based on role
-      if (formData.role === "candidate") {
-        navigate("/candidate");
-      } else {
-        navigate("/recruiter");
-      }
+      setSent(response.data.message);
     } catch (err) {
-      console.error("Registration error:", err);
-      setError(
-        err.response?.data?.detail || 
-        err.message ||
-        "Registration failed. Please try again."
-      );
+      setError(errorText(err, "Couldn't send the sign-up email. Check the address and try again."));
     } finally {
       setIsLoading(false);
     }
@@ -83,7 +52,7 @@ const Register = () => {
           <h1 className="auth-band"><Flap value="Create account" from="" /></h1>
           <div className="auth-form-wrapper">
             <div className="form-header">
-              <p>Fill in your details to get started</p>
+              <p>We'll email you a link to choose your password</p>
             </div>
 
             {error && (
@@ -93,6 +62,12 @@ const Register = () => {
               </div>
             )}
 
+            {sent ? (
+              <div className="error-message" role="status" style={{ color: "var(--cc-green-ink)", background: "var(--cc-tint-green)", borderColor: "rgba(30, 107, 52, 0.35)" }}>
+                <CheckCircle2 size={18} />
+                <span>{sent}</span>
+              </div>
+            ) : (<>
             <form onSubmit={handleSubmit} className="auth-form">
               {/* Role Selection */}
               <div className="form-group">
@@ -165,65 +140,6 @@ const Register = () => {
                 </div>
               </div>
 
-              <div className="form-row">
-                <div className="form-group">
-                  <label htmlFor="password" className="form-label">
-                    Password
-                  </label>
-                  <div className="input-wrapper">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      id="password"
-                      name="password"
-                      value={formData.password}
-                      onChange={handleChange}
-                      placeholder="Create password"
-                      className="form-input"
-                      required
-                      minLength={8}
-                      disabled={isLoading}
-                    />
-                    <button
-                      type="button"
-                      className="password-toggle"
-                      onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                      disabled={isLoading}
-                    >
-                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="confirmPassword" className="form-label">
-                    Confirm Password
-                  </label>
-                  <div className="input-wrapper">
-                    <input
-                      type={showConfirmPassword ? "text" : "password"}
-                      id="confirmPassword"
-                      name="confirmPassword"
-                      value={formData.confirmPassword}
-                      onChange={handleChange}
-                      placeholder="Confirm password"
-                      className="form-input"
-                      required
-                      disabled={isLoading}
-                    />
-                    <button
-                      type="button"
-                      className="password-toggle"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      aria-label={showConfirmPassword ? "Hide password" : "Show password"}
-                      disabled={isLoading}
-                    >
-                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               <div className="form-terms">
                 <label className="terms-checkbox">
                   <input type="checkbox" required disabled={isLoading} />
@@ -244,7 +160,7 @@ const Register = () => {
                 {isLoading ? (
                   <>
                     <span className="spinner"></span>
-                    Creating account...
+                    Sending...
                   </>
                 ) : (
                     "Create Account"
@@ -252,6 +168,7 @@ const Register = () => {
               </button>
             </form>
             <GoogleButton role={formData.role} onError={setError} />
+            </>)}
 
             <div className="form-footer">
               <p>

@@ -84,6 +84,7 @@ function AnimatedRoutes() {
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/confirm-sign-up" element={<ResetPassword signUp />} />
           <Route path="/terms" element={<Legal doc="terms" />} />
           <Route path="/privacy" element={<Legal doc="privacy" />} />
           <Route path="/grievance" element={<Navigate to="/privacy#grievance" replace />} />

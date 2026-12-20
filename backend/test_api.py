@@ -38,8 +38,21 @@ def clean_db():
     core.client.drop_database("intellihire_test")
 
 
+def sign_up(email, role="candidate"):
+    """Submits sign-up and returns the emailed text."""
+    sent = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(auth, "email_configured", lambda: True)
+        mp.setattr(auth, "send_email", lambda to, subject, body: sent.append(body))
+        r = api.post("/api/auth/register", json={"email": email, "name": "Test", "role": role})
+    assert r.status_code == 200, r.text
+    assert r.json() == auth.SIGN_UP_SENT
+    return sent[0] if sent else None
+
+
 def register(email, role="candidate", approved=True):
-    r = api.post("/api/auth/register", json={"email": email, "name": "Test", "password": "secret123", "role": role})
+    token = sign_up(email, role).split("token=")[1].split()[0]
+    r = api.post("/api/auth/confirm-sign-up", json={"token": token, "password": "secret123"})
     assert r.status_code == 200, r.text
     if role == "recruiter" and approved:  # what ops/approve-recruiter.sh does
         core.users_collection.update_one({"email": email}, {"$set": {"approved": True}})
@@ -320,8 +333,22 @@ def test_tracker_follows_portal_applications():
 def test_email_is_case_insensitive():
     register("Mixed.Case@Test.dev")
     assert api.post("/api/auth/login", data={"username": "mixed.case@test.dev ", "password": "secret123"}).status_code == 200
-    r = api.post("/api/auth/register", json={"email": "MIXED.case@test.dev", "name": "T", "password": "secret123", "role": "candidate"})
-    assert r.status_code == 400
+    assert "already has an account" in sign_up("MIXED.case@test.dev")
+
+
+def test_sign_up_does_not_reveal_who_has_an_account():
+    register("taken@test.dev")
+    taken, new = sign_up("taken@test.dev"), sign_up("fresh@test.dev")  # same answer, checked in sign_up()
+    assert "token=" not in taken and "already has an account" in taken
+    assert sign_up("fresh@test.dev") is None  # one email per 5 minutes
+    assert api.post("/api/auth/login", data={"username": "fresh@test.dev", "password": "secret123"}).status_code == 401
+
+    token = new.split("token=")[1].split()[0]
+    assert api.post("/api/auth/confirm-sign-up", json={"token": token, "password": "short12"}).status_code == 422
+    r = api.post("/api/auth/confirm-sign-up", json={"token": token, "password": "freshpass1"})
+    assert r.status_code == 200 and r.json()["user"]["email"] == "fresh@test.dev"
+    assert api.post("/api/auth/confirm-sign-up", json={"token": token, "password": "freshpass1"}).status_code == 400  # single use
+    assert api.post("/api/auth/login", data={"username": "fresh@test.dev", "password": "freshpass1"}).status_code == 200
 
 
 def test_account_without_password_cannot_be_claimed_by_logging_in():
@@ -621,9 +648,7 @@ def test_live_jobs_refresh_and_learning_skip_saved_results(monkeypatch):
 
 
 def test_sign_up_rules_and_sign_out_everywhere():
-    bad = lambda **kw: api.post("/api/auth/register", json={"email": "rules@test.dev", "name": "T", "password": "secret123", "role": "candidate", **kw})
-    assert bad(email="not-an-email").status_code == 422
-    assert bad(password="short12").status_code == 422  # 7 characters
+    assert api.post("/api/auth/register", json={"email": "not-an-email", "name": "T", "role": "candidate"}).status_code == 422
     me = register("rules@test.dev")
     assert api.get("/api/users/me", headers={"Authorization": "Bearer \u00e9.1.x".encode("latin-1")}).status_code == 401  # not a 500
     assert api.post("/api/users/me/sign-out-everywhere", headers=me).status_code == 200

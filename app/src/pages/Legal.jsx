@@ -16,7 +16,7 @@ const privacy = (
 
     <h2>What we collect</h2>
     <ul>
-      <li><b>Account:</b> your name, email and role. Your password is stored only as a salted hash, never as text. If you use Google sign-in we keep your Google account ID, not your Google password.</li>
+      <li><b>Account:</b> your name, email and role. Your password is stored only as a salted hash, never as text. If you use Google sign-in we keep your Google account ID, not your Google password. When you sign up we email you a link; until you use it we keep only your email, name and role, for at most 24 hours.</li>
       <li><b>Resumes:</b> the PDFs you upload, the text read from them, and the skills found in that text.</li>
       <li><b>Your activity:</b> jobs you track and their stages, applications you send to posted jobs, skills you mark as learned, your weekly-email choice, and how many AI requests you and your network (IP address) made today. These counters are deleted after 2 days.</li>
       <li><b>Recruiters:</b> the job postings you create and your decisions on applicants.</li>
