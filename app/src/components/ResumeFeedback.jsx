@@ -2,9 +2,9 @@ import React, { useState } from "react";
 import { CheckCircle2, AlertTriangle, Sparkles, Loader2, ArrowDown, Check, Copy } from "lucide-react";
 import { motion } from "framer-motion";
 import { resumeAPI, errorMessage } from "../services/api";
+import { scoreTone } from "./Concourse";
 
 const RING = 2 * Math.PI * 60;
-const tone = (score) => (score >= 75 ? "hi" : score >= 50 ? "mid" : "lo");
 const SECTION_VIEWS = [["issues", "Issues"], ["ai_rewrite", "Rewrite"], ["bullet_fixes", "Bullet fixes"]];
 
 const ResumeFeedback = ({ resumeId, jobs = [] }) => {
@@ -80,7 +80,7 @@ const ResumeFeedback = ({ resumeId, jobs = [] }) => {
       {data && !loading && !error && (
         <motion.div className="rf-results" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
           <section className="cc-panel rf-hero">
-            <div className={`rf-ring ${tone(score)}`}>
+            <div className={`rf-ring ${scoreTone(score)}`}>
               <svg width="140" height="140" viewBox="0 0 140 140" aria-hidden="true">
                 <circle cx="70" cy="70" r="60" className="track" />
                 <motion.circle cx="70" cy="70" r="60" className="arc" strokeDasharray={RING}
@@ -110,7 +110,7 @@ const ResumeFeedback = ({ resumeId, jobs = [] }) => {
                 return (
                   <div key={i} className="cc-panel rf-section">
                     <div className="rf-section-h">
-                      <h3>{s.section} <span className={`rf-num ${tone(s.score)}`}>{s.score}/100</span></h3>
+                      <h3>{s.section} <span className={`rf-num ${scoreTone(s.score)}`}>{s.score}/100</span></h3>
                       <span className={`ltag ${issues ? "need" : "have"}`}>
                         {issues ? `${issues} issue${issues === 1 ? "" : "s"}` : <><Check size={13} aria-hidden="true" />Clean</>}
                       </span>

@@ -948,3 +948,27 @@ def test_backup_holds_every_document_and_pdf():
     pdfs = {r["file_path"].removeprefix("./") for r in core.resumes_collection.find({"file_path": {"$exists": True}})
             if os.path.exists(r["file_path"])}  # one test deletes a PDF on purpose
     assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back
+
+
+def test_recheck_skill_drops_a_skill_its_new_rule_no_longer_finds():
+    from scripts.recheck_skill import recheck
+    me, other = register("recheck@test.dev"), register("recheck2@test.dev")
+    rec = register("rrecheck@test.dev", "recruiter")
+    rid = upload_resume(me, "Frontend developer. I spend less time on CSS bugs. Built React apps.")
+    legit = upload_resume(other, "Frontend developer. Styled pages with Less CSS and React.")
+    job = api.post("/api/jobs/", headers=rec, json={"title": "Frontend Developer", "company": "A",
+                                                     "description": "Build React pages with CSS. Less time in meetings."}).json()
+    # what the old rule stored: "less" read from an everyday word
+    core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$push": {"skills": "less"}, "$set": {"skill_strength.less": 35.0}})
+    core.jobs_collection.update_one({"_id": core.oid(job["job_id"])}, {"$push": {"required_skills": "less"}})
+    app = api.post("/api/applications", headers=me, json={"title": "UI Developer", "company": "B",
+                                                         "description": "Style React pages with Less CSS and Sass."}).json()
+    assert "less" in app["match"]["matched_skills"]  # scored while the resume wrongly had it
+
+    changed = recheck("less")
+    assert changed["resumes"] >= 1 and changed["jobs"] >= 1 and changed["tracked_jobs_rescored"] >= 1
+    wrong = core.resumes_collection.find_one({"_id": core.oid(rid)})
+    assert "less" not in wrong["skills"] and "less" not in wrong["skill_strength"]
+    assert "less" in core.resumes_collection.find_one({"_id": core.oid(legit)})["skills"]  # really written: kept
+    assert "less" not in core.jobs_collection.find_one({"_id": core.oid(job["job_id"])})["required_skills"]
+    assert "less" in api.get(f"/api/applications/{app['id']}", headers=me).json()["match"]["missing_skills"]

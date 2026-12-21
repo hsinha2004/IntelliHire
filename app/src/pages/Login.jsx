@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, AlertCircle } from "lucide-react";
-import { authAPI } from "../services/api";
+import { authAPI, errorMessage } from "../services/api";
 import { Flap } from "../components/Concourse";
 import GoogleButton from "../components/GoogleButton";
 
@@ -21,8 +21,8 @@ export const authStyles = `
   .password-toggle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--cc-muted); cursor: pointer; padding: 6px; display: flex; border-radius: 4px; }
   .password-toggle:hover { color: var(--cc-ink); }
   .form-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; flex-wrap: wrap; }
-  .remember-me, .terms-checkbox { display: flex; align-items: flex-start; gap: 8px; color: var(--cc-ink-2); cursor: pointer; font-size: 14px; }
-  .remember-me input, .terms-checkbox input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--cc-ink); flex-shrink: 0; }
+  .terms-checkbox { display: flex; align-items: flex-start; gap: 8px; color: var(--cc-ink-2); cursor: pointer; font-size: 14px; }
+  .terms-checkbox input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--cc-ink); flex-shrink: 0; }
   .forgot-password, .form-link { color: var(--cc-ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--cc-amber); text-decoration-thickness: 2px; text-underline-offset: 3px; }
   .forgot-password:hover, .form-link:hover { text-decoration-color: var(--cc-ink); }
   .btn-full { width: 100%; padding-top: 12px; padding-bottom: 12px; }
@@ -84,11 +84,7 @@ const Login = () => {
       }
     } catch (err) {
       console.error("Login error:", err);
-      setError(
-        err.response?.data?.detail || 
-        err.message ||
-        "Invalid email or password. Please try again."
-      );
+      setError(errorMessage(err, "Couldn't sign in. Check your details, or wait a minute and try again."));
     } finally {
       setIsLoading(false);
     }
@@ -159,10 +155,6 @@ const Login = () => {
               </div>
 
               <div className="form-options">
-                <label className="remember-me">
-                  <input type="checkbox" disabled={isLoading} />
-                  <span>Remember me</span>
-                </label>
                 <Link to="/forgot-password" className="forgot-password">
                   Forgot password?
                 </Link>

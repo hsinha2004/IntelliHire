@@ -161,7 +161,7 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
 
     return {"message": f"Successfully uploaded {len(uploaded)} candidates", "inserted_ids": uploaded}
 
-SCORE_VERSION = 1  # bump when scoring or skill rules change, so stored applicant scores are made again
+SCORE_VERSION = 2  # bump when scoring or skill rules change, so stored applicant scores are made again
 
 
 def job_fingerprint(job: dict) -> str:

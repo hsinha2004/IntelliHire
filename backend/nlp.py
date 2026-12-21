@@ -65,10 +65,11 @@ except Exception as e:
 
 # ============== NLP PIPELINE ==============
 
-# Skills whose name is also an everyday word ("go to market", "R&D") or a company ("Adobe India Hackathon")
-# count only when written unambiguously.
+# Skills whose name is also an everyday word ("go to market", "R&D", "spend less time") or a company ("Adobe India
+# Hackathon") count only when written unambiguously. After changing these, run scripts/recheck_skill.py on the server.
 UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
                      "r": ["r programming", "r language", "rstudio", "r studio"],
+                     "less": ["less css", "lesscss", "less.js"],  # 1 in 11 job posts said "less" as a word, never the tool
                      "adobe": [f"adobe {p}" for p in ("photoshop", "illustrator", "indesign", "xd", "premiere", "after effects",
                                                       "lightroom", "audition", "animate", "acrobat", "creative suite",
                                                       "creative cloud", "analytics", "experience manager", "aem", "firefly")]}

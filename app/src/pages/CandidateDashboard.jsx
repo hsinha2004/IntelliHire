@@ -8,6 +8,7 @@ import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { GROUP_ORDER, skillGroup, skillName } from "../lib/skills";
+import { asUtc } from "../lib/dates";
 
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
@@ -503,7 +504,7 @@ const CandidateDashboard = () => {
                       <td className="file">
                         {r.filename}{analysis?.resume_id === r.resume_id && <span className="ltag cc-pill">Active</span>}
                       </td>
-                      <td className="opt cc-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : "—"}</td>
+                      <td className="opt cc-muted">{r.created_at ? asUtc(r.created_at).toLocaleDateString() : "—"}</td>
                       <td className="n">{Object.keys(r.skill_strength || {}).length}</td>
                       <td className="act">
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteResume(r.resume_id)} disabled={isDeleting === r.resume_id} aria-label={`Delete ${r.filename}`}>

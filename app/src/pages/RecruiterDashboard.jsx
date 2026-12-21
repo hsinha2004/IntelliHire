@@ -7,9 +7,10 @@ import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
+import { asUtc } from "../lib/dates";
 
 const WAIT_DAYS = 7; // a pending applicant waiting longer is flagged
-const daysSince = (d) => (d ? Math.floor((Date.now() - new Date(d.endsWith?.("Z") ? d : `${d}Z`)) / 86400000) : null);
+const daysSince = (d) => (d ? Math.floor((Date.now() - asUtc(d)) / 86400000) : null);
 // a leading = + - @ would run as a formula when the file is opened in Excel or Sheets
 const csvCell = (v) => {
   const s = String(v ?? "");
@@ -315,8 +316,8 @@ const RecruiterDashboard = () => {
   const STATUS_LABEL = { pending: "Pending", shortlisted: "Shortlisted", accepted: "Accepted", rejected: "Rejected" };
   const STATUS_TONE = { pending: "dim", shortlisted: "amber", accepted: "green", rejected: "red" };
   const totalApplicants = jobs.reduce((acc, j) => acc + (j.candidates_count || 0), 0);
-  const isToday = (d) => d && new Date(d).toDateString() === new Date().toDateString();
-  const fmtDay = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—");
+  const isToday = (d) => d && asUtc(d).toDateString() === new Date().toDateString();
+  const fmtDay = (d) => (d ? asUtc(d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—");
   // the last characters of the id: the first ones are a timestamp, the same for CVs added together
   const anon = (c) => `Candidate ${c.resume_id.slice(-5).toUpperCase()}`;
   const displayName = (c) => (blind ? anon(c) : c.name || anon(c));

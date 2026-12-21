@@ -4,6 +4,7 @@ import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
+import { asUtc } from "../lib/dates";
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 // For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
@@ -20,7 +21,6 @@ const STATUSES = [
   { id: "rejected", label: "Rejected" },
 ];
 const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
-const asUtc = (d) => new Date(d.endsWith?.("Z") ? d : `${d}Z`); // the server sends UTC without the Z
 const fmtDate = (d) => asUtc(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const fmtWhen = (d) => asUtc(d).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 // datetime-local inputs take local time without a zone

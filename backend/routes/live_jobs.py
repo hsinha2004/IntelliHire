@@ -34,7 +34,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
              "au": ("Australia", "australia", "AUD"), "ca": ("Canada", "canada", "CAD")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
-CACHE_VERSION = 4  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 5  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency) -> str:
     """"EUR 50000 - 60000" in the board's own currency: boards list euros and rupees too, not only dollars."""

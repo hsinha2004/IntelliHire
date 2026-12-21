@@ -39,6 +39,8 @@ def test_everyday_words_are_not_skills():
     assert {"tableau", "sap", "salesforce", "hubspot"} <= set(found)
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Built a Sales Dashboard; ran model training for the sales team."))
     assert not {"sales", "training"} & set(found)
+    assert "less" not in nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("You'll spend less time in meetings."))
+    assert "less" in nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Styled pages with Sass and Less CSS."))
 
 
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
