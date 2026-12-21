@@ -123,6 +123,9 @@ Rules:
 """
 
 MAX_RESUMES = 20  # each one is a PDF on the server's disk
+# Accounts are free (a "+" address is a new one), so the per-account cap alone would let one person fill the disk.
+# Generous, because a whole campus can share one IP.
+UPLOAD_IP_DAILY_LIMIT = 50
 
 @router.post("/upload-resume/")
 def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_user)):
@@ -133,7 +136,9 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
     if content is None:
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
-    file_path, raw_text, skills = read_resume_pdf(content)
+    with daily_caps([(f"upload:{user['ip']}", UPLOAD_IP_DAILY_LIMIT, "Too many resumes uploaded from your network today. "
+                      "It resets at midnight UTC.")] if user.get("ip") else []):
+        file_path, raw_text, skills = read_resume_pdf(content)
     skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
 

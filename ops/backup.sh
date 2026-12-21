@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 DIR="${BACKUP_DIR:-/home/ubuntu/backups}"
 mkdir -p "$DIR"
 FILE="$DIR/intellihire-$(date +%F).tar.gz"
+trap 'rm -f "$FILE.part"' EXIT  # a failed run (a full disk, say) must not leave its half-written file behind
 docker compose exec -T backend python backup.py > "$FILE.part"
 mv "$FILE.part" "$FILE"
 ls -1t "$DIR"/intellihire-*.tar.gz | tail -n +8 | xargs -r rm --

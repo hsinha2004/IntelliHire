@@ -560,7 +560,8 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
         jobs = [{"title": "Python Developer", "companyName": "A", "applicationLink": "javascript:alert(1)"},
                 {"title": "Senior Python Developer", "companyName": "B", "applicationLink": "https://b.dev/1"},
                 {"title": "Junior Developer", "companyName": None, "applicationLink": "https://c.dev/1",
-                 "locationRestrictions": ["India", "Nepal", "Sri Lanka", "Bhutan"]}]
+                 "locationRestrictions": ["India", "Nepal", "Sri Lanka", "Bhutan"],
+                 "minSalary": 50000, "maxSalary": 60000, "currency": "EUR"}]
         return httpx.Response(200, json={"jobs": jobs})
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
     monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
@@ -574,6 +575,7 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
     assert sorted(queries) == ["aws", "docker", "python"]  # one search per skill: boards want every word of a query
     assert [(j["title"], j["url"], j["location"]) for j in jobs] == [
         ("Python Developer", "", "Worldwide"), ("Junior Developer", "https://c.dev/1", "India, Nepal, Sri Lanka +1 more")]
+    assert jobs[1]["salary"] == "EUR 50000 - 60000"  # the board's currency, not a "$" in front of euros
 
     me = register("live@test.dev")
     assert api.get("/api/resumes/0123456789abcdef01234567/live-jobs", headers=me, params={"location": "../x"}).status_code == 422
@@ -674,14 +676,44 @@ def test_live_jobs_refresh_and_learning_skip_saved_results(monkeypatch):
     assert core.resumes_collection.find_one({"_id": core.oid(rid)})["live_job_cache"]["location"] == "in"  # weekly email keeps it
 
 
-def test_sign_up_rules_and_sign_out_everywhere():
+def test_sign_up_rules_and_sign_out_everywhere(monkeypatch):
     assert api.post("/api/auth/register", json={"email": "not-an-email", "name": "T", "role": "candidate"}).status_code == 422
+    sent = []
+    monkeypatch.setattr(auth, "email_configured", lambda: True)
+    monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append(body))
+    api.post("/api/auth/register", json={"email": "stranger@test.dev", "role": "candidate",
+                                         "name": "Claim your prize\nat https://evil.example/win"})
+    assert "evil.example" not in sent[0] and "prize" not in sent[0]  # a stranger's inbox gets none of the typed text
+    monkeypatch.undo()
     me = register("rules@test.dev")
     assert api.get("/api/users/me", headers={"Authorization": "Bearer \u00e9.1.x".encode("latin-1")}).status_code == 401  # not a 500
     assert api.post("/api/users/me/sign-out-everywhere", headers=me).status_code == 200
     assert api.get("/api/users/me", headers=me).status_code == 401
     time.sleep(1.1)  # tokens carry whole seconds
     assert api.post("/api/auth/login", data={"username": "rules@test.dev", "password": "secret123"}).status_code == 200
+
+
+def test_uploads_are_capped_per_network_and_wait_for_ocr_in_a_short_queue(monkeypatch):
+    import nlp
+    me = register("uploads@test.dev")
+    monkeypatch.setattr(resumes, "UPLOAD_IP_DAILY_LIMIT", 1)
+    cv = fitz.open()
+    cv.new_page().insert_text((50, 72), "Python developer who builds Docker services on AWS with SQL databases.")
+    up = lambda pdf, ip="198.51.100.7": api.post("/api/upload-resume/", headers={**me, "X-Real-IP": ip},
+                                                 files={"file": ("cv.pdf", pdf.tobytes(), "application/pdf")})
+    assert up(cv).status_code == 200
+    assert up(cv).status_code == 429  # a second upload from this network today
+    assert up(cv, "198.51.100.8").status_code == 200
+
+    scanned = fitz.open()
+    scanned.new_page()  # no text layer, so it needs OCR
+    files = set(os.listdir(core.UPLOAD_DIR))
+    monkeypatch.setattr(nlp, "_ocr_queue", __import__("threading").BoundedSemaphore(1))
+    nlp._ocr_queue.acquire()  # another scanned CV is already waiting
+    r = up(scanned, "198.51.100.9")
+    assert r.status_code == 503 and "Try again" in r.json()["detail"]
+    assert set(os.listdir(core.UPLOAD_DIR)) == files  # its PDF was not kept
+    assert up(cv, "198.51.100.9").status_code == 200  # a refused upload does not count against the network
 
 
 def test_ai_cap_per_network(monkeypatch):
@@ -903,3 +935,16 @@ def test_emails_have_a_branded_html_version(monkeypatch):
     assert 'Join: <a href="https://meet.example/abc" style="color:#8A5F00">meet.example</a>' in page  # others' links stay plain
     assert f'Look-alike: <a href="{site}.evil.com/x" style="color:#8A5F00">intellihire.test.evil.com</a>' in page
     assert "&bull; first point" in page
+
+
+def test_backup_holds_every_document_and_pdf():
+    import bson, io, subprocess, sys, tarfile
+    out = subprocess.run([sys.executable, "backup.py"], cwd=os.path.dirname(os.path.abspath(__file__)),
+                         capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(out), mode="r:gz") as tar:
+        names = tar.getnames()
+        dumped = {m.name: len(bson.decode_all(tar.extractfile(m).read())) for m in tar.getmembers() if m.name.endswith(".bson")}
+    assert dumped == {f"dump/intellihire_test/{n}.bson": core.db[n].count_documents({}) for n in core.db.list_collection_names()}
+    pdfs = {r["file_path"].removeprefix("./") for r in core.resumes_collection.find({"file_path": {"$exists": True}})
+            if os.path.exists(r["file_path"])}  # one test deletes a PDF on purpose
+    assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back

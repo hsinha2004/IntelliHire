@@ -183,7 +183,7 @@ def stored_score(resume: dict, job: dict) -> dict:
 
 
 @router.get("/jobs/{job_id}/candidates")
-def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = Depends(current_recruiter)):
+def get_matching_candidates(job_id: str, user: dict = Depends(current_recruiter)):
     """Get matching candidates for one of the recruiter's jobs"""
     job = own_job(job_id, user)
 
@@ -198,21 +198,19 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
         # The same scoring the candidate sees in their tracker for this job.
         m = stored_score(resume, job)
 
-        status = resume.get("application_status", {}).get(job_id, "pending")
-        if m["score"] >= min_score:
-            matches.append({
-                "resume_id": str(resume["_id"]),
-                "user_id": resume.get("user_id"),
-                "name": names.get(resume.get("user_id")),
-                "filename": resume.get("filename"),
-                "similarity_score": m["score"],
-                "matched_skills": m["matched_skills"],
-                "missing_skills": m["missing_skills"],
-                "parts": m.get("parts"),
-                "status": status,
-                "status_at": resume.get("status_at", {}).get(job_id),  # when it reached this status; absent on older ones
-                "note": resume.get("recruiter_notes", {}).get(job_id, ""),
-            })
+        matches.append({
+            "resume_id": str(resume["_id"]),
+            "user_id": resume.get("user_id"),
+            "name": names.get(resume.get("user_id")),
+            "filename": resume.get("filename"),
+            "similarity_score": m["score"],
+            "matched_skills": m["matched_skills"],
+            "missing_skills": m["missing_skills"],
+            "parts": m.get("parts"),
+            "status": resume.get("application_status", {}).get(job_id, "pending"),
+            "status_at": resume.get("status_at", {}).get(job_id),  # when it reached this status; absent on older ones
+            "note": resume.get("recruiter_notes", {}).get(job_id, ""),
+        })
 
     matches.sort(key=lambda x: x["similarity_score"], reverse=True)
 

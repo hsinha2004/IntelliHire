@@ -73,7 +73,9 @@ def register_user(user: UserCreate):
         token = secrets.token_urlsafe(32)
         pending = {"token_hash": _token_hash(token), "name": user.name, "role": user.role}
         subject = "Finish creating your IntelliHire account"
-        body = (f"Hi {user.name},\n\nChoose a password to finish creating your account. The link works for 24 hours.\n\n"
+        # Not the typed name: this goes to an address nobody has proved they own, so typed text would let anyone
+        # send their own words and links in an IntelliHire email.
+        body = ("Hi,\n\nChoose a password to finish creating your account. The link works for 24 hours.\n\n"
                 f"Choose your password: {APP_URL}/confirm-sign-up?token={token}\n\nIf you did not sign up, ignore this email.")
     signups_collection.replace_one({"email": email}, {"email": email, "sent_at": now, "expires": now + SIGN_UP_TTL, **pending},
                                    upsert=True)

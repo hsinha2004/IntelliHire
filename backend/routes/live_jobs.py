@@ -29,15 +29,17 @@ def is_fresher_role(title: str) -> bool:
     """False for senior/management titles (whole words only, so "Headless" or "Leading" do not count)."""
     return bool(title) and not SENIOR_TITLE.search(title.lower()) and not YEARS_ASKED.search(title.lower())
 
-# code from the country menu: (Himalayas country, Jobicy geo)
-COUNTRIES = {"in": ("India", "india"), "us": ("United States", "usa"), "gb": ("United Kingdom", "uk"),
-             "au": ("Australia", "australia"), "ca": ("Canada", "canada")}
+# code from the country menu: (Himalayas country, Jobicy geo, the currency Adzuna pays in there)
+COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "USD"), "gb": ("United Kingdom", "uk", "GBP"),
+             "au": ("Australia", "australia", "AUD"), "ca": ("Canada", "canada", "CAD")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
 CACHE_VERSION = 4  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
-def salary_range(lo, hi) -> str:
-    return f"${lo} - ${hi}" if lo and hi else str(lo or hi or "")
+def salary_range(lo, hi, currency) -> str:
+    """"EUR 50000 - 60000" in the board's own currency: boards list euros and rupees too, not only dollars."""
+    amount = f"{lo} - {hi}" if lo and hi else str(lo or hi or "")
+    return f"{currency} {amount}" if amount and currency else amount
 
 def place_list(places) -> str:
     """At most 3 places: Himalayas can list 50 countries for one job."""
@@ -51,7 +53,7 @@ def search_skills(resume: dict) -> List[str]:
     return sorted(tech, key=lambda s: (-strength.get(s, 0), s))[:3]
 
 async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:
-    name, geo = COUNTRIES.get(location, COUNTRIES["in"])
+    name, geo, adzuna_currency = COUNTRIES.get(location, COUNTRIES["in"])
     app_id, app_key = os.getenv("ADZUNA_APP_ID"), os.getenv("ADZUNA_APP_KEY")
 
     def sources(q: str) -> list:
@@ -60,10 +62,10 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
             ("himalayas", "https://himalayas.app/jobs/api/search", {"q": q, "country": name}, "jobs", lambda i: {
                 "title": i.get("title"), "company": i.get("companyName"), "description": i.get("description"),
                 "url": i.get("applicationLink"), "location": place_list(i.get("locationRestrictions")),
-                "salary": salary_range(i.get("minSalary"), i.get("maxSalary"))}),
+                "salary": salary_range(i.get("minSalary"), i.get("maxSalary"), i.get("currency"))}),
             ("jobicy", "https://jobicy.com/api/v2/remote-jobs", {"tag": q, "count": 30, "geo": geo}, "jobs", lambda i: {
                 "title": i.get("jobTitle"), "company": i.get("companyName"), "description": i.get("jobDescription"),
-                "url": i.get("url"), "location": i.get("jobGeo"), "salary": salary_range(i.get("annualSalaryMin"), i.get("annualSalaryMax"))}),
+                "url": i.get("url"), "location": i.get("jobGeo"), "salary": salary_range(i.get("annualSalaryMin"), i.get("annualSalaryMax"), i.get("salaryCurrency"))}),
         ]
         if app_id and app_key:  # Adzuna is optional: skipped when the keys are not configured
             found.append(("adzuna", f"https://api.adzuna.com/v1/api/jobs/{location}/search/1",
@@ -71,7 +73,7 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
                           "results", lambda i: {
                 "title": i.get("title"), "company": (i.get("company") or {}).get("display_name"), "description": i.get("description"),
                 "url": i.get("redirect_url"), "location": (i.get("location") or {}).get("display_name"),
-                "salary": salary_range(i.get("salary_min"), i.get("salary_max"))}))
+                "salary": salary_range(i.get("salary_min"), i.get("salary_max"), adzuna_currency)}))
         return found
 
     async def fetch(client, source, url, params, key, to_job) -> List[dict]:

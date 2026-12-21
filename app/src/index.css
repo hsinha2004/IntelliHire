@@ -258,6 +258,10 @@ a:hover {
 }
 .animate-spin { animation: spin 1s linear infinite; }
 
+/* ── App shell: pages fill the window ── */
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+.main-content { flex: 1; }
+
 /* ── Loading Spinner ── */
 .spinner {
   width: 24px;

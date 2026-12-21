@@ -131,8 +131,7 @@ export const jobsAPI = {
   
   delete: (jobId) => api.delete(`/jobs/${jobId}`),
   
-  getCandidates: (jobId, minScore = 0) => 
-    api.get(`/jobs/${jobId}/candidates?min_score=${minScore}`),
+  getCandidates: (jobId) => api.get(`/jobs/${jobId}/candidates`),
     
   uploadCandidates: (jobId, files) => {
     const formData = new FormData();

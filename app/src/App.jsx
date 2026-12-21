@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from "react";
+import React, { lazy, Suspense } from "react";
 import {
   BrowserRouter as Router,
   Routes,
@@ -19,47 +19,21 @@ const CandidateDashboard = lazy(() => import("./pages/CandidateDashboard"));
 const RecruiterDashboard = lazy(() => import("./pages/RecruiterDashboard"));
 const Account = lazy(() => import("./pages/Account"));
 
-// Protected Route Component
+// The stored sign-in, read straight away: local storage needs no waiting, and the server checks every request anyway.
+const storedUser = () => {
+  try {
+    return localStorage.getItem("token") && JSON.parse(localStorage.getItem("user"));
+  } catch {
+    localStorage.removeItem("token"); // a damaged entry counts as signed out
+    localStorage.removeItem("user");
+    return null;
+  }
+};
+
 const ProtectedRoute = ({ children, allowedRole }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [userRole, setUserRole] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    const userData = localStorage.getItem("user");
-
-    if (token && userData) {
-      try {
-        const user = JSON.parse(userData);
-        setIsAuthenticated(true);
-        setUserRole(user.role);
-      } catch (e) {
-        console.error("Error parsing user data:", e);
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-      }
-    }
-    setIsLoading(false);
-  }, []);
-
-  if (isLoading) {
-    return (
-      <div className="loading-screen">
-        <div className="spinner"></div>
-        <p>Loading...</p>
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
-
-  if (allowedRole && userRole !== allowedRole) {
-    return <Navigate to="/" replace />;
-  }
-
+  const user = storedUser();
+  if (!user) return <Navigate to="/login" replace />;
+  if (allowedRole && user.role !== allowedRole) return <Navigate to="/" replace />;
   return children;
 };
 
@@ -127,34 +101,6 @@ function App() {
           <main className="main-content">
             <AnimatedRoutes />
           </main>
-
-          <style jsx>{`
-            .app {
-              min-height: 100vh;
-              display: flex;
-              flex-direction: column;
-            }
-
-            .main-content {
-              flex: 1;
-            }
-
-            .loading-screen {
-              min-height: calc(100vh - 64px);
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              gap: var(--space-md);
-              color: var(--text-secondary);
-            }
-
-            .loading-screen .spinner {
-              width: 40px;
-              height: 40px;
-              border-width: 4px;
-            }
-          `}</style>
         </div>
         </ThemeProvider>
       </Router>

@@ -1,6 +1,7 @@
 """Resume parsing, skill extraction and resume-to-job matching."""
 import io
 import json
+import os
 import re
 import threading
 import uuid
@@ -11,6 +12,7 @@ import easyocr
 import pymupdf as fitz  # PyMuPDF: pure-Python PDF renderer, no system binary needed
 import numpy as np
 import pdfplumber
+from fastapi import HTTPException
 from PIL import Image
 from sentence_transformers import SentenceTransformer, util
 
@@ -23,6 +25,14 @@ MAX_PDF_PAGES = 5
 MAX_OCR_PAGES = 2
 MAX_OCR_SIDE_PX = 1200
 _ocr_lock = threading.Lock()
+# Each scanned CV waiting for OCR holds one of the API's 40 threads, and every request needs one: past this many
+# waiting, uploads are turned away, so a burst of scanned PDFs cannot stall the whole site.
+MAX_OCR_QUEUE = 3
+_ocr_queue = threading.BoundedSemaphore(MAX_OCR_QUEUE)
+
+
+class OcrBusy(Exception):
+    """Too many scanned CVs are already waiting for OCR."""
 
 # Configurable threshold for BERT semantic skill matching.
 # Skills with cosine similarity >= this value are considered semantically equivalent.
@@ -241,6 +251,8 @@ class NLPPipeline:
 
         # OCR fallback for scanned / image-only PDFs
         if len(text.strip()) < 50:
+            if not _ocr_queue.acquire(blocking=False):
+                raise OcrBusy()  # before the try below, which would turn it into an empty resume
             try:
                 print(f"  [OCR] No text layer in {file_path!r} — running EasyOCR")
                 reader = self._get_ocr_reader()
@@ -261,6 +273,8 @@ class NLPPipeline:
                 print(f"  [OCR] Extracted {len(text)} chars via EasyOCR")
             except Exception as e:
                 print(f"  [OCR] Failed for {file_path!r}: {e}")
+            finally:
+                _ocr_queue.release()
 
         return text
 
@@ -476,5 +490,9 @@ def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
     file_path = f"{UPLOAD_DIR}/{uuid.uuid4()}.pdf"  # never the client's filename (it can contain "../"); "/" so paths work on every OS
     with open(file_path, "wb") as f:
         f.write(content)
-    text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))
+    try:
+        text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))
+    except OcrBusy:
+        os.remove(file_path)
+        raise HTTPException(status_code=503, detail="We're reading other scanned CVs right now. Try again in a minute.")
     return file_path, text, nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text))
