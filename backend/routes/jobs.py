@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from collections import Counter
 from datetime import datetime
 from typing import List, Literal, Optional
@@ -119,9 +120,10 @@ def delete_job(job_id: str, user: dict = Depends(current_recruiter)):
 def remove_job(job_id: str):
     jobs_collection.delete_one({"_id": oid(job_id)})
     remove_resumes({"job_id": job_id, "user_id": "recruiter_upload"})
+    per_job = [f"{f}.{job_id}" for f in ("application_status", "status_at", "job_scores", "recruiter_notes")]
     resumes_collection.update_many(
-        {"applied_jobs": job_id},
-        {"$pull": {"applied_jobs": job_id}, "$unset": {f"application_status.{job_id}": ""}}
+        {"$or": [{"applied_jobs": job_id}] + [{f: {"$exists": True}} for f in per_job]},
+        {"$pull": {"applied_jobs": job_id}, "$unset": {f: "" for f in per_job}}
     )
 
 
@@ -159,13 +161,34 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
 
     return {"message": f"Successfully uploaded {len(uploaded)} candidates", "inserted_ids": uploaded}
 
+SCORE_VERSION = 1  # bump when scoring or skill rules change, so stored applicant scores are made again
+
+
+def job_fingerprint(job: dict) -> str:
+    """Changes whenever the job's title or description does, so an edited job is scored afresh."""
+    return hashlib.sha256(f"{SCORE_VERSION}|{job.get('title', '')}|{job.get('description', '')}".encode()).hexdigest()[:16]
+
+
+def stored_score(resume: dict, job: dict) -> dict:
+    """The resume's score for this job, made once and kept: a resume never changes, and a new upload is a new resume."""
+    job_id, key = str(job["_id"]), job_fingerprint(job)
+    kept = (resume.get("job_scores") or {}).get(job_id)
+    if kept and kept.get("key") == key:
+        return kept
+    m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
+    kept = {"key": key, "score": m["score"], "matched_skills": m["matched_skills"], "missing_skills": m["missing_skills"],
+            "parts": m.get("parts")}
+    resumes_collection.update_one({"_id": resume["_id"]}, {"$set": {f"job_scores.{job_id}": kept}})
+    return kept
+
+
 @router.get("/jobs/{job_id}/candidates")
 def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = Depends(current_recruiter)):
     """Get matching candidates for one of the recruiter's jobs"""
     job = own_job(job_id, user)
 
-    # Only candidates who applied, or those uploaded by the recruiter for this job
-    resumes = list(resumes_collection.find({"$or": [{"applied_jobs": job_id}, {"job_id": job_id}]}))
+    # Only candidates who applied, or those uploaded by the recruiter for this job; never their saved live jobs
+    resumes = list(resumes_collection.find({"$or": [{"applied_jobs": job_id}, {"job_id": job_id}]}, {"live_job_cache": 0}))
     # Applicants' account names; CVs the recruiter uploaded have no account and show their file name.
     names = {str(u["_id"]): u.get("name") for u in users_collection.find(
         {"_id": {"$in": [ObjectId(r["user_id"]) for r in resumes if ObjectId.is_valid(r.get("user_id", ""))]}}, {"name": 1})}
@@ -173,7 +196,7 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
 
     for resume in resumes:
         # The same scoring the candidate sees in their tracker for this job.
-        m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
+        m = stored_score(resume, job)
 
         status = resume.get("application_status", {}).get(job_id, "pending")
         if m["score"] >= min_score:
@@ -186,7 +209,9 @@ def get_matching_candidates(job_id: str, min_score: float = 0.0, user: dict = De
                 "matched_skills": m["matched_skills"],
                 "missing_skills": m["missing_skills"],
                 "parts": m.get("parts"),
-                "status": status
+                "status": status,
+                "status_at": resume.get("status_at", {}).get(job_id),  # when it reached this status; absent on older ones
+                "note": resume.get("recruiter_notes", {}).get(job_id, ""),
             })
 
     matches.sort(key=lambda x: x["similarity_score"], reverse=True)
@@ -208,7 +233,7 @@ def update_candidate_status(job_id: str, resume_id: str, request: StatusUpdateRe
     job = own_job(job_id, user)
     before = resumes_collection.find_one_and_update(
         {"_id": oid(resume_id), "$or": [{"applied_jobs": job_id}, {"job_id": job_id}]},
-        {"$set": {f"application_status.{job_id}": request.status}},
+        {"$set": {f"application_status.{job_id}": request.status, f"status_at.{job_id}": datetime.utcnow()}},
         projection={"user_id": 1},
     )
     if not before:
@@ -249,6 +274,20 @@ def send_status_email(resume_id: str, job_id: str, role: str):
     if claimed:
         subject, text = STATUS_EMAILS[status]
         notify_applicant(claimed["user_id"], subject.format(role=role), text.format(role=role))
+
+class CandidateNote(BaseModel):
+    note: str = Field(max_length=2000)
+
+@router.put("/jobs/{job_id}/candidates/{resume_id}/note")
+def save_candidate_note(job_id: str, resume_id: str, body: CandidateNote, user: dict = Depends(current_recruiter)):
+    """The recruiter's private note on one applicant. Candidates never see it; it goes when the job is deleted."""
+    own_job(job_id, user)
+    note = body.note.strip()
+    update = {"$set": {f"recruiter_notes.{job_id}": note}} if note else {"$unset": {f"recruiter_notes.{job_id}": ""}}
+    if not resumes_collection.update_one({"_id": oid(resume_id), "$or": [{"applied_jobs": job_id}, {"job_id": job_id}]},
+                                         update).matched_count:
+        raise HTTPException(status_code=404, detail="This candidate is no longer applying to this job. They may have withdrawn.")
+    return {"note": note}
 
 MESSAGE_DAILY_LIMIT = 50
 

@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 // Plain-English Terms and Privacy Policy (IT Act 2000 §43A, SPDI Rules 2011, Intermediary Rules 2021, DPDP Act 2023).
-const UPDATED = "20 December 2026";
+const UPDATED = "22 December 2026";
 const OFFICER = "Harsh Sinha";
 const OFFICER_EMAIL = "harshsinha2911@gmail.com";
 
@@ -18,8 +18,9 @@ const privacy = (
     <ul>
       <li><b>Account:</b> your name, email and role. Your password is stored only as a salted hash, never as text. If you use Google sign-in we keep your Google account ID, not your Google password. When you sign up we email you a link; until you use it we keep only your email, name and role, for at most 24 hours.</li>
       <li><b>Resumes:</b> the PDFs you upload, the text read from them, and the skills found in that text.</li>
-      <li><b>Your activity:</b> jobs you track and their stages, applications you send to posted jobs, skills you mark as learned, your email choices, how many AI requests you and your network (IP address) made today, and how many messages a recruiter sent today. These counters are deleted after 2 days.</li>
-      <li><b>Recruiters:</b> the job postings you create and your decisions on applicants.</li>
+      <li><b>GitHub, if you link it:</b> your GitHub username and, from your own public repositories, how many use each language or topic. Unlink it on the Skills page to delete this.</li>
+      <li><b>Your activity:</b> jobs you track and their stages and interview dates, applications you send to posted jobs, skills you mark as learned, your email choices, how many AI requests you and your network (IP address) made today, and how many messages a recruiter sent today. These counters are deleted after 2 days.</li>
+      <li><b>Recruiters:</b> the job postings you create, your decisions on applicants, when you made them, and private notes you write on applicants. Notes are deleted with the job.</li>
       <li><b>CVs added by recruiters:</b> a recruiter can add CVs of people who applied to them elsewhere, after confirming those people agreed. We keep these CVs, their text and skills until the recruiter removes the job. If your CV was added this way and you want it removed, write to the Grievance Officer below.</li>
       <li><b>Server logs:</b> IP address, time and page requested, kept for security and debugging.</li>
     </ul>
@@ -33,7 +34,8 @@ const privacy = (
       <li><b>Google Fonts</b> sends the site's fonts, so Google sees your IP address when a page loads.</li>
       <li><b>Google</b> receives your sign-in request if you choose "Continue with Google".</li>
       <li><b>Job sources</b> (Himalayas, Jobicy, Adzuna) receive only skill keywords and a location to search for jobs, never your name, email or resume.</li>
-      <li><b>Recruiters</b> on IntelliHire see your resume, skills and match score only for jobs you apply to. They can send you a message, which we email to you from IntelliHire without storing it; they don't see your email address.</li>
+      <li><b>GitHub</b> receives the username you link, when we read its public repositories.</li>
+      <li><b>Recruiters</b> on IntelliHire see your resume, skills and match score only for jobs you apply to. They can send you a message, which we email to you from IntelliHire without storing it; they don't see your email address. They can also keep private notes on your application, which are not shown to you.</li>
       <li><b>Hosting:</b> the database runs on MongoDB Atlas and the server on Amazon Web Services in Sydney, Australia, so your data is stored outside India.</li>
     </ul>
     <p>We share data with the police or courts only when Indian law requires it.</p>

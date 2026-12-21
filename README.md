@@ -11,13 +11,17 @@ A web app that reads a resume, finds its skills, ranks jobs against it, shows th
 - **Jobs from other sites**: Himalayas, Jobicy and (with keys) Adzuna, searched with the resume's top skills and ranked the same way.
 - **Skill gaps and learning plan**: the skills your tracked jobs ask for most, each with a short study plan from Gemini. "Mark as learned" counts the skill in your scores.
 - **AI resume feedback** (Gemini): section-by-section critique and rewrites, optionally for one job.
-- **Application tracker**: Saved → Applied → Interview → Offer → Rejected, with a match score and its history per job, per-job resume tailoring and a cover letter (Gemini), and a 5-question practice interview with feedback.
-- **Weekly job email** (double opt-in) and **password reset by email**, when SMTP is configured.
+- **Application tracker**: Saved → Applied → Interview → Offer → Rejected, with a match score and its history per job, per-job resume tailoring and a cover letter (Gemini), and a 5-question practice interview with feedback. Interview dates export to any calendar (.ics), and jobs with no news for a week suggest a follow-up message.
+- **What a new resume changed**: after an upload, how each tracked job's score moved.
+- **GitHub evidence**: link a GitHub username and the languages and topics of your own public repos add to skill strength.
+- **Weekly job email** (double opt-in, with follow-up reminders) and **password reset by email**, when SMTP is configured.
+- **Installable** on phones from the browser (web app manifest).
 
 ### For recruiters
 - **Job postings** (after the site owner approves the account with `ops/approve-recruiter.sh`).
 - **Ranked applicants** with the same score candidates see, its breakdown, matched and missing skills, and the CV.
-- **Pipeline**: shortlist, accept or reject; the candidate's tracker follows.
+- **Pipeline**: shortlist, accept or reject, one at a time or in bulk, with Undo before the candidate is emailed; the candidate's tracker follows. Counts per status, and how long each pending applicant has waited.
+- **Screening**: filter by skill or minimum match, hide names and file names while ranking, keep private notes per applicant, export the list as CSV.
 - **CV upload**: add CVs of people who agreed to share them, one PDF at a time up to 10 MB each.
 
 ## Technology Stack
@@ -73,6 +77,7 @@ Create `backend/.env` (or a root `.env` for Docker Compose):
 | `AI_DAILY_LIMIT` | no (defaults to 30) | AI feedback/tailoring calls per user per day |
 | `APP_URL` | for password reset | Public site URL used in reset emails, e.g. `https://intellihire-app.duckdns.org` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | for password reset | Any SMTP provider with STARTTLS (port 587), e.g. Brevo's free tier. Without them, "Forgot password" says it is not set up |
+| `OWNER_EMAIL` | no | Gets a weekly summary when the job email runs: emails sent, and failed calls to Gemini, job boards, GitHub and email over the last 7 days |
 | `GOOGLE_CLIENT_ID` | for Google sign-in | OAuth client ID (type Web application) from Google Cloud Console, with the site's URL as an Authorized JavaScript origin. Without it, the Google button is hidden |
 
 ### 2. Start the Backend
@@ -85,6 +90,8 @@ uvicorn main:app --reload --port 8001
 ```
 
 Run the tests from the same folder with `python -m pytest`. `test_api.py` needs MongoDB on `localhost:27017` (for example `docker run -d -p 27017:27017 mongo:7`) and is skipped without it.
+
+The browser smoke test (`app/e2e/`) needs the API running on port 8001 with a candidate account `e2e@test.dev` / `secret123`; then run `npm run e2e` from `app/` (first time: `npx playwright install chromium`). CI's `e2e` job does all of this.
 
 ### 3. Start the Frontend
 

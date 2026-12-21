@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare } from "lucide-react";
+import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare, CalendarPlus } from "lucide-react";
 import { applicationsAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
 import { skillName } from "../lib/skills";
+import { download } from "../lib/download";
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 // For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
@@ -19,7 +20,37 @@ const STATUSES = [
   { id: "rejected", label: "Rejected" },
 ];
 const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
-const fmtDate = (d) => new Date(d.endsWith?.("Z") ? d : `${d}Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const asUtc = (d) => new Date(d.endsWith?.("Z") ? d : `${d}Z`); // the server sends UTC without the Z
+const fmtDate = (d) => asUtc(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const fmtWhen = (d) => asUtc(d).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+// datetime-local inputs take local time without a zone
+const toLocalInput = (d) => (d ? new Date(asUtc(d) - asUtc(d).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
+
+const FOLLOW_UP_DAYS = 7; // as the weekly email's reminder
+const daysAtStage = (app) => {
+  const at = app.status_history?.[app.status_history.length - 1]?.at || app.updated_at;
+  return at ? Math.floor((Date.now() - asUtc(at)) / 86400000) : 0;
+};
+// Jobs posted here are left out: their recruiter can't be written to, and decides the stage.
+const waitingDays = (app) => (app.status === "applied" && !app.job_id && daysAtStage(app) >= FOLLOW_UP_DAYS ? daysAtStage(app) : 0);
+const followUpText = (app, days) => `Hi,
+
+I applied for the ${app.title} role at ${app.company} ${days} days ago and wanted to check whether there is any update on my application. I'm still very interested, and happy to share anything else you need.
+
+Thank you,`;
+
+/** One-hour calendar invite (RFC 5545) for the interview, which any calendar app can import. */
+function interviewIcs(app) {
+  const text = (s) => s.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, "\\n");
+  const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const start = asUtc(app.interview_at);
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IntelliHire//Tracker//EN", "BEGIN:VEVENT",
+    `UID:${app.id}-interview@intellihire`, `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(start)}`, `DTEND:${stamp(new Date(start.getTime() + 3600000))}`,
+    `SUMMARY:${text(`Interview: ${app.title} at ${app.company}`)}`,
+    `DESCRIPTION:${text(app.url ? `Job posting: ${app.url}` : "From your IntelliHire tracker")}`,
+    "END:VEVENT", "END:VCALENDAR"].map((l) => l.match(/.{1,74}/gu).join("\r\n ")).join("\r\n");
+}
 
 /** Match score over time as a small line chart. */
 function ScoreHistory({ history }) {
@@ -139,14 +170,14 @@ function InterviewSection({ app, setApp, dirty, onNotice }) {
 
 function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
   const [app, setApp] = useState(null);
-  const [draft, setDraft] = useState({ notes: "", description: "" });
+  const [draft, setDraft] = useState({ notes: "", description: "", interview: "" });
   const modalRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [tailoring, setTailoring] = useState(false);
 
   useEffect(() => {
     applicationsAPI.get(id).then(
-      (res) => { setApp(res.data); setDraft({ notes: res.data.notes || "", description: res.data.description || "" }); },
+      (res) => { setApp(res.data); setDraft({ notes: res.data.notes || "", description: res.data.description || "", interview: toLocalInput(res.data.interview_at) }); },
       (err) => { onNotice({ type: "error", text: detail(err, "Couldn't open this job.") }); onClose(); },
     );
     const opener = document.activeElement;
@@ -203,7 +234,9 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
   };
 
   const versions = [...(app?.tailored || [])].reverse();
-  const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || ""));
+  const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || "")
+    || draft.interview !== toLocalInput(app.interview_at));
+  const waiting = app ? waitingDays(app) : 0;
 
   return (
     <div className="trk-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -238,6 +271,15 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
               <button type="button" className="btn btn-ghost btn-sm" onClick={remove}><Trash2 size={14} /> Remove</button>
             </div>
 
+            {waiting > 0 && (
+              <section aria-labelledby="trk-follow-h">
+                <h3 id="trk-follow-h">No news for {waiting} days</h3>
+                <p className="trk-muted">A short, polite follow-up often gets a reply. Here is one to send to the recruiter or hiring manager.</p>
+                <p className="trk-draft">{followUpText(app, waiting)}</p>
+                <CopyButton text={followUpText(app, waiting)} label="Follow-up" onNotice={onNotice} />
+              </section>
+            )}
+
             <section>
               <h3>Match score</h3>
               <ScoreHistory history={app.score_history} />
@@ -249,6 +291,19 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
             </section>
 
             <section>
+              <div className="trk-row" style={{ alignItems: "flex-end", marginBottom: "1rem" }}>
+                <label className="trk-field" style={{ margin: 0 }}>
+                  <span className="form-label">Interview date and time</span>
+                  <input type="datetime-local" className="form-input" value={draft.interview}
+                    onChange={(e) => setDraft({ ...draft, interview: e.target.value })} />
+                </label>
+                {app.interview_at && (
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={dirty} title={dirty ? "Save your changes first" : undefined}
+                    onClick={() => download(interviewIcs(app), "interview.ics", "text/calendar")}>
+                    <CalendarPlus size={14} /> Add to calendar
+                  </button>
+                )}
+              </div>
               <label className="form-label" htmlFor="trk-notes">Notes</label>
               <textarea id="trk-notes" className="form-textarea" style={{ minHeight: 70 }} maxLength={5000}
                 placeholder="Recruiter name, interview date, salary range…"
@@ -257,7 +312,8 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
               <textarea id="trk-desc" className="form-textarea" maxLength={20000}
                 value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
               <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: "0.75rem" }} disabled={!dirty || saving}
-                onClick={() => save({ notes: draft.notes, description: draft.description })}>
+                onClick={() => save({ notes: draft.notes, description: draft.description,
+                  interview_at: draft.interview ? new Date(draft.interview).toISOString() : null })}>
                 <Save size={14} /> {saving ? "Saving…" : "Save changes"}
               </button>
             </section>
@@ -459,6 +515,8 @@ export default function ApplicationTracker({ onNotice }) {
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
                     {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
+                    {app.interview_at && asUtc(app.interview_at) > Date.now() && <span className="sub amber">Interview {fmtWhen(app.interview_at)}</span>}
+                    {waitingDays(app) > 0 && <span className="sub amber">No news in {waitingDays(app)} days. Follow up?</span>}
                     {!(app.job_id && app.decision !== "closed") && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
                   </td>
                   <td className="acts wide">
@@ -504,6 +562,7 @@ export default function ApplicationTracker({ onNotice }) {
         .trk-bullets li { margin-bottom: 0.75rem; }
         .trk-bullets p { margin: 0; }
         .trk-old { color: var(--text-muted); text-decoration: line-through; }
+        .trk-draft { white-space: pre-line; background: var(--bg-secondary); border-radius: var(--radius-md); padding: 0.75rem 1rem; font-size: 0.875rem; line-height: 1.6; margin: 0.75rem 0 0.5rem; }
         .trk-questions { padding-left: 1.25rem; margin: 0.75rem 0 0; font-size: 0.875rem; line-height: 1.6; }
         .trk-questions > li { margin-bottom: 1.25rem; }
         .trk-q { font-weight: 600; margin: 0 0 0.5rem; }

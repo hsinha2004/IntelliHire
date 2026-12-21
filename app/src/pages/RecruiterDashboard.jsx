@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp, Mail } from "lucide-react";
+import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp, Mail, Download } from "lucide-react";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
 import { skillName } from "../lib/skills";
+import { download } from "../lib/download";
+
+const WAIT_DAYS = 7; // a pending applicant waiting longer is flagged
+const daysSince = (d) => (d ? Math.floor((Date.now() - new Date(d.endsWith?.("Z") ? d : `${d}Z`)) / 86400000) : null);
+// a leading = + - @ would run as a formula when the file is opened in Excel or Sheets
+const csvCell = (v) => {
+  const s = String(v ?? "");
+  return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
+};
 
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
@@ -40,6 +49,13 @@ const RecruiterDashboard = () => {
   const [openRow, setOpenRow] = useState(null);
   const [cvConsent, setCvConsent] = useState(false);
   const [draft, setDraft] = useState(null); // { id, text, sending } for the message being written
+  const [noteDraft, setNoteDraft] = useState(null); // { id, text, saving } for the private note being edited
+  const [selected, setSelected] = useState([]); // resume ids ticked for a bulk change
+  const [changing, setChanging] = useState(false);
+  const [skillFilter, setSkillFilter] = useState("");
+  const [minScore, setMinScore] = useState("");
+  const [blind, setBlind] = useState(() => localStorage.getItem("blindScreening") === "1");
+  useEffect(() => { localStorage.setItem("blindScreening", blind ? "1" : "0"); }, [blind]);
   const navigate = useNavigate();
 
   const [jobForm, setJobForm] = useState({
@@ -79,6 +95,7 @@ const RecruiterDashboard = () => {
     try {
       const response = await jobsAPI.getCandidates(jobId);
       setCandidates(response.data.candidates);
+      setSelected([]);
       setSelectedJob(jobs.find((j) => j.job_id === jobId));
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load candidates for this job. Try again.") });
@@ -93,24 +110,65 @@ const RecruiterDashboard = () => {
     setActiveTab("candidates");
   };
 
-  const handleStatusUpdate = async (resumeId, status, undoing = false) => {
-    const c = candidates.find((x) => x.resume_id === resumeId);
-    const previous = c?.status || "pending";
-    try {
-      const res = await jobsAPI.updateCandidateStatus(selectedJob.job_id, resumeId, status);
-      setCandidates((list) => list.map((x) => x.resume_id === resumeId ? { ...x, status } : x));
-      const who = c?.name || "The candidate";
-      const delay = res.data.email_delay;
-      if (undoing) setNotice({ type: "success", text: `Undone. ${who} is back to ${STATUS_LABEL[status].toLowerCase()}.` });
-      else if (delay && c?.user_id !== "recruiter_upload" && STATUS_EMAIL.includes(status)) {
-        // The server waits `delay` seconds before emailing; Undo goes a little sooner so it always lands in time.
-        setNotice({ type: "success", text: `${who}: ${STATUS_LABEL[status].toLowerCase()}. They'll be emailed in ${delay} seconds.`,
-                    ms: (delay - 5) * 1000, action: { label: "Undo", onClick: () => handleStatusUpdate(resumeId, previous, true) } });
+  // changes: { resumeId: status }. One request at a time, which also keeps a bulk change under the API's rate limit.
+  const changeStatus = async (changes, undoing = false) => {
+    const started = Date.now();
+    const ids = Object.keys(changes);
+    const previous = Object.fromEntries(ids.map((id) => [id, candidates.find((x) => x.resume_id === id)?.status || "pending"]));
+    const done = [];
+    let failure = null, delay = 0;
+    setChanging(true);
+    for (const id of ids) {
+      try {
+        delay = (await jobsAPI.updateCandidateStatus(selectedJob.job_id, id, changes[id])).data.email_delay;
+        done.push(id);
+      } catch (error) {
+        if (error.response?.status === 404) setCandidates((list) => list.filter((x) => x.resume_id !== id)); // withdrew since the list loaded
+        failure = failure || errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.");
       }
-    } catch (error) {
-      if (error.response?.status === 404) setCandidates(candidates.filter((c) => c.resume_id !== resumeId)); // withdrew since the list loaded
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.") });
     }
+    setChanging(false);
+    const now = new Date().toISOString();
+    setCandidates((list) => list.map((x) => (done.includes(x.resume_id) ? { ...x, status: changes[x.resume_id], status_at: now } : x)));
+    setSelected([]);
+    if (failure) return setNotice({ type: "error", text: done.length ? `Updated ${done.length} of ${ids.length}. ${failure}` : failure });
+    if (!done.length) return;
+    const one = done.length === 1 ? candidates.find((x) => x.resume_id === done[0]) : null;
+    const who = one ? displayName(one) : `${done.length} candidates`;
+    const label = STATUS_LABEL[changes[done[0]]].toLowerCase();
+    if (undoing) return setNotice({ type: "success", text: one ? `Undone. ${who} is back to ${label}.` : `Undone. ${who} are back where they were.` });
+    const emailed = done.filter((id) => candidates.find((x) => x.resume_id === id)?.user_id !== "recruiter_upload").length;
+    const mails = emailed && delay && STATUS_EMAIL.includes(changes[done[0]]);
+    // The server waits `delay` seconds from each change before emailing; Undo goes a little sooner so it always lands in time.
+    const left = mails ? delay * 1000 - (Date.now() - started) - 5000 : 5000;
+    const undo = { label: "Undo", onClick: () => changeStatus(Object.fromEntries(done.map((id) => [id, previous[id]])), true) };
+    setNotice({
+      type: "success",
+      text: `${who}: ${label}.${mails ? ` ${emailed === done.length ? "They'll" : `${emailed} of them will`} be emailed in ${Math.round((left + 5000) / 1000)} seconds.` : ""}`,
+      ...(left > 0 ? { ms: left, action: undo } : {}),
+    });
+  };
+
+  const saveNote = async (e, c) => {
+    e.preventDefault();
+    setNoteDraft({ ...noteDraft, saving: true });
+    try {
+      const { data } = await jobsAPI.saveNote(selectedJob.job_id, c.resume_id, noteDraft.text);
+      setCandidates((list) => list.map((x) => (x.resume_id === c.resume_id ? { ...x, note: data.note } : x)));
+      setNoteDraft(null);
+      setNotice({ type: "success", text: "Note saved." });
+    } catch (error) {
+      setNoteDraft((d) => d && { ...d, saving: false });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't save the note. Try again.") });
+    }
+  };
+
+  const exportCsv = () => {
+    const header = ["Rank", "Candidate", "File", "Match", "Status", "Matched skills", "Missing skills", "Private note"];
+    const rows = shownCandidates.map((c, i) => [i + 1, displayName(c), blind ? "" : c.filename, Math.round(c.similarity_score),
+      STATUS_LABEL[c.status || "pending"], c.matched_skills.map(skillName).join("; "), c.missing_skills.map(skillName).join("; "), c.note || ""]);
+    download("\ufeff" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n"),  // the BOM makes Excel read UTF-8
+      `${selectedJob.title.replace(/[^\w-]+/g, "-")}-applicants.csv`, "text/csv;charset=utf-8");
   };
   
 
@@ -120,7 +178,7 @@ const RecruiterDashboard = () => {
     try {
       await jobsAPI.messageCandidate(selectedJob.job_id, c.resume_id, draft.text);
       setDraft(null);
-      setNotice({ type: "success", text: `Message sent to ${c.name || "the candidate"}.` });
+      setNotice({ type: "success", text: `Message sent to ${displayName(c)}.` });
     } catch (error) {
       setDraft((d) => d && { ...d, sending: false });
       setNotice({ type: "error", text: errorMessage(error, "Couldn't send the message. Try again in a moment.") });
@@ -258,7 +316,20 @@ const RecruiterDashboard = () => {
   const totalApplicants = jobs.reduce((acc, j) => acc + (j.candidates_count || 0), 0);
   const isToday = (d) => d && new Date(d).toDateString() === new Date().toDateString();
   const fmtDay = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—");
-  const shownCandidates = candidates.filter((c) => (statusFilter === "all" ? (c.status || "pending") !== "rejected" : (c.status || "pending") === statusFilter));
+  // the last characters of the id: the first ones are a timestamp, the same for CVs added together
+  const anon = (c) => `Candidate ${c.resume_id.slice(-5).toUpperCase()}`;
+  const displayName = (c) => (blind ? anon(c) : c.name || anon(c));
+  const skillQuery = skillFilter.trim().toLowerCase();
+  const shownCandidates = candidates.filter((c) => {
+    const status = c.status || "pending";
+    return (statusFilter === "all" ? status !== "rejected" : status === statusFilter)
+      && (!minScore || c.similarity_score >= Number(minScore))
+      && (!skillQuery || c.matched_skills.some((s) => s.includes(skillQuery) || skillName(s).toLowerCase().includes(skillQuery)));
+  });
+  const countAt = (status) => candidates.filter((c) => (c.status || "pending") === status).length;
+  const longWaits = candidates.filter((c) => (c.status || "pending") === "pending" && daysSince(c.status_at) >= WAIT_DAYS).length;
+  const picked = shownCandidates.filter((c) => selected.includes(c.resume_id)).map((c) => c.resume_id);
+  const pickAll = (status) => changeStatus(Object.fromEntries(picked.map((id) => [id, status])));
 
   // the create and edit forms are the same fields
   const jobModal = ({ title, form, setForm, onSubmit, onClose, prefix, submitLabel, busyLabel, Icon }) => (
@@ -396,17 +467,38 @@ const RecruiterDashboard = () => {
             </div>
 
             <div className="cc-toolbar">
-              <label className="cc-field" htmlFor="status-filter">Show
-                <select id="status-filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                  <option value="all">All active</option>
-                  <option value="pending">Pending</option>
-                  <option value="shortlisted">Shortlisted</option>
-                  <option value="accepted">Accepted</option>
-                  <option value="rejected">Rejected</option>
-                </select>
-              </label>
-              <p className="cc-note">Shortlist, Accept and Reject email the candidate after 30 seconds, so a mis-click can be undone.</p>
+              <div className="cc-seg" role="group" aria-label="Show status">
+                {[["all", "All active"], ...Object.entries(STATUS_LABEL)].map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={statusFilter === id} onClick={() => setStatusFilter(id)}>
+                    {label}<em>{id === "all" ? candidates.length - countAt("rejected") : countAt(id)}</em>
+                  </button>
+                ))}
+              </div>
+              {longWaits > 0 && <p className="cc-note"><b>{longWaits}</b> pending for over {WAIT_DAYS} days.</p>}
             </div>
+            <div className="cc-toolbar">
+              <label className="cc-field" htmlFor="skill-filter">Has skill
+                <input id="skill-filter" type="search" placeholder="e.g. Python" value={skillFilter} onChange={(e) => setSkillFilter(e.target.value)} />
+              </label>
+              <label className="cc-field" htmlFor="min-score">Match at least
+                <input id="min-score" type="number" min="0" max="100" inputMode="numeric" style={{ width: 110 }} placeholder="0"
+                  value={minScore} onChange={(e) => setMinScore(e.target.value)} />
+              </label>
+              <label className="cc-consent"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} />
+                Hide names and file names while ranking. The CV still shows them.</label>
+              <button type="button" className="btn btn-secondary" onClick={exportCsv} disabled={!shownCandidates.length}>
+                <Download size={16} aria-hidden="true" />Export CSV</button>
+            </div>
+            <p className="cc-note">Shortlist, Accept and Reject email the candidate after 30 seconds, so a mis-click can be undone.</p>
+            {picked.length > 0 && (
+              <div className="cc-toolbar cc-bulk" role="group" aria-label="Change the selected candidates">
+                <b>{picked.length} selected</b>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={changing} onClick={() => pickAll("shortlisted")}><Award size={14} aria-hidden="true" />Shortlist</button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={changing} onClick={() => pickAll("rejected")}><X size={14} aria-hidden="true" />Reject</button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={changing} onClick={() => setSelected([])}>Clear</button>
+                {changing && <span className="cc-note">Updating…</span>}
+              </div>
+            )}
 
             <div className="board-frame" aria-busy={isLoading}>
               <div className="board-scroll">
@@ -414,38 +506,49 @@ const RecruiterDashboard = () => {
                   <caption>Ranked by match</caption>
                   <thead>
                     <tr>
+                      <th scope="col" className="sel">
+                        <input type="checkbox" aria-label="Select every candidate shown" disabled={!shownCandidates.length}
+                          checked={picked.length > 0 && picked.length === shownCandidates.length}
+                          onChange={(e) => setSelected(e.target.checked ? shownCandidates.map((c) => c.resume_id) : [])} />
+                      </th>
                       <th scope="col" className="opt">#</th><th scope="col">Match</th><th scope="col">Candidate</th>
                       <th scope="col" className="opt">Skills</th><th scope="col">Status</th><th scope="col" className="acts wide"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {isLoading && <tr className="empty"><td colSpan={6}><span className="lamp" aria-hidden="true" />Reading and ranking resumes…</td></tr>}
+                    {isLoading && <tr className="empty"><td colSpan={7}><span className="lamp" aria-hidden="true" />Reading and ranking resumes…</td></tr>}
                     {!isLoading && shownCandidates.length === 0 && (
-                      <tr className="empty"><td colSpan={6}>{candidates.length ? "No candidates at this status." : "No applicants yet. Add resumes, or wait for candidates to apply."}</td></tr>
+                      <tr className="empty"><td colSpan={7}>{candidates.length ? "No candidates match these filters." : "No applicants yet. Add resumes, or wait for candidates to apply."}</td></tr>
                     )}
                     {!isLoading && shownCandidates.map((c, index) => {
                       const status = c.status || "pending";
                       const key = c.resume_id;
                       const open = openRow === key;
                       const score = Math.round(c.similarity_score);
-                      const who = c.name || `candidate ${c.resume_id.substring(0, 6)}`;
+                      const who = displayName(c);
+                      const waited = status === "pending" ? daysSince(c.status_at) : null;
+                      const noteText = noteDraft?.id === key ? noteDraft.text : c.note || "";
                       const actions = (
                         <>
                           {c.user_id !== "recruiter_upload" && <button type="button" className="bbtn" onClick={() => { setOpenRow(key); setDraft({ id: key, text: "" }); }} aria-label={`Message ${who}`}><Mail size={14} aria-hidden="true" /><span className="lbl">Message</span></button>}
-                          <button type="button" className="bbtn" onClick={() => viewCv(c.resume_id)} aria-label={`View CV of ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><FileText size={14} aria-hidden="true" /><span className="lbl">CV</span></button>
-                          {status !== "shortlisted" && status !== "accepted" && <button type="button" className="bbtn" onClick={() => handleStatusUpdate(c.resume_id, "shortlisted")} aria-label={`Shortlist ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><Award size={14} aria-hidden="true" /><span className="lbl">Shortlist</span></button>}
-                          {status !== "accepted" && <button type="button" className="bbtn go" onClick={() => handleStatusUpdate(c.resume_id, "accepted")} aria-label={`Accept ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><ThumbsUp size={14} aria-hidden="true" /><span className="lbl">Accept</span></button>}
-                          {status !== "rejected" && <button type="button" className="bbtn warn" onClick={() => handleStatusUpdate(c.resume_id, "rejected")} aria-label={`Reject ${c.name || `candidate ${c.resume_id.substring(0, 6)}`}`}><X size={14} aria-hidden="true" /><span className="lbl">Reject</span></button>}
+                          <button type="button" className="bbtn" onClick={() => viewCv(c.resume_id)} aria-label={`View CV of ${who}`}><FileText size={14} aria-hidden="true" /><span className="lbl">CV</span></button>
+                          {status !== "shortlisted" && status !== "accepted" && <button type="button" className="bbtn" disabled={changing} onClick={() => changeStatus({ [key]: "shortlisted" })} aria-label={`Shortlist ${who}`}><Award size={14} aria-hidden="true" /><span className="lbl">Shortlist</span></button>}
+                          {status !== "accepted" && <button type="button" className="bbtn go" disabled={changing} onClick={() => changeStatus({ [key]: "accepted" })} aria-label={`Accept ${who}`}><ThumbsUp size={14} aria-hidden="true" /><span className="lbl">Accept</span></button>}
+                          {status !== "rejected" && <button type="button" className="bbtn warn" disabled={changing} onClick={() => changeStatus({ [key]: "rejected" })} aria-label={`Reject ${who}`}><X size={14} aria-hidden="true" /><span className="lbl">Reject</span></button>}
                         </>
                       );
                       return (
                         <React.Fragment key={key}>
                           <tr className={open ? "row-open" : undefined}>
+                            <td className="sel"><input type="checkbox" aria-label={`Select ${who}`} checked={selected.includes(key)}
+                              onChange={(e) => setSelected((list) => (e.target.checked ? [...list, key] : list.filter((id) => id !== key)))} /></td>
                             <td className="opt dim num">{String(index + 1).padStart(2, "0")}</td>
                             <td className={`num ${scoreTone(score)}`}><Flap value={score} /></td>
                             <td className="wrap">
                               <button type="button" className="rowlink" aria-expanded={open} onClick={() => setOpenRow(open ? null : key)}>
-                                <span className="main">{c.name || `Candidate ${c.resume_id.substring(0, 6)}`}</span><span className="sub">{c.filename}</span>
+                                <span className="main">{who}</span>{!blind && <span className="sub">{c.filename}</span>}
+                                {waited > 0 && <span className={`sub ${waited >= WAIT_DAYS ? "amber" : ""}`}>Waiting {waited} day{waited === 1 ? "" : "s"}</span>}
+                                {c.note && <span className="sub">Note: {c.note.length > 60 ? `${c.note.slice(0, 60)}…` : c.note}</span>}
                               </button>
                             </td>
                             <td className="opt dim">{c.matched_skills.length} of {c.matched_skills.length + c.missing_skills.length}</td>
@@ -453,11 +556,19 @@ const RecruiterDashboard = () => {
                             <td className="acts wide">{actions}</td>
                           </tr>
                           {open && (
-                            <tr className="detail"><td colSpan={6}>
+                            <tr className="detail"><td colSpan={7}>
                               {c.parts && <p className="why">{scoreWhy(c.parts, score)}</p>}
                               <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>
                               {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               <p className="phone-acts">{actions}</p>
+                              <form className="compose" onSubmit={(e) => saveNote(e, c)}>
+                                <label htmlFor={`note-${key}`}>Private note</label>
+                                <textarea id={`note-${key}`} rows={2} maxLength={2000} disabled={noteDraft?.id === key && noteDraft.saving}
+                                  value={noteText} onChange={(e) => setNoteDraft({ id: key, text: e.target.value })} />
+                                <p className="cc-note">Only you see this, never the candidate. It's deleted with the job.</p>
+                                <p><button type="submit" className="bbtn" disabled={noteDraft?.id !== key || noteDraft.saving || noteText === (c.note || "")}>
+                                  <span className="lbl">{noteDraft?.id === key && noteDraft.saving ? "Saving…" : "Save note"}</span></button></p>
+                              </form>
                               {draft?.id === key && (
                                 <form className="compose" onSubmit={(e) => sendMessage(e, c)}>
                                   <label htmlFor={`msg-${key}`}>Message to {who}</label>

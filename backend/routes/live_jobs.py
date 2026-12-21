@@ -8,7 +8,7 @@ from typing import List, Literal
 import httpx
 from fastapi import APIRouter, Depends
 
-from core import current_user, own_resume, resumes_collection, with_learned
+from core import current_user, note_failure, own_resume, resumes_collection, with_learned
 from nlp import SOFT_SKILLS
 from routes.applications import score_against
 
@@ -78,6 +78,7 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
         try:
             resp = await client.get(url, params=params)
             if resp.status_code != 200:
+                note_failure(source, f"HTTP {resp.status_code}")
                 return []
             jobs = []
             for item in resp.json().get(key, []):
@@ -85,7 +86,8 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
                 if is_fresher_role(job["title"]):
                     jobs.append({**job, "description": clean_html(job["description"]), "source": source})
             return jobs
-        except Exception:  # one broken board must not stop the others
+        except Exception as e:  # one broken board must not stop the others
+            note_failure(source, e)
             return []
 
     async with httpx.AsyncClient(timeout=10) as client:

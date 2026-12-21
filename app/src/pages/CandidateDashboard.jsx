@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
-import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, errorMessage } from "../services/api";
+import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage } from "../services/api";
 import ApplicationTracker from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import ResumeFeedback from "../components/ResumeFeedback";
@@ -36,6 +36,9 @@ const CandidateDashboard = () => {
   const [learnNext, setLearnNext] = useState(null); // same list as the Learn tab, so the button leads where the chips say
   const [apps, setApps] = useState(null); // tracker entries for the overview summary
   const [loadFailed, setLoadFailed] = useState(false); // so a failed load never reads as "no matches"
+  const [scoreMove, setScoreMove] = useState(null); // how the last upload moved each tracked job's score
+  const [githubName, setGithubName] = useState("");
+  const [githubBusy, setGithubBusy] = useState(false);
   const navigate = useNavigate();
 
   const groupedSkills = useMemo(() => {
@@ -162,7 +165,9 @@ const CandidateDashboard = () => {
       const response = await resumeAPI.upload(file);
       setAnalysis(response.data);
       fetchDashboardData(); // profile, resume list and job matches for the new resume
-      applicationsAPI.rescore().catch(() => {}); // tracker scores and the Learn tab follow the new resume
+      setScoreMove(null);
+      // tracker scores and the Learn tab follow the new resume; the reply says how each score moved
+      applicationsAPI.rescore().then((res) => setScoreMove(res.data.changes), () => {});
 
       setActiveTab("skills");
     } catch (error) {
@@ -245,6 +250,29 @@ const CandidateDashboard = () => {
     }
   };
 
+  const linkGithub = async (username) => {
+    setGithubBusy(true);
+    try {
+      await accountAPI.linkGithub(username);
+      setAnalysis((await resumeAPI.getById(analysis.resume_id)).data); // strengths now count the repos
+      setGithubName("");
+      setNotice({ type: "success", text: username ? "GitHub linked. Your repos now count as evidence for your skills." : "GitHub unlinked." });
+    } catch (error) {
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't reach GitHub. Try again in a few minutes.") });
+    } finally {
+      setGithubBusy(false);
+    }
+  };
+  const github = analysis?.github;
+  const githubOnly = Object.entries(github?.skills || {}).filter(([s]) => !analysis.skills?.includes(s)).sort((a, b) => b[1] - a[1]);
+
+  // what the last upload changed, biggest moves first; a job scored for the first time has no "before"
+  const moved = (scoreMove || []).map((c) => ({ ...c, delta: c.before == null ? null : Math.round(c.after) - Math.round(c.before) }));
+  const compared = moved.filter((c) => c.delta !== null);
+  const moveSummary = compared.length
+    ? `Up on ${compared.filter((c) => c.delta > 0).length}, down on ${compared.filter((c) => c.delta < 0).length}, unchanged on ${compared.filter((c) => c.delta === 0).length} of your tracked jobs. Average change ${(() => { const a = Math.round(compared.reduce((t, c) => t + c.delta, 0) / compared.length); return a > 0 ? `+${a}` : a; })()}.`
+    : "Your tracked jobs now have scores from this resume.";
+
   const skillStrengthData = analysis
     ? Object.entries(analysis.skill_strength || {})
         .map(([name, strength]) => ({ name, strength }))
@@ -254,7 +282,7 @@ const CandidateDashboard = () => {
   // Figures are for the active resume, like everything else on the page.
   const strengthRow = (s) => (
     <div key={s.name} className="cc-strength">
-      <span className="nm">{skillName(s.name)}</span>
+      <span className="nm">{skillName(s.name)}{github?.skills?.[s.name] ? <small>{github.skills[s.name]} on GitHub</small> : null}</span>
       <span className="track">
         <span className={`cc-bar-fill ${s.strength >= 75 ? "hi" : s.strength >= 50 ? "mid" : ""}`} style={{ width: `${s.strength}%` }} />
       </span>
@@ -495,6 +523,21 @@ const CandidateDashboard = () => {
       {activeTab === "skills" && analysis && (
         <>
           <div className="cc-title"><div><h1>Skills</h1><p>What your resume shows, how strongly, and what's missing.</p></div></div>
+          {moved.length > 0 && (
+            <section className="cc-panel cc-moved" aria-labelledby="moved-h">
+              <h2 id="moved-h">What this resume changed</h2>
+              <p className="cc-sub">{moveSummary}</p>
+              <ul className="ov-apps">
+                {[...moved].sort((a, b) => Math.abs(b.delta ?? 0) - Math.abs(a.delta ?? 0)).slice(0, 5).map((c) => (
+                  <li key={c.id}>
+                    <span className={`ov-score ${scoreTone(c.after)}`}>{Math.round(c.after)}</span>
+                    <span className="ov-app"><b>{c.title}</b><span className="cc-muted">{c.company} · {c.delta === null ? "first score" : c.delta === 0 ? "no change" : `${c.delta > 0 ? "+" : ""}${c.delta}, was ${Math.round(c.before)}`}</span></span>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveTab("tracker")}>Open tracker</button>
+            </section>
+          )}
           <div className="cc-grid-2">
             <section className="cc-panel" aria-labelledby="str-h">
               <h2 id="str-h">Strength</h2>
@@ -521,6 +564,35 @@ const CandidateDashboard = () => {
                       {jobGaps.map((g) => <span key={g} className="ltag need">{skillName(g)}</span>)}
                     </div>
                   </div>
+                )}
+              </section>
+              <section className="cc-panel" aria-labelledby="gh-h">
+                <h2 id="gh-h">GitHub</h2>
+                {github ? (
+                  <>
+                    <p className="cc-sub">
+                      Linked to <a href={`https://github.com/${github.username}`} target="_blank" rel="noreferrer">{github.username}</a>: {github.repos} public repo{github.repos === 1 ? "" : "s"} of your own.
+                      Each repo in a skill your resume shows adds to its strength.
+                    </p>
+                    {githubOnly.length > 0 && (
+                      <>
+                        <p className="cc-sub">On GitHub but not in your resume. Add the ones you can talk about:</p>
+                        <div className="cc-chips">
+                          {githubOnly.map(([s, n]) => <span key={s} className="ltag need">{skillName(s)}<span className="cc-tagnum">{n}</span></span>)}
+                        </div>
+                      </>
+                    )}
+                    <button type="button" className="btn btn-ghost btn-sm cc-after" onClick={() => linkGithub("")} disabled={githubBusy}>Unlink GitHub</button>
+                  </>
+                ) : (
+                  <form onSubmit={(e) => { e.preventDefault(); linkGithub(githubName.trim()); }}>
+                    <label htmlFor="gh-user" className="cc-sub">Add your GitHub username. We read the languages and topics of your own public repos as extra evidence for your skills.</label>
+                    <div className="cc-chips">
+                      <input id="gh-user" type="text" className="form-input cc-grow" placeholder="username" maxLength={39} autoComplete="off"
+                        value={githubName} onChange={(e) => setGithubName(e.target.value)} />
+                      <button type="submit" className="btn btn-primary" disabled={githubBusy || !githubName.trim()}>{githubBusy ? "Reading…" : "Link"}</button>
+                    </div>
+                  </form>
                 )}
               </section>
             </div>

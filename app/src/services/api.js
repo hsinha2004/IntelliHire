@@ -62,6 +62,7 @@ export const accountAPI = {
   changePassword: (current_password, new_password) => api.put("/users/me/password", { current_password, new_password }),
   remove: (email, password) => api.delete("/users/me", { data: { email, password } }),
   signOutEverywhere: () => api.post("/users/me/sign-out-everywhere"),
+  linkGithub: (username) => api.put("/users/me/github", { username }), // "" unlinks
 };
 
 // Application tracker API
@@ -148,6 +149,7 @@ export const jobsAPI = {
   messageCandidate: (jobId, resumeId, message) => api.post(`/jobs/${jobId}/candidates/${resumeId}/message`, { message }),
   updateCandidateStatus: (jobId, resumeId, status) => 
     api.put(`/jobs/${jobId}/candidates/${resumeId}/status`, { status }),
+  saveNote: (jobId, resumeId, note) => api.put(`/jobs/${jobId}/candidates/${resumeId}/note`, { note }),
 };
 
 // Live Jobs API

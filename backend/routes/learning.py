@@ -112,4 +112,4 @@ def set_learned(body: LearnedBody, user: dict = Depends(current_user)):
     resumes_collection.update_many({"user_id": user["id"]}, {"$unset": {"live_job_cache.cached_at": ""}})
     learned = set(user.get("learned_skills", []))
     learned = learned | {skill} if body.learned else learned - {skill}
-    return {"learned": body.learned, "rescored": rescore_all({**user, "learned_skills": sorted(learned)})}
+    return {"learned": body.learned, "rescored": len(rescore_all({**user, "learned_skills": sorted(learned)}))}

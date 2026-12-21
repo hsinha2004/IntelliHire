@@ -2,6 +2,8 @@
 Sent by ops/weekly-email.sh (cron, inside the backend container) so the already-loaded model is reused."""
 import asyncio
 import hmac
+import os
+from collections import Counter
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
@@ -10,8 +12,8 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from core import (APP_URL, applications_collection, current_user, email_configured, latest_resume, oid, send_email,
-                  sign, users_collection, with_learned)
+from core import (APP_URL, applications_collection, current_user, email_configured, failures_collection, latest_resume,
+                  oid, send_email, sign, users_collection, with_learned)
 from routes.live_jobs import fetch_live_jobs, rank_live_jobs, search_skills
 
 router = APIRouter()
@@ -19,6 +21,8 @@ LOCAL_HOSTS = {"127.0.0.1", "::1"}  # nginx also refuses /api/internal/, so only
 JOBS_PER_EMAIL = 5
 MIN_SCORE = 30.0
 REMEMBER_SENT = 200  # job links remembered per user so the same job is not emailed twice
+FOLLOW_UP_AFTER = timedelta(days=7)  # an application with no news this long is worth a follow-up
+STOP_REMINDING_AFTER = timedelta(days=30)  # by then it is unlikely to move, so the weekly reminder stops
 
 
 class Preferences(BaseModel):  # only the fields sent are changed
@@ -125,12 +129,29 @@ def email_link_action(purpose: Literal["confirm", "unsubscribe", "updates_off"],
     return page("Done. You'll get new job matches every Monday." if on else "Done. You won't get the weekly job email any more.")
 
 
-def digest_body(name: str, jobs: list, user_id: str) -> str:
-    lines = [f"Hi {name or 'there'},", "", "New jobs that match your resume this week:", ""]
+def waiting_applications(user_id: str, now: datetime) -> list:
+    """(title, company, days) of jobs still at Applied after FOLLOW_UP_AFTER, newest first. Not jobs posted here:
+    their recruiters cannot be written to, and their stage moves when the recruiter decides."""
+    waiting = []
+    for a in applications_collection.find({"user_id": user_id, "status": "applied", "job_id": None},
+                                          {"title": 1, "company": 1, "status_history": 1, "updated_at": 1}):
+        since = (a.get("status_history") or [{}])[-1].get("at") or a["updated_at"]  # when it reached Applied
+        if FOLLOW_UP_AFTER <= now - since <= STOP_REMINDING_AFTER:
+            waiting.append((a["title"], a["company"], (now - since).days))
+    return sorted(waiting, key=lambda w: w[2])
+
+
+def digest_body(name: str, jobs: list, user_id: str, waiting: list = ()) -> str:
+    lines = [f"Hi {name or 'there'},", ""]
+    if jobs:
+        lines += ["New jobs that match your resume this week:", ""]
     for j in jobs:
         lines += [f"{round(j['match_score'])}% match - {j['title']} at {j['company'] or 'Unknown'} ({j['location'] or 'Remote'})",
                   f"   Matched: {', '.join(j['matched_skills'][:5]) or '-'}", f"   {j['url']}", ""]
-    lines += [f"Save the ones you like to your tracker: {APP_URL}/candidate", "",
+    if waiting:
+        lines += ["No news yet on these applications. A short, polite follow-up often gets a reply:", ""]
+        lines += [f"- {title} at {company}: applied {days} days ago" for title, company, days in waiting] + [""]
+    lines += [f"Your tracker: {APP_URL}/candidate", "",
               f"Stop these emails: {email_link('unsubscribe', user_id)}"]
     return "\n".join(lines)
 
@@ -147,9 +168,12 @@ async def digest_for(user: dict) -> bool:
     jobs = [j for j in await fetch_live_jobs(search_skills(resume), location) if j["url"] and j["url"] not in seen]
     ranked = await asyncio.to_thread(rank_live_jobs, jobs, with_learned(resume, user))
     top = [j for j in ranked if j["match_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
-    if not top:
+    waiting = waiting_applications(uid, datetime.utcnow())
+    if not top and not waiting:
         return False
-    await asyncio.to_thread(send_email, user["email"], f"{len(top)} new job matches for you", digest_body(user.get("name"), top, uid))
+    subject = f"{len(top)} new job matches for you" if top else \
+        f"Time to follow up on {len(waiting)} application{'s' if len(waiting) > 1 else ''}"
+    await asyncio.to_thread(send_email, user["email"], subject, digest_body(user.get("name"), top, uid, waiting))
     users_collection.update_one({"_id": user["_id"]}, {
         "$push": {"digest_sent_urls": {"$each": [j["url"] for j in top], "$slice": -REMEMBER_SENT}},
         "$set": {"digest_sent_at": datetime.utcnow()},
@@ -171,4 +195,29 @@ async def weekly_digest(request: Request):
         except Exception as e:  # one bad address or feed must not stop everyone else's email
             failed += 1
             print(f"Weekly digest failed for {user['_id']}: {e}")
-    return {"sent": sent, "failed": failed}
+    failures = failures_this_week()
+    owner = os.getenv("OWNER_EMAIL")
+    if owner:
+        try:
+            send_email(owner, "IntelliHire weekly health", owner_summary(sent, failed, failures))
+        except Exception as e:
+            print(f"Owner summary failed: {e}")
+    return {"sent": sent, "failed": failed, "failures": failures}
+
+
+def failures_this_week() -> dict:
+    """Failed outside calls per source over the last 7 days, e.g. {"gemini": 3}."""
+    since = datetime.utcnow() - timedelta(days=7)
+    counts = Counter()
+    for f in failures_collection.find({"created_at": {"$gte": since}}, {"source": 1, "count": 1}):
+        counts[f["source"]] += f["count"]
+    return dict(counts)
+
+
+def owner_summary(sent: int, failed: int, failures: dict) -> str:
+    lines = [f"Weekly job emails: {sent} sent, {failed} failed.", "", "Failed outside calls in the last 7 days:"]
+    lines += [f"- {source}: {n}" for source, n in sorted(failures.items())] or ["- none"]
+    last = failures_collection.find_one(sort=[("created_at", -1)])
+    if last:
+        lines += ["", f"Latest: {last['source']} on {last['_id'].split(':')[-1]}: {last.get('last_error', '')}"]
+    return "\n".join(lines)

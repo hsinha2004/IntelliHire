@@ -1,0 +1,14 @@
+{
+  "name": "IntelliHire",
+  "short_name": "IntelliHire",
+  "description": "See what your resume says, which skills to learn, and which jobs are worth applying to.",
+  "start_url": "/candidate",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ECEDEA",
+  "theme_color": "#121212",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

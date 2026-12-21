@@ -32,6 +32,7 @@ ai_feedback_cache = db["ai_feedback_cache"]
 applications_collection = db["applications"]
 ai_usage_collection = db["ai_usage"]
 signups_collection = db["signups"]  # sign-up links not yet used; gone after a day
+failures_collection = db["failures"]  # failed calls to Gemini, job boards, GitHub and email, counted per day
 
 def create_indexes():
     """Run at start (and by the tests after they reset the database)."""
@@ -44,6 +45,10 @@ def create_indexes():
         ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
     except Exception as e:
         print(f"Warning: could not set AI usage expiry: {e}")
+    try:
+        failures_collection.create_index("created_at", expireAfterSeconds=8 * 86400)  # a week for the weekly summary
+    except Exception as e:
+        print(f"Warning: could not set failure expiry: {e}")
     try:
         signups_collection.create_index("email", unique=True)
         signups_collection.create_index("expires", expireAfterSeconds=0)
@@ -185,6 +190,17 @@ def sign(purpose: str, value: str) -> str:
     """HMAC for links that act without a login, such as unsubscribe."""
     return hmac.new(SECRET_KEY, f"{purpose}:{value}".encode(), hashlib.sha256).hexdigest()
 
+def note_failure(source: str, error) -> None:
+    """Logs a failed outside call and counts it for today, so outages show in the weekly summary after logs are gone."""
+    print(f"{source} failed: {error}")
+    try:
+        failures_collection.update_one(
+            {"_id": f"{source}:{datetime.utcnow():%Y-%m-%d}"},
+            {"$inc": {"count": 1}, "$set": {"source": source, "last_error": str(error)[:300]},
+             "$setOnInsert": {"created_at": datetime.utcnow()}}, upsert=True)
+    except Exception as e:  # counting must never turn a handled failure into a crash
+        print(f"Could not count the failure: {e}")
+
 # ============== AI ==============
 
 AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)
@@ -249,10 +265,10 @@ def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> Model
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         return model(**json.loads(text.strip()))
     except (json.JSONDecodeError, ValidationError, TypeError, KeyError, IndexError) as e:  # KeyError: answer blocked or empty
-        print(f"AI response was malformed: {e}")
+        note_failure("gemini", f"malformed answer: {e}")
         raise HTTPException(status_code=502, detail="The AI returned an unusable answer, please try again")
     except Exception as e:
-        print(f"AI request failed: {e}")
+        note_failure("gemini", e)
         raise HTTPException(status_code=502, detail="The AI service is unavailable, please try again shortly")
 
 # ============== EMAIL ==============
@@ -267,8 +283,12 @@ def send_email(to: str, subject: str, body: str):
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = os.environ["MAIL_FROM"], to, subject
     msg.set_content(body)
-    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
-        smtp.starttls()
-        if os.getenv("SMTP_USER"):
-            smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
-        smtp.send_message(msg)
+    try:
+        with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
+            smtp.starttls()
+            if os.getenv("SMTP_USER"):
+                smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+            smtp.send_message(msg)
+    except Exception as e:
+        note_failure("email", e)
+        raise

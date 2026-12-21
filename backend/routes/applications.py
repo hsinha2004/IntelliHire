@@ -44,6 +44,7 @@ class ApplicationUpdate(BaseModel):
     location: Optional[str] = Field(None, max_length=200)
     status: Optional[Status] = None
     notes: Optional[str] = Field(None, max_length=5000)
+    interview_at: Optional[datetime] = None  # null clears it
 
 
 class BulletRewrite(BaseModel):
@@ -205,6 +206,8 @@ def get_application(app_id: str, user: dict = Depends(current_user)):
 def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "interview_at" in body.model_fields_set and body.interview_at is None:
+        changes["interview_at"] = None
     # Once the recruiter deletes the job nobody else can move it, so the stage is the candidate's again.
     if app.get("job_id") and app.get("decision") != "closed" and changes.get("status", app["status"]) != app["status"]:
         raise HTTPException(status_code=403, detail="The recruiter sets the status of jobs you applied to on IntelliHire")
@@ -234,27 +237,29 @@ def delete_application(app_id: str, user: dict = Depends(current_user)):
     return {"message": "Removed from your tracker"}
 
 
-def rescore_all(user: dict) -> int:
-    """Re-scores every active tracked job; returns how many got a new score."""
+def rescore_all(user: dict) -> List[dict]:
+    """Re-scores every active tracked job; returns each new score with the one it replaced (None if it had none)."""
     resume = scoring_resume(user)
     if not resume:
-        return 0
+        return []
     # shortcut: scores sequentially in one request; move to a background job if users track hundreds of jobs.
-    updated = 0
+    changes = []
     for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}}):
         update = apply_score(app, resume)
         if update:
             applications_collection.update_one({"_id": app["_id"]}, update)
-            updated += 1
-    return updated
+            changes.append({"id": str(app["_id"]), "title": app["title"], "company": app["company"],
+                            "before": (app.get("match") or {}).get("score"), "after": update["$set"]["match"]["score"]})
+    return changes
 
 
 @router.post("/applications/rescore")
 def rescore_applications(user: dict = Depends(current_user)):
-    """Re-scores every tracked job against the user's latest resume (run after uploading a new one)."""
+    """Re-scores every tracked job against the user's latest resume (run after uploading a new one), with how each moved."""
     if not latest_resume(user["id"]):
         raise HTTPException(status_code=400, detail="Upload a resume first")
-    return {"updated": rescore_all(user)}
+    changes = rescore_all(user)
+    return {"updated": len(changes), "changes": changes}
 
 
 def build_tailor_prompt(resume_text: str, title: str, company: str, description: str, missing: List[str]) -> str:

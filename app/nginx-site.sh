@@ -22,6 +22,9 @@ APP='
     location / {
         try_files $uri $uri/ /index.html;
     }
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;  # missing from nginx mime.types; lets phones install the site
+    }
     # Per-IP rate limits: slow password guessing and protect the AI quota (429 when exceeded).
     location /api/auth/ {
         limit_req zone=auth burst=30 nodelay;  # a whole campus can share one IP

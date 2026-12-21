@@ -118,12 +118,20 @@ def test_scoring_history_and_tailoring(monkeypatch):
     assert "postgresql" in app["match"]["missing_skills"]
 
     upload_resume(me, "Jane Doe Backend Engineer. Python, Docker, Kubernetes, PostgreSQL and AWS in production.")
-    assert api.post("/api/applications/rescore", headers=me).json() == {"updated": 1}
+    moved = api.post("/api/applications/rescore", headers=me).json()
+    assert moved["updated"] == 1 and moved["changes"][0]["id"] == app["id"]
+    assert moved["changes"][0]["before"] == app["match"]["score"] < moved["changes"][0]["after"]  # what the new resume changed
     history = api.get(f"/api/applications/{app['id']}", headers=me).json()["score_history"]
     assert len(history) == 2 and history[1]["score"] > history[0]["score"]
     # saving notes with the same description must not add a score point
     api.patch(f"/api/applications/{app['id']}", headers=me, json={"notes": "n", "description": JOB})
     assert len(api.get(f"/api/applications/{app['id']}", headers=me).json()["score_history"]) == 2
+
+    # An interview date can be set and cleared again
+    r = api.patch(f"/api/applications/{app['id']}", headers=me, json={"interview_at": "2027-01-05T10:30:00Z"})
+    assert r.json()["interview_at"].startswith("2027-01-05T10:30")
+    assert api.patch(f"/api/applications/{app['id']}", headers=me, json={"interview_at": None}).json()["interview_at"] is None
+    assert api.patch(f"/api/applications/{app['id']}", headers=me, json={"interview_at": "soon"}).status_code == 422
 
     fake = applications.TailoredResume(summary="s", bullets=[], keywords_to_add=[], cover_letter="c")
     monkeypatch.setattr(applications, "ai_json", lambda *a, **k: fake)
@@ -492,7 +500,8 @@ def test_weekly_digest(monkeypatch):
                  "url": "https://jobs.example/1", "description": "Python developer building Docker services on AWS."}]
     monkeypatch.setattr(digest, "fetch_live_jobs", jobs)
 
-    assert api.post("/api/internal/weekly-digest").json() == {"sent": 1, "failed": 0}
+    r = api.post("/api/internal/weekly-digest").json()
+    assert (r["sent"], r["failed"]) == (1, 0)
     assert sent[0][0] == "digest@test.dev" and "https://jobs.example/1" in sent[0][1]
     assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # the same job is not sent twice
 
@@ -527,6 +536,7 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     with pytest.raises(HTTPException) as e:
         core.ai_json("hi", Out)
     assert e.value.status_code == 502
+    assert core.failures_collection.find_one({"source": "gemini"})["count"] >= 1  # counted for the owner's weekly summary
 
     # 503 "overloaded" is retried up to 3 times; a fourth 503 gives up. The answer format is sent as a schema.
     monkeypatch.setattr(core.time, "sleep", lambda s: None)
@@ -763,3 +773,102 @@ def test_status_email_waits_so_a_mis_click_can_be_undone(monkeypatch):
     api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)  # withdrew while the email waited
     wait_is_over()
     assert len(sent) == 3
+
+
+def test_recruiter_keeps_scores_notes_and_wait_times(monkeypatch):
+    cand, rec, other = register("keep@test.dev"), register("rkeep@test.dev", "recruiter"), register("rother@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer. Built Docker services on AWS.")
+    jid = api.post("/api/jobs/", headers=rec, json={"title": "Backend Engineer", "company": "A", "description": JOB}).json()["job_id"]
+    api.post(f"/api/resumes/{resume_id}/apply/{jid}", headers=cand)
+    url = f"/api/jobs/{jid}/candidates"
+    first = api.get(url, headers=rec).json()["candidates"][0]
+    assert first["status_at"] and first["note"] == ""  # when they applied, for "waiting N days"
+
+    # Scored once and kept, so opening the job again does not run the matcher for every applicant
+    calls = []
+    real = jobs.score_against
+    monkeypatch.setattr(jobs, "score_against", lambda *a: calls.append(1) or real(*a))
+    assert api.get(url, headers=rec).json()["candidates"][0]["similarity_score"] == first["similarity_score"]
+    assert calls == []
+    api.put(f"/api/jobs/{jid}", headers=rec, json={"description": "Build React user interfaces with JavaScript and CSS."})
+    assert api.get(url, headers=rec).json()["candidates"][0]["similarity_score"] != first["similarity_score"]
+    assert calls == [1]  # an edited job is scored afresh
+
+    # Private notes: only this job's recruiter writes them, and the candidate never sees them
+    note = f"/api/jobs/{jid}/candidates/{resume_id}/note"
+    assert api.put(note, headers=other, json={"note": "x"}).status_code == 404
+    assert api.put(note, headers=rec, json={"note": "  Strong Docker work  "}).json() == {"note": "Strong Docker work"}
+    assert api.get(url, headers=rec).json()["candidates"][0]["note"] == "Strong Docker work"
+    assert "Strong Docker" not in api.get(f"/api/resumes/{resume_id}", headers=cand).text
+    assert "Strong Docker" not in api.get("/api/applications", headers=cand).text
+    assert api.put(note, headers=rec, json={"note": ""}).json() == {"note": ""}
+    assert api.get(url, headers=rec).json()["candidates"][0]["note"] == ""
+
+    before = api.get(url, headers=rec).json()["candidates"][0]["status_at"]
+    api.put(f"{url}/{resume_id}/status", headers=rec, json={"status": "shortlisted"})
+    assert api.get(url, headers=rec).json()["candidates"][0]["status_at"] > before
+
+    # Deleting the job takes its notes, stored scores and times off the candidate's resume
+    api.put(note, headers=rec, json={"note": "keep"})
+    api.delete(f"/api/jobs/{jid}", headers=rec)
+    doc = core.resumes_collection.find_one({"_id": core.oid(resume_id)})
+    assert all(jid not in doc.get(f, {}) for f in ("recruiter_notes", "job_scores", "status_at", "application_status"))
+
+
+def test_github_repos_add_skill_evidence(monkeypatch):
+    me = register("gh@test.dev")
+    resume_id = upload_resume(me, "Jane Doe. Skills: Python, Docker.")
+    base = api.get(f"/api/resumes/{resume_id}", headers=me).json()["skill_strength"]
+
+    class Reply:
+        def __init__(self, status, body=()): self.status_code, self.body = status, list(body)
+        def json(self): return self.body
+    asked = []
+    repos = [{"language": "Python", "topics": ["docker"], "fork": False}, {"language": "Python", "topics": [], "fork": False},
+             {"language": "Rust", "topics": [], "fork": False}, {"language": "TypeScript", "topics": [], "fork": True}]
+    monkeypatch.setattr(resumes.httpx, "get", lambda url, **k: asked.append(url) or Reply(200, repos))
+    assert api.put("/api/users/me/github", headers=me, json={"username": "../evil"}).status_code == 422
+    gh = api.put("/api/users/me/github", headers=me, json={"username": "@jane-doe"}).json()["github"]
+    assert asked == ["https://api.github.com/users/jane-doe/repos"]
+    assert gh["repos"] == 3 and gh["skills"] == {"python": 2, "docker": 1, "rust": 1}  # forks are someone else's work
+
+    strength = api.get(f"/api/resumes/{resume_id}", headers=me).json()["skill_strength"]
+    assert strength["python"] == min(95, base["python"] + 10) and strength["docker"] == min(95, base["docker"] + 5)
+    assert "rust" not in strength  # only skills the resume shows get stronger; the page lists the others
+    api.put("/api/users/me/github", headers=me, json={"username": "jane-doe"})
+    assert len(asked) == 1  # linked today: GitHub is not asked again
+
+    monkeypatch.setattr(resumes.httpx, "get", lambda url, **k: Reply(404))
+    assert api.put("/api/users/me/github", headers=me, json={"username": "nobody-here"}).status_code == 404
+    monkeypatch.setattr(resumes.httpx, "get", lambda url, **k: Reply(403))
+    assert api.put("/api/users/me/github", headers=me, json={"username": "rate-limited"}).status_code == 502
+    assert core.failures_collection.find_one({"source": "github"})["count"] >= 1
+    assert api.put("/api/users/me/github", headers=me, json={"username": ""}).json() == {"github": None}
+    assert api.get(f"/api/resumes/{resume_id}", headers=me).json()["skill_strength"] == base
+
+
+def test_weekly_email_reminds_to_follow_up_and_tells_the_owner(monkeypatch):
+    me = register("nudge@test.dev")
+    upload_resume(me, "Jane Doe Backend Engineer. Python.")
+    core.users_collection.update_one({"email": "nudge@test.dev"}, {"$set": {"weekly_email": True}})
+    app = api.post("/api/applications", headers=me, json={"title": "Data Analyst", "company": "Acme", "status": "applied"}).json()
+    core.applications_collection.update_one({"_id": core.oid(app["id"])},
+                                            {"$set": {"status_history.0.at": datetime.utcnow() - timedelta(days=10)}})
+    api.post("/api/applications", headers=me, json={"title": "Fresh", "company": "New", "status": "applied"})  # too soon to chase
+
+    async def no_jobs(skills, location="in"):
+        return []
+    monkeypatch.setattr(digest, "fetch_live_jobs", no_jobs)
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "LOCAL_HOSTS", {"testclient"})
+    sent = []
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
+    monkeypatch.setenv("OWNER_EMAIL", "owner@test.dev")
+    core.note_failure("jobicy", "HTTP 500")
+
+    r = api.post("/api/internal/weekly-digest").json()
+    assert r["failures"]["jobicy"] >= 1
+    _, subject, body = next(m for m in sent if m[0] == "nudge@test.dev")
+    assert subject == "Time to follow up on 1 application"
+    assert "Data Analyst at Acme: applied 10 days ago" in body and "Fresh" not in body
+    assert "jobicy: " in next(m for m in sent if m[0] == "owner@test.dev")[2]

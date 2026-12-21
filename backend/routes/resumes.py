@@ -1,15 +1,19 @@
 import hashlib
 import os
-from datetime import datetime
+import re
+from collections import Counter
+from datetime import datetime, timedelta
 from typing import Optional
 
+import httpx
 from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from core import (ai_feedback_cache, current_user, ai_json, jobs_collection, oid, own_resume,
-                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, with_learned)
+from core import (ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, note_failure, oid, own_resume,
+                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, users_collection,
+                  with_learned)
 from nlp import nlp_pipeline, read_resume_pdf
 from routes.applications import BulletRewrite, score_against, track_portal_application
 from routes.digest import notify_applicant
@@ -150,7 +154,8 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "resume_id": str(result.inserted_id),
         "filename": file.filename,
         "skills": skills,
-        "skill_strength": skill_strength,
+        "skill_strength": with_github(skill_strength, user),
+        "github": user.get("github"),
     }
 
 
@@ -163,7 +168,8 @@ def get_resume(resume_id: str, user: dict = Depends(current_user)):
         "user_id": resume["user_id"],
         "filename": resume["filename"],
         "skills": resume.get("skills"),
-        "skill_strength": resume.get("skill_strength"),
+        "skill_strength": with_github(resume.get("skill_strength"), user),
+        "github": user.get("github"),
         "applied_jobs": resume.get("applied_jobs", []),
         "application_status": resume.get("application_status", {}),
         "created_at": resume.get("created_at")
@@ -207,7 +213,8 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
     # Conditional, so a double-click that passed the check above twice applies (and emails) only once.
     if not resumes_collection.update_one({"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
                                          {"$push": {"applied_jobs": job_id},
-                                          "$set": {f"application_status.{job_id}": status}}).matched_count:
+                                          "$set": {f"application_status.{job_id}": status,
+                                                   f"status_at.{job_id}": datetime.utcnow()}}).matched_count:
         raise HTTPException(status_code=409, detail="You already applied to this job")
     track_portal_application(user, job)
     background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
@@ -317,3 +324,55 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
         "resume_id": resume_id,
         "recommendations": recommendations[:10]
     }
+
+
+# ============== GITHUB ==============
+
+GITHUB_USER = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"
+GITHUB_REFRESH = timedelta(days=1)
+GITHUB_DAILY_LIMIT = 5  # the server may ask GitHub 60 times an hour for everyone together
+
+
+class GitHubLink(BaseModel):
+    username: str = Field("", max_length=39)  # empty unlinks
+
+
+def with_github(strength: Optional[dict], user: dict) -> dict:
+    """Skill strength with public GitHub repos as extra evidence: +5 a repo, at most +20, never past 95."""
+    repos = (user.get("github") or {}).get("skills", {})
+    return {s: min(95.0, v + min(20, 5 * repos[s])) if s in repos else v for s, v in (strength or {}).items()}
+
+
+@router.put("/users/me/github")
+def link_github(body: GitHubLink, user: dict = Depends(current_user)):
+    """Reads the languages and topics of the user's own public, non-fork repos as skill evidence."""
+    name = body.username.strip().removeprefix("@")
+    me = {"_id": oid(user["id"])}
+    if not name:
+        users_collection.update_one(me, {"$unset": {"github": ""}})
+        return {"github": None}
+    if not re.fullmatch(GITHUB_USER, name):  # also keeps the name from changing the URL below
+        raise HTTPException(status_code=422, detail="That is not a GitHub username")
+    linked = user.get("github") or {}
+    if linked.get("username", "").lower() == name.lower() and datetime.utcnow() - linked["fetched_at"] < GITHUB_REFRESH:
+        return {"github": linked}
+    with daily_caps([(f"gh:{user['id']}", GITHUB_DAILY_LIMIT, "You can link GitHub 5 times a day. Try again tomorrow.")]):
+        try:
+            r = httpx.get(f"https://api.github.com/users/{name}/repos", timeout=10, headers={"Accept": "application/vnd.github+json"},
+                          params={"type": "owner", "sort": "pushed", "per_page": 100})
+        except httpx.HTTPError as e:
+            note_failure("github", e)
+            raise HTTPException(status_code=502, detail="GitHub isn't answering right now. Try again in a few minutes.")
+        if r.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"There is no GitHub user called {name}")
+        if r.status_code != 200:
+            note_failure("github", f"HTTP {r.status_code}")
+            raise HTTPException(status_code=502, detail="GitHub isn't answering right now. Try again in a few minutes.")
+    own = [repo for repo in r.json() if not repo.get("fork")]
+    counts = Counter()
+    for repo in own:
+        text = nlp_pipeline.preprocess_text(" ".join([repo.get("language") or "", *repo.get("topics", [])]))
+        counts.update(set(nlp_pipeline.extract_skills(text)))
+    github = {"username": name, "repos": len(own), "skills": dict(counts), "fetched_at": datetime.utcnow()}
+    users_collection.update_one(me, {"$set": {"github": github}})
+    return {"github": github}

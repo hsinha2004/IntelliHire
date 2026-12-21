@@ -22,6 +22,7 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - MAIL_FROM=${MAIL_FROM:-}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - OWNER_EMAIL=${OWNER_EMAIL:-}
     volumes:
       - uploads:/app/uploads  # resume PDFs must survive rebuilds
     restart: always
