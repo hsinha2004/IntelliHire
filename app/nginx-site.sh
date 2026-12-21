@@ -48,7 +48,8 @@ APP='
         proxy_read_timeout 300s;  # scanned CVs are read one at a time, so an upload may wait for another
     }'
 
-ZONES='limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
+ZONES='server_tokens off;  # no nginx version in headers or error pages
+limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=ai:10m rate=30r/m;  # per-user daily AI cap is enforced by the backend
 limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
 limit_req_status 429;'

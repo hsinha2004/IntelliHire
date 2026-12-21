@@ -10,7 +10,7 @@ api = APIRouter(prefix="/api")
 
 @api.get("/")
 def read_root():
-    return {"message": "IntelliHire API (MongoDB backed)", "version": "1.0.0"}
+    return {"message": "IntelliHire API"}  # the uptime check greps for "IntelliHire"; no versions for attackers
 
 
 for module in (auth, resumes, jobs, live_jobs, applications, learning, digest):
