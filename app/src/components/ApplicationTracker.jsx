@@ -252,11 +252,12 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
             </div>
 
             <div className="trk-row">
-              {app.job_id && app.decision !== "closed" ? (
+              {app.job_id ? (
                 <div className="trk-field">
                   <span className="form-label">Status</span>
                   <p className="trk-fixed">
-                    {STATUSES.find((s) => s.id === app.status)?.label}. {DECISION_LABEL[app.decision] || "The recruiter sets this."}
+                    {app.decision === "closed" ? "The recruiter closed this job."
+                      : `${STATUSES.find((s) => s.id === app.status)?.label}. ${DECISION_LABEL[app.decision] || "The recruiter sets this."}`}
                   </p>
                 </div>
               ) : (
@@ -501,6 +502,8 @@ export default function ApplicationTracker({ onNotice }) {
                     {STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
                   </select>
                 );
+                // a closed job has no stage left to show or move, so the row says only that
+                const closed = app.decision === "closed";
                 return (
                 <tr key={app.id}>
                   <td className={`num ${scoreTone(app.match?.score)}`}>{app.match ? <Flap value={Math.round(app.match.score)} /> : "—"}</td>
@@ -511,16 +514,16 @@ export default function ApplicationTracker({ onNotice }) {
                   </td>
                   <td className="opt wrap dim" style={{ maxWidth: 200 }}>{app.location || "—"}</td>
                   <td className="opt dim">{app.updated_at ? fmtDate(app.updated_at) : ""}</td>
-                  <td className={STATUS_TONE[app.status] || ""}>
+                  {closed ? <td className="closed">The recruiter closed this job</td> : <td className={STATUS_TONE[app.status] || ""}>
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
                     {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
                     {app.interview_at && asUtc(app.interview_at) > Date.now() && <span className="sub amber">Interview {fmtWhen(app.interview_at)}</span>}
                     {waitingDays(app) > 0 && <span className="sub amber">No news in {waitingDays(app)} days. Follow up?</span>}
-                    {!(app.job_id && app.decision !== "closed") && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
-                  </td>
+                    {!app.job_id && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
+                  </td>}
                   <td className="acts wide">
-                    {app.job_id && app.decision !== "closed" ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
+                    {closed ? null : app.job_id ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
                   </td>
                 </tr>
                 );

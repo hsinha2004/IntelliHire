@@ -1,8 +1,10 @@
 """Shared plumbing: database, auth, uploads, AI and email helpers."""
 import hashlib
 import hmac
+import html
 import json
 import os
+import re
 import secrets
 import shutil
 import smtplib
@@ -11,6 +13,7 @@ from datetime import datetime
 from email.message import EmailMessage
 from contextlib import contextmanager
 from typing import Optional, Type, TypeVar
+from urllib.parse import urlparse
 
 from bson import ObjectId
 from dotenv import load_dotenv
@@ -278,11 +281,60 @@ APP_URL = (os.getenv("APP_URL") or "http://localhost:5173").rstrip("/")
 def email_configured() -> bool:
     return bool(os.getenv("SMTP_HOST") and os.getenv("MAIL_FROM"))
 
+LINK_LINE = re.compile(r"^(?P<label>[^:]{1,60}?[:?])\s+(?P<url>https?://\S+)$")  # "Sign in: https://..."
+INLINE_URL = re.compile(r"https?://[^\s<>\"]+[^\s<>\".,;:!?)]")
+UNSUBSCRIBE_PATHS = ("/api/email/unsubscribe", "/api/email/updates_off")
+BUTTON = ("display:inline-block;background:#F2A900;color:#121212;font-weight:700;font-size:15px;text-decoration:none;"
+          "padding:12px 22px;border-radius:6px")
+
+
+def email_html(subject: str, text: str) -> str:
+    """The plain-text email as a branded page. A "Label: link" line to this site becomes a button and an unsubscribe
+    link a footer button; other people's links (recruiters, job boards) stay plain links showing where they go."""
+    esc = lambda s: html.escape(s, quote=True)
+    linked = lambda s: INLINE_URL.sub(lambda m: f'<a href="{m[0]}" style="color:#8A5F00">{m[0]}</a>', esc(s))
+    ours = lambda url: url == APP_URL or url.startswith(APP_URL + "/")  # not a look-alike such as APP_URL + ".evil.com"
+    out, lines, unsubscribe = [], [], None
+
+    def flush():
+        if lines:
+            out.append(f'<p style="margin:0 0 16px">{"<br>".join(lines)}</p>')
+            lines.clear()
+
+    for line in text.strip().split("\n"):
+        line, m = line.strip(), LINK_LINE.match(line.strip())
+        if not line:
+            flush()
+        elif m and ours(m["url"]) and any(p in m["url"] for p in UNSUBSCRIBE_PATHS):
+            unsubscribe = m["url"]
+        elif m and ours(m["url"]):
+            flush()
+            out.append(f'<p style="margin:4px 0 20px"><a href="{esc(m["url"])}" style="{BUTTON}">{esc(m["label"].rstrip(":"))}</a></p>')
+        elif m:
+            lines.append(f'{esc(m["label"])} <a href="{esc(m["url"])}" style="color:#8A5F00">{esc(urlparse(m["url"]).hostname or "link")}</a>')
+        elif set(line) == {"-"}:
+            flush()
+            out.append('<hr style="border:none;border-top:1px solid #E4E4DF;margin:0 0 16px">')
+        else:
+            lines.append("&bull; " + linked(line[2:]) if line.startswith("- ") else linked(line))
+    flush()
+    footer = (f'<br><br><a href="{esc(unsubscribe)}" style="display:inline-block;padding:6px 14px;border:1px solid #C9C9C3;'
+              f'border-radius:6px;color:#55554F;text-decoration:none">Unsubscribe</a>') if unsubscribe else ""
+    return f"""<!doctype html><html><body style="margin:0;padding:0;background:#ECEDEA">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECEDEA"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFFFF;border-radius:12px;border-top:4px solid #F2A900;font-family:Barlow,'Segoe UI',Helvetica,Arial,sans-serif;color:#121212">
+<tr><td style="padding:20px 28px 0"><img src="{APP_URL}/logo.png" width="32" height="31" alt="" style="vertical-align:middle;border:0"><span style="font-size:18px;font-weight:700;vertical-align:middle;margin-left:10px">IntelliHire</span></td></tr>
+<tr><td style="padding:20px 28px 4px;font-size:15px;line-height:1.6"><h1 style="font-size:21px;line-height:1.3;margin:0 0 20px">{esc(subject)}</h1>{"".join(out)}</td></tr>
+<tr><td style="padding:16px 28px 24px;border-top:1px solid #E4E4DF;font-size:12px;line-height:1.5;color:#6B6B66">Sent by IntelliHire, <a href="{APP_URL}" style="color:#6B6B66">{esc(urlparse(APP_URL).hostname or "")}</a>{footer}</td></tr>
+</table></td></tr></table></body></html>"""
+
+
 def send_email(to: str, subject: str, body: str):
-    """Plain-text mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...)."""
+    """Mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...): plain text plus a branded HTML version."""
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = os.environ["MAIL_FROM"], to, subject
     msg.set_content(body)
+    msg.add_alternative(email_html(subject, body), subtype="html")
     try:
         with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
             smtp.starttls()

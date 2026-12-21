@@ -63,7 +63,7 @@ def notify_applicant(user_id: str, subject: str, text: str, automatic: bool = Tr
     if not user or (automatic and user.get("application_emails") is False):
         return
     subject = " ".join(subject.split())  # recruiter text in a header: a line break would break the email
-    body = f"Hi {user.get('name') or 'there'},\n\n{text}\n\nYour applications: {APP_URL}/candidate"
+    body = f"Hi {user.get('name') or 'there'},\n\n{text}\n\nSee your applications: {APP_URL}/candidate"
     if automatic:
         body += f"\n\nStop these emails: {email_link('updates_off', user_id)}"
     if not email_configured():
@@ -100,8 +100,8 @@ def set_preferences(body: Preferences, user: dict = Depends(current_user)):
         if not last or datetime.utcnow() - last > CONFIRM_RESEND:
             try:
                 send_email(user["email"], "Confirm your weekly IntelliHire job email",
-                           f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday:\n"
-                           f"{email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
+                           f"Hi {user.get('name') or 'there'},\n\nConfirm that you want new job matches by email every Monday.\n\n"
+                           f"Yes, send them: {email_link('confirm', user['id'])}\n\nIf you did not ask for this, ignore this email and nothing will be sent.")
             except Exception as e:
                 print(f"Confirmation email failed: {e}")
                 raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
@@ -146,12 +146,12 @@ def digest_body(name: str, jobs: list, user_id: str, waiting: list = ()) -> str:
     if jobs:
         lines += ["New jobs that match your resume this week:", ""]
     for j in jobs:
-        lines += [f"{round(j['match_score'])}% match - {j['title']} at {j['company'] or 'Unknown'} ({j['location'] or 'Remote'})",
-                  f"   Matched: {', '.join(j['matched_skills'][:5]) or '-'}", f"   {j['url']}", ""]
+        lines += [f"{round(j['match_score'])}% match: {j['title']} at {j['company'] or 'Unknown'} ({j['location'] or 'Remote'})",
+                  f"Matched: {', '.join(j['matched_skills'][:5]) or 'none'}", f"View the job: {j['url']}", ""]
     if waiting:
         lines += ["No news yet on these applications. A short, polite follow-up often gets a reply:", ""]
         lines += [f"- {title} at {company}: applied {days} days ago" for title, company, days in waiting] + [""]
-    lines += [f"Your tracker: {APP_URL}/candidate", "",
+    lines += [f"Open your tracker: {APP_URL}/candidate", "",
               f"Stop these emails: {email_link('unsubscribe', user_id)}"]
     return "\n".join(lines)
 

@@ -139,14 +139,15 @@ const RecruiterDashboard = () => {
     if (undoing) return setNotice({ type: "success", text: one ? `Undone. ${who} is back to ${label}.` : `Undone. ${who} are back where they were.` });
     const emailed = done.filter((id) => candidates.find((x) => x.resume_id === id)?.user_id !== "recruiter_upload").length;
     const mails = emailed && delay && STATUS_EMAIL.includes(changes[done[0]]);
-    // The server waits `delay` seconds from each change before emailing; Undo goes a little sooner so it always lands in time.
+    const they = emailed === done.length ? "They" : `${emailed} of them`;
+    // The server waits `delay` seconds from each change before emailing; Undo closes a little sooner so it always lands in time.
     const left = mails ? delay * 1000 - (Date.now() - started) - 5000 : 5000;
     const undo = { label: "Undo", onClick: () => changeStatus(Object.fromEntries(done.map((id) => [id, previous[id]])), true) };
-    setNotice({
-      type: "success",
-      text: `${who}: ${label}.${mails ? ` ${emailed === done.length ? "They'll" : `${emailed} of them will`} be emailed in ${Math.round((left + 5000) / 1000)} seconds.` : ""}`,
-      ...(left > 0 ? { ms: left, action: undo } : {}),
-    });
+    if (left <= 0) return setNotice({ type: "success", text: `${who}: ${label}. ${emailed === done.length ? "They're" : `${emailed} of them ${emailed === 1 ? "is" : "are"}`} being emailed now.` });
+    setNotice(mails
+      ? { type: "success", until: Date.now() + left, ms: left, action: undo,
+          text: (s) => `${who}: ${label}. ${they} will be emailed unless you undo within ${s} second${s === 1 ? "" : "s"}.` }
+      : { type: "success", text: `${who}: ${label}.`, ms: left, action: undo });
   };
 
   const saveNote = async (e, c) => {

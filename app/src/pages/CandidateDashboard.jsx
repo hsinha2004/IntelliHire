@@ -449,7 +449,7 @@ const CandidateDashboard = () => {
                       {apps.slice(0, 3).map((a) => (
                         <li key={a.id}>
                           <span className={`ov-score ${scoreTone(a.match?.score)}`}>{a.match ? Math.round(a.match.score) : "—"}</span>
-                          <span className="ov-app"><b>{a.title}</b><span className="cc-muted">{a.company} · {STAGE_LABEL[a.status] || a.status}</span></span>
+                          <span className="ov-app"><b>{a.title}</b><span className="cc-muted">{a.company} · {a.decision === "closed" ? "The recruiter closed this job" : STAGE_LABEL[a.status] || a.status}</span></span>
                         </li>
                       ))}
                     </ul>

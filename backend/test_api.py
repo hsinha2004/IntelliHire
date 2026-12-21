@@ -872,3 +872,34 @@ def test_weekly_email_reminds_to_follow_up_and_tells_the_owner(monkeypatch):
     assert subject == "Time to follow up on 1 application"
     assert "Data Analyst at Acme: applied 10 days ago" in body and "Fresh" not in body
     assert "jobicy: " in next(m for m in sent if m[0] == "owner@test.dev")[2]
+
+
+def test_emails_have_a_branded_html_version(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def login(self, *a): pass
+        def send_message(self, msg): sent.append(msg)
+    monkeypatch.setattr(core.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("SMTP_HOST", "smtp.test")
+    monkeypatch.setenv("MAIL_FROM", "IntelliHire <mail@test.dev>")
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    site = "https://intellihire.test"
+    monkeypatch.setattr(core, "APP_URL", site)
+    body = (f"Hi <b>Jane</b>,\n\nJoin: https://meet.example/abc\nLook-alike: {site}.evil.com/x\n\n- first point\n\n"
+            f"See your applications: {site}/candidate\n\nStop these emails: {site}/api/email/updates_off?u=1&sig=2")
+    core.send_email("jane@test.dev", "You've been <shortlisted>", body)
+
+    assert sent[0].get_body(("plain",)).get_content().rstrip("\n") == body  # the text version is unchanged
+    page = sent[0].get_body(("html",)).get_content()
+    assert f'{site}/logo.png' in page and "You&#x27;ve been &lt;shortlisted&gt;</h1>" in page
+    assert f'<a href="{site}/candidate" style="{core.BUTTON}">See your applications</a>' in page  # our link: a button
+    assert ">Unsubscribe</a>" in page and "updates_off?u=1&amp;sig=2" in page and "Stop these emails" not in page
+    assert "&lt;b&gt;Jane&lt;/b&gt;" in page  # names and messages cannot add HTML
+    assert 'Join: <a href="https://meet.example/abc" style="color:#8A5F00">meet.example</a>' in page  # others' links stay plain
+    assert f'Look-alike: <a href="{site}.evil.com/x" style="color:#8A5F00">intellihire.test.evil.com</a>' in page
+    assert "&bull; first point" in page

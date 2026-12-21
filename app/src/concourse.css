@@ -154,6 +154,7 @@
 .board .sub { display: block; font: 500 var(--fs-xs)/1.3 'Barlow', sans-serif; text-transform: none; letter-spacing: 0; color: var(--cc-letter-dim); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }  /* file names have no spaces */
 .board .wrap { white-space: normal; }
 .board .dim { color: var(--cc-letter-dim); }
+.board td.closed { font: 600 var(--fs-sm)/1.3 'Barlow', sans-serif; text-transform: none; letter-spacing: 0; white-space: normal; color: var(--cc-letter-dim); }
 .board .hi { color: var(--cc-board-green); }
 .board .mid { color: var(--cc-letter); }
 .board .lo { color: var(--cc-board-red); }

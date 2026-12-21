@@ -67,14 +67,14 @@ def register_user(user: UserCreate):
         pending = {}
         subject = "You already have an IntelliHire account"
         body = (f"Hi,\n\nSomeone, maybe you, tried to sign up with this email, but it already has an account.\n"
-                f"Sign in: {APP_URL}/login\nForgot your password? {APP_URL}/forgot-password\n\n"
+                f"\nSign in: {APP_URL}/login\nForgot your password? {APP_URL}/forgot-password\n\n"
                 "If this wasn't you, ignore this email. Nothing has changed.")
     else:
         token = secrets.token_urlsafe(32)
         pending = {"token_hash": _token_hash(token), "name": user.name, "role": user.role}
         subject = "Finish creating your IntelliHire account"
-        body = (f"Hi {user.name},\n\nChoose a password to finish creating your account (the link works for 24 hours):\n"
-                f"{APP_URL}/confirm-sign-up?token={token}\n\nIf you did not sign up, ignore this email.")
+        body = (f"Hi {user.name},\n\nChoose a password to finish creating your account. The link works for 24 hours.\n\n"
+                f"Choose your password: {APP_URL}/confirm-sign-up?token={token}\n\nIf you did not sign up, ignore this email.")
     signups_collection.replace_one({"email": email}, {"email": email, "sent_at": now, "expires": now + SIGN_UP_TTL, **pending},
                                    upsert=True)
     if not email_configured():
@@ -144,8 +144,8 @@ def forgot_password(body: ForgotPasswordRequest):
         }})
         try:
             send_email(user["email"], "Reset your IntelliHire password",
-                       f"Hi {user.get('name', '')},\n\nReset your password here (the link works for one hour):\n"
-                       f"{APP_URL}/reset-password?token={token}\n\nIf you did not ask for this, ignore this email.")
+                       f"Hi {user.get('name', '')},\n\nSomeone asked to reset your password. The link works for one hour.\n\n"
+                       f"Reset password: {APP_URL}/reset-password?token={token}\n\nIf you did not ask for this, ignore this email.")
         except Exception as e:
             print(f"Reset email failed: {e}")
             # Clear the resend wait too, so "try again" really sends a new email.
