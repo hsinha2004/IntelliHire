@@ -1,6 +1,7 @@
 """Re-checks one skill on stored resumes, jobs and tracker scores after its matching rule changed in nlp.py
 (UNAMBIGUOUS_FORMS, EMPLOYERS), since stored data keeps the skills found under the old rule.
-Server:  cd ~/IntelliHire && sudo docker compose exec -T backend python -m scripts.recheck_skill less
+Server:  docker exec intellihire-backend-1 python -m scripts.recheck_skill less < /dev/null
+(`docker compose exec -T` from the Instance Connect terminal stopped without running it.)
 Also bump SCORE_VERSION (routes/jobs.py) and CACHE_VERSION (routes/live_jobs.py) in the same change."""
 import sys
 
