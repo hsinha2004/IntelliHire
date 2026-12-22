@@ -134,7 +134,7 @@ A sun/moon button in the header (`.cc-theme`, `aria-pressed`) switches `data-the
 
 ### Public pages
 - **Header** (`.cc-nav`): white panel bar, 64px tall (56px on phones). It holds the brand, condensed-caps links (the active one gets an amber underline), a "Get started" primary button and the theme toggle. On phones the links fold into a menu button.
-- **Landing**: the hero pairs the headline with an *example* departure board that flips between sample matches every ~5s (it stops under reduced motion), captioned as an example. The scroll scene keeps its 3D resume, recoloured: an amber scan beam, ink chips for matched skills, and a match card drawn as a small board. "How it works" is a board, and the closing call to action is a board panel.
+- **Landing**: the hero pairs the headline with a static *example* departure board, captioned as an example. The scroll scene shows a 3D resume being read: an amber scan beam, then the skills lift out, and each matched one turns into the same green-on-black tag it becomes on the match card (a small board). The scene is pinned at its content's height (`--pin`), never a full screen, so no empty screen sits around it. Under 960px the three step names stay in a row and the text below swaps to the step being shown. Below the scene, features are split by who they serve, with an example applicants board for recruiters.
 - **Auth pages** share `authStyles` (in `pages/Login.jsx`): a 460px panel headed by a board band. That band is the page's `h1`, with the title flipping in from blank.
 
 ## Motion
@@ -142,8 +142,8 @@ A sun/moon button in the header (`.cc-theme`, `aria-pressed`) switches `data-the
 - **Tabs:** the panel fades out (−6px), then the next fades in (+10px), at 200ms with `cubic-bezier(0.16, 1, 0.3, 1)`. The amber underline slides between tabs as a shared layout element.
 - **Boards:** rows ease in from the left, staggered 35ms, capped at about 250ms. Panels rise 8px. Strength bars grow from the left. Overview figures flip as data arrives.
 - **Feedback:** hover and colour changes take 150ms, buttons press to 0.97, and a theme switch cross-fades surfaces over 250ms. Dialogs rise 12px and fade in.
-- **Landing:** sections rise into view once; the scroll scene is scrubbed by scroll.
-- **Reduced motion:** Framer's `MotionConfig reducedMotion="user"` drops transforms, and a CSS media query removes every animation and transition inside `.cc`. The hero board stops cycling, and the scroll scene shows its finished state.
+- **Landing:** the hero rises in once; the scroll scene is scrubbed by scroll.
+- **Reduced motion:** Framer's `MotionConfig reducedMotion="user"` drops transforms, and a CSS media query removes every animation and transition inside `.cc`. The scroll scene is not pinned: it shows its finished state with all three explanations.
 
 ## Elevation & Depth
 

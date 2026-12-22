@@ -31,27 +31,74 @@ const css = `
   .lp-foot { border-top: 1px solid var(--cc-line); padding-top: 28px; padding-bottom: 28px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--cc-muted); }
   .lp-foot strong { color: var(--cc-ink); }
   .lp-foot a { color: inherit; }
+  /* The scroll scene. The pin is only as tall as its content and centres itself, so no empty screen sits around it. */
+  .lp-scene { --nav: 64px; --pin: 500px; --stage-w: 700px; --stage-h: 500px; --s: 1; --card-top: 40px; --resume-left: 110px; position: relative; margin-top: 40px; height: calc(var(--pin) + 110vh); }
+  .lp-pin { position: sticky; top: max(var(--nav), calc((100svh + var(--nav) - var(--pin)) / 2)); height: var(--pin); display: flex; align-items: center; }
+  .lp-scene-grid { width: 100%; display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 48px; align-items: center; }
+  .lp-steps { list-style: none; margin: 32px 0 0; padding: 0; display: grid; gap: 24px; }
+  /* --on is 1 while the step's part of the scene plays. Only the bar marks it: dimmed text would drop below 4.5:1. */
+  .lp-steps li { padding-left: 14px; border-left: 3px solid color-mix(in srgb, var(--cc-amber) calc(18% + 82% * var(--on)), transparent); }
+  .lp-steps h3 { font-size: var(--fs-lg); font-weight: 700; margin: 0; }
+  .lp-steps p { font-size: var(--fs-md); line-height: 1.6; margin: 4px 0 0; color: var(--cc-ink-2); }
+  .lp-stage { position: relative; width: var(--stage-w); height: var(--stage-h); perspective: 1400px; perspective-origin: 40% 30%; transform: scale(var(--s)); transform-origin: top center;
+    /* the CV is printed paper: light in both themes */
+    --paper: #fff; --paper-base: #fbfaf8; --paper-ink: #222; --paper-dim: #5c5c5c; --paper-line: rgba(0, 0, 0, 0.1); }
+  /* every level of the resume keeps preserve-3d; no opacity, filter or overflow on these or the depth flattens */
+  .lp-resume { position: absolute; left: var(--resume-left); top: 50px; width: 300px; height: 400px; transform-style: preserve-3d; }
+  .lp-shadow { position: absolute; inset: 8% 4%; border-radius: 24px; background: rgba(0, 0, 0, 0.32); filter: blur(28px); }
+  .lp-sheet { position: absolute; inset: 0; background: var(--paper-base); border: 1px solid var(--paper-line); border-radius: 10px; transform-style: preserve-3d; }
+  .lp-beam { position: absolute; left: 0; right: 0; height: 3px; background: var(--cc-board-amber); box-shadow: 0 0 18px 4px rgba(242, 169, 0, 0.5); }
+  .lp-layer { position: absolute; left: 20px; right: 20px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--paper-line); border-radius: 6px; font-size: 11px; color: var(--paper-dim); transform-style: preserve-3d; }
+  .lp-layer b { display: block; font-weight: 600; color: var(--paper-ink); }
+  .lp-layer .head { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+  .lp-layer .line { height: 6px; border-radius: 3px; background: var(--paper-line); margin-top: 6px; }
+  .lp-person { display: flex; gap: 10px; align-items: center; }
+  .lp-person b { font-size: 13px; font-weight: 700; }
+  .lp-person i { width: 36px; height: 36px; border-radius: 50%; background: #d1d3ce; }
+  .lp-chips { display: flex; flex-wrap: wrap; column-gap: 6px; margin-top: 8px; transform-style: preserve-3d; }
+  /* --hit runs 0 to 1: a matched skill turns from paper into the same green tag it becomes on the score card */
+  .lp-chip { display: inline-block; padding: 4px 9px; border-radius: 4px; font-weight: 600; white-space: nowrap; transform-origin: 50% 100%; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+    background: color-mix(in srgb, var(--cc-board) calc(var(--hit) * 100%), var(--paper));
+    color: color-mix(in srgb, var(--cc-board-green) calc(var(--hit) * 100%), var(--paper-ink));
+    border: 1px solid color-mix(in srgb, var(--cc-board-green) calc(var(--hit) * 60%), var(--paper-line)); }
+  .lp-card { position: absolute; right: 0; top: var(--card-top); width: 240px; padding: 18px; background: var(--cc-board); color: var(--cc-letter); border-radius: 5px; box-shadow: 0 0 0 7px var(--cc-steel), 0 24px 60px rgba(0, 0, 0, 0.28); transform-origin: 100% 50%; }
+  .lp-card-name { font: 600 var(--fs-xs)/1 var(--cc-cond); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-board-amber); }
+  .lp-ring { position: relative; width: 110px; height: 110px; margin: 14px auto 12px; }
+  .lp-ring svg { transform: rotate(-90deg); fill: none; stroke-width: 8; stroke: var(--cc-cell); }
+  .lp-ring svg .got { stroke: var(--cc-board-green); }
+  .lp-ring span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 var(--fs-2xl)/1 var(--cc-cond); font-variant-numeric: tabular-nums; }
+  .lp-card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+  .lp-card-tags .btag { margin: 0; }
+  .lp-card-miss { margin-top: 10px; font-size: var(--fs-xs); color: var(--cc-letter-dim); }
+  .lp-card-miss b { font-weight: 600; color: var(--cc-board-red); }
   @media (max-width: 960px) {
     .lp-wrap { padding-left: 20px; padding-right: 20px; }
     .lp-hero { grid-template-columns: 1fr; gap: 36px; padding-top: 32px; padding-bottom: 56px; }
     .lp-sides { gap: 48px; }
     .lp-side.seek ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .lp-side.hire .lp-side-body { grid-template-columns: 1fr; gap: 8px; }
-    .lp-scene-grid { grid-template-columns: 1fr !important; gap: 8px !important; padding: 0 20px !important; }
-    .lp-steps { flex-direction: row !important; gap: 12px !important; }
-    .lp-steps p { display: none; }
-    .lp-steps h3 { font-size: var(--fs-md) !important; }
-    .lp-stage { transform: scale(0.8); transform-origin: top center; margin: 0 0 -112px calc(50% - 350px); }
+    .lp-scene { --pin: 620px; --s: 0.8; margin-top: 0; }
+    .lp-scene-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .lp-stage { margin: 0 0 calc((var(--s) - 1) * var(--stage-h)) calc(50% - var(--stage-w) / 2); }
+  }
+  @media (max-width: 760px) { .lp-scene { --nav: 56px; } }
+  /* Small screens: the three step names stay in a row and the text below them swaps to the step being shown. */
+  @media (max-width: 960px) and (prefers-reduced-motion: no-preference) {
+    .lp-steps { position: relative; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 20px; padding-bottom: 62px; }
+    .lp-steps li { padding-left: 10px; }
+    .lp-steps h3 { font-size: var(--fs-md); }
+    .lp-steps p { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; margin: 0; opacity: var(--on); }
   }
   @media (max-width: 640px) {
     .lp-side.seek ul { grid-template-columns: 1fr; }
     .lp-board .city, .lp-board .skills { display: none; }
-      .lp-stage { transform: scale(0.5); margin-bottom: -280px; }
+    .lp-scene { --pin: 555px; --stage-w: 500px; --stage-h: 540px; --s: 0.65; --card-top: 250px; --resume-left: 90px; }
   }
+  @media (max-width: 640px) and (max-height: 630px) { .lp-scene { --pin: 490px; --s: 0.52; } }
+  /* Nothing to pin: too short a window (a phone on its side), or reduced motion, which shows the finished state. */
+  @media (max-height: 520px) { .lp-scene, .lp-pin { height: auto; } .lp-pin { position: static; } }
+  @media (prefers-reduced-motion: reduce) { .lp-scene, .lp-pin { height: auto; } .lp-pin { position: static; } }
 `;
-
-// The paper CV in the scroll scene is printed paper: light in both themes, so its colours live here.
-const PAPER = { ink: "#222", ink2: "#333", muted: "#5c5c5c", bg: "#fbfaf8" };
 
 // The hero board shows example matches for a sample resume.
 const HERO_SET =
@@ -126,9 +173,9 @@ function ApplicantsBoard() {
 // What the product does, split by the two people it serves. Every line describes a shipped feature.
 const SIDES = [
   { h: "If you're looking for a job", cls: "seek", items: [
-    { t: "Skills read from your resume", d: "Text and scanned PDFs both work; scanned pages go through OCR." },
+    { t: "Skills read from your resume", d: "Ordinary PDFs and scanned pages both work." },
     { t: "Matches you can check", d: "Every score lists the required skills you have and the ones you're missing." },
-    { t: "Resume feedback", d: "Section scores, rewritten bullet points and ATS tips for the job you pick." },
+    { t: "Resume feedback", d: "Section scores, rewritten bullet points and tips for resume scanners, for the job you pick." },
     { t: "A plan for the gaps", d: "Missing skills become a learning plan, and skills you learn raise your scores." },
     { t: "Live openings", d: "Current jobs from Himalayas, Jobicy and Adzuna, ranked against your resume." },
     { t: "An application tracker", d: "Every application in one place, with tailored bullets and a practice interview for each." },
@@ -146,19 +193,16 @@ const RESUME_SKILLS = [
   { l:"Docker", hit:true }, { l:"PyTorch", hit:false }, { l:"Pandas", hit:false },
 ];
 const STEPS = [
-  { t:"Reads every line", d:"Text PDFs are parsed directly; scanned ones go through OCR." },
+  { t:"Reads every line", d:"Ordinary PDFs and scanned pages both work." },
   { t:"Pulls out the skills", d:"Each skill gets one name, so synonyms count." },
   { t:"Scores the match", d:"Required skills you have, plus how closely your resume reads like the job." },
 ];
 const RING_C = 2 * Math.PI * 42;
 
-const paperBlock = { position:"absolute", left:20, right:20, background:"#fff", color:"#121212", borderRadius:8, border:"1px solid rgba(0,0,0,0.07)", padding:"10px 12px", transformStyle:"preserve-3d" };
-const line = (w, o=0.08) => <div style={{ width:w, height:6, borderRadius:3, background:`rgba(0,0,0,${o})`, marginTop:6 }}/>;
-
 function Layer({ explode, z, top, height, children }) {
   const transform = useTransform(explode, v => `translateZ(${v * z}px)`);
   const boxShadow = useTransform(explode, v => `0 ${2 + v*z*0.3}px ${4 + v*z*0.6}px rgba(0,0,0,${0.04 + v*0.08})`);
-  return <motion.div style={{ ...paperBlock, top, height, transform, boxShadow }}>{children}</motion.div>;
+  return <motion.div className="lp-layer" style={{ top, height, transform, boxShadow }}>{children}</motion.div>;
 }
 
 function Chip({ p, rotX, i, label, hit }) {
@@ -169,35 +213,21 @@ function Chip({ p, rotX, i, label, hit }) {
   const unX = useTransform([lift, rotX], ([t, r]) => -r*t);
   const transform = useMotionTemplate`translateZ(${z}px) rotateX(${unX}deg)`;
   const m = 0.68 + i*0.02;
-  // paper chips: framer interpolates literal colours only, not CSS variables
-  const background = useTransform(p, [m, m + 0.06], ["#ffffff", hit ? "#121212" : "#ffffff"]);
-  const color = useTransform(p, [m, m + 0.06], ["#333333", hit ? "#ffffff" : "#6b6b6b"]);
-  return (
-    <motion.span style={{ display:"inline-block", padding:"4px 9px", borderRadius:9999, fontSize:11, fontWeight:600, border:"1px solid rgba(0,0,0,0.12)", whiteSpace:"nowrap", transformOrigin:"50% 100%", transform, background, color, boxShadow:"0 2px 6px rgba(0,0,0,0.08)" }}>
-      {label}
-    </motion.span>
-  );
+  const matched = useTransform(p, [m, m + 0.06], [0, hit ? 1 : 0]);
+  return <motion.span className="lp-chip" style={{ transform, "--hit": matched }}>{label}</motion.span>;
 }
 
 function StepCaption({ p, i, step }) {
-  const a = i / 3, b = (i + 1) / 3;
-  // only the bar marks the active step: dimming the text would drop it below 4.5:1
-  const bar = useTransform(p, [a - 0.04, a, b, b + 0.04], [0.18, 1, 1, 0.18]);
-  return (
-    <li style={{ display:"flex", gap:14 }}>
-      <motion.span style={{ width:3, flexShrink:0, borderRadius:2, background:"var(--cc-amber)", opacity:bar }}/>
-      <div>
-        <h3 style={{ fontSize:18, fontWeight:700, margin:0, color:"var(--cc-ink)" }}>{step.t}</h3>
-        <p style={{ fontSize:15, lineHeight:1.6, margin:"4px 0 0", color:"var(--cc-ink-2)" }}>{step.d}</p>
-      </div>
-    </li>
-  );
+  // the first step is on from the start and the last stays on; between steps one is fully off before the next comes on
+  const from = i === 0 ? -1 : i / 3, to = i === STEPS.length - 1 ? 2 : (i + 1) / 3;
+  const on = useTransform(p, [from, from + 0.03, to - 0.03, to], [0, 1, 1, 0]);
+  return <motion.li style={{ "--on": on }}><h3>{step.t}</h3><p>{step.d}</p></motion.li>;
 }
 
 function Section2() {
   const ref = useRef(null);
   const reduce = useReducedMotion();
-  const { scrollYProgress } = useScroll({ target:ref, offset:["start start", "end end"] });
+  const { scrollYProgress } = useScroll({ target:ref, offset:["start 20%", "end 90%"] }); // about where .lp-pin sticks and lets go
   const smooth = useSpring(scrollYProgress, { stiffness:140, damping:30, mass:0.4 });
   const still = useMotionValue(0.95);
   const p = reduce ? still : smooth; // reduced motion: show the finished state, no scrubbing
@@ -222,71 +252,62 @@ function Section2() {
   const scoreText = useTransform(score, v => `${Math.round(v)}%`);
 
   return (
-    <section ref={ref} className="lp-scene" aria-labelledby="lp-scene-h" style={{ position:"relative", height: reduce ? "auto" : "240vh" }}>
-      <div style={{ position: reduce ? "relative" : "sticky", top:64, height: reduce ? "auto" : "calc(100vh - 64px)", padding: reduce ? "48px 0" : 0, display:"flex", alignItems:"center" }}>
-        <div className="lp-scene-grid" style={{ maxWidth:1200, width:"100%", margin:"0 auto", padding:"0 40px", display:"grid", gridTemplateColumns:"minmax(260px, 360px) 1fr", gap:48, alignItems:"center" }}>
+    <section ref={ref} className="lp-scene" aria-labelledby="lp-scene-h">
+      <div className="lp-pin">
+        <div className="lp-wrap lp-scene-grid">
 
-          <div className="lp-scene-copy">
-            <h2 id="lp-scene-h" className="lp-h2" style={{ margin:"0 0 32px" }}>From resume to ranked match.</h2>
-            <ol className="lp-steps" style={{ listStyle:"none", padding:0, margin:0, display:"flex", flexDirection:"column", gap:24 }}>
+          <div>
+            <h2 id="lp-scene-h" className="lp-h2">From resume to ranked match.</h2>
+            <ol className="lp-steps">
               {STEPS.map((s, i) => <StepCaption key={i} p={p} i={i} step={s}/>)}
             </ol>
           </div>
 
-          <div className="lp-stage" aria-hidden="true" style={{ position:"relative", width:700, height:560, perspective:1400, perspectiveOrigin:"40% 30%" }}>
-            {/* 3D resume group — every level keeps preserve-3d; no opacity/filter/overflow here or the depth flattens */}
-            <motion.div style={{ position:"absolute", left:110, top:70, width:300, height:400, transformStyle:"preserve-3d", transform:groupTransform }}>
-              {/* floor shadow */}
-              <motion.div style={{ position:"absolute", inset:"8% 4%", borderRadius:24, background:"rgba(0,0,0,0.32)", filter:"blur(28px)", transform:"translateZ(-60px)", scale:floorScale }}/>
-              {/* paper base */}
-              <div style={{ position:"absolute", inset:0, background:PAPER.bg, borderRadius:12, border:"1px solid rgba(0,0,0,0.08)", boxShadow:"0 1px 2px rgba(0,0,0,0.06)", transformStyle:"preserve-3d" }}>
-                {/* scan beam — a leaf, so its opacity can't flatten anything */}
-                <motion.div style={{ position:"absolute", left:0, right:0, top:scanTop, height:3, background:"var(--cc-board-amber)", boxShadow:"0 0 18px 4px rgba(242,169,0,0.5)", opacity:scanOpacity, transform:"translateZ(2px)" }}/>
+          <div className="lp-stage" aria-hidden="true">
+            <motion.div className="lp-resume" style={{ transform:groupTransform }}>
+              <motion.div className="lp-shadow" style={{ transform:"translateZ(-60px)", scale:floorScale }}/>
+              <div className="lp-sheet">
+                {/* a leaf, so its opacity can't flatten anything */}
+                <motion.div className="lp-beam" style={{ top:scanTop, opacity:scanOpacity, transform:"translateZ(2px)" }}/>
               </div>
 
               <Layer explode={explode} z={130} top={20} height={64}>
-                <div style={{ display:"flex", gap:10, alignItems:"center" }}>
-                  <div style={{ width:36, height:36, borderRadius:"50%", background:"linear-gradient(135deg,#BFC2BD,#E3E4E0)" }}/>
-                  <div>
-                    <div style={{ fontSize:13, fontWeight:700, color:PAPER.ink }}>Sarah Martinez</div>
-                    <div style={{ fontSize:11, color:PAPER.muted }}>Final-year CS student</div>
-                  </div>
-                </div>
+                <div className="lp-person"><i/><div><b>Sarah Martinez</b>Final-year CS student</div></div>
               </Layer>
 
               <Layer explode={explode} z={95} top={96} height={80}>
-                <div style={{ fontSize:10, fontWeight:700, color:PAPER.muted, textTransform:"uppercase", letterSpacing:"0.1em" }}>Experience</div>
-                <div style={{ fontSize:11, fontWeight:600, color:PAPER.ink2, marginTop:4 }}>ML intern, TechCorp, 2025</div>
-                {line("100%")}{line("86%")}{line("64%")}
+                <div className="head">Experience</div>
+                <b>ML intern, TechCorp, 2025</b>
+                {["100%", "86%"].map((width) => <div key={width} className="line" style={{ width }}/>)}
               </Layer>
 
               <Layer explode={explode} z={60} top={188} height={112}>
-                <div style={{ fontSize:10, fontWeight:700, color:PAPER.muted, textTransform:"uppercase", letterSpacing:"0.1em", marginBottom:8 }}>Skills</div>
-                <motion.div style={{ display:"flex", flexWrap:"wrap", columnGap:6, rowGap:chipRowGap, transformStyle:"preserve-3d", transform:chipRowTransform }}>
+                <div className="head">Skills</div>
+                <motion.div className="lp-chips" style={{ rowGap:chipRowGap, transform:chipRowTransform }}>
                   {RESUME_SKILLS.map((s, i) => <Chip key={s.l} p={p} rotX={rotX} i={i} label={s.l} hit={s.hit}/>)}
                 </motion.div>
               </Layer>
 
               <Layer explode={explode} z={25} top={312} height={60}>
-                <div style={{ fontSize:10, fontWeight:700, color:PAPER.muted, textTransform:"uppercase", letterSpacing:"0.1em" }}>Education</div>
-                <div style={{ fontSize:11, fontWeight:600, color:PAPER.ink2, marginTop:4 }}>B.Tech Computer Science</div>
+                <div className="head">Education</div>
+                <b>B.Tech Computer Science</b>
               </Layer>
             </motion.div>
 
             {/* match card swings in once the skills are lifted */}
-            <motion.div style={{ position:"absolute", right:0, top:60, width:240, background:"var(--cc-board)", color:"var(--cc-letter)", borderRadius:6, padding:18, boxShadow:"0 0 0 7px var(--cc-steel), 0 24px 60px rgba(0,0,0,0.28)", transformOrigin:"100% 50%", transform:cardTransform, opacity:cardOpacity }}>
-              <div style={{ font:"600 13px/1 var(--cc-cond)", letterSpacing:"0.14em", textTransform:"uppercase", color:"var(--cc-board-amber)" }}>ML Engineer match</div>
-              <div style={{ position:"relative", width:110, height:110, margin:"14px auto 12px" }}>
-                <svg width="110" height="110" viewBox="0 0 100 100" style={{ transform:"rotate(-90deg)" }}>
-                  <circle cx="50" cy="50" r="42" fill="none" stroke="var(--cc-cell)" strokeWidth="8"/>
-                  <motion.circle cx="50" cy="50" r="42" fill="none" stroke="var(--cc-board-green)" strokeWidth="8" strokeLinecap="butt" strokeDasharray={RING_C} style={{ strokeDashoffset:ringOffset }}/>
+            <motion.div className="lp-card" style={{ transform:cardTransform, opacity:cardOpacity }}>
+              <div className="lp-card-name">ML Engineer match</div>
+              <div className="lp-ring">
+                <svg width="110" height="110" viewBox="0 0 100 100">
+                  <circle cx="50" cy="50" r="42"/>
+                  <motion.circle className="got" cx="50" cy="50" r="42" strokeDasharray={RING_C} style={{ strokeDashoffset:ringOffset }}/>
                 </svg>
-                <motion.span style={{ position:"absolute", inset:0, display:"flex", alignItems:"center", justifyContent:"center", font:"700 30px/1 var(--cc-cond)", color:"var(--cc-letter)", fontVariantNumeric:"tabular-nums" }}>{scoreText}</motion.span>
+                <motion.span>{scoreText}</motion.span>
               </div>
-              <div style={{ display:"flex", flexWrap:"wrap", gap:5 }}>
-                {RESUME_SKILLS.filter(s => s.hit).map(s => <span key={s.l} className="btag have" style={{ margin:0, fontSize:11.5 }}>{s.l}</span>)}
+              <div className="lp-card-tags">
+                {RESUME_SKILLS.filter(s => s.hit).map(s => <span key={s.l} className="btag have">{s.l}</span>)}
               </div>
-              <div style={{ fontSize:12.5, color:"var(--cc-letter-dim)", marginTop:10 }}>Missing: <span style={{ color:"var(--cc-board-red)", fontWeight:600 }}>Kubernetes</span></div>
+              <div className="lp-card-miss">Missing: <b>Kubernetes</b></div>
             </motion.div>
           </div>
 
