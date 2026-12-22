@@ -12,7 +12,7 @@ MEMORY_LIMIT_BYTES = 384 * 1024**2  # of address space, on a server with 908 MB;
 # Resumes are 1-2 pages; reading more lets one long PDF tie up the server.
 MAX_PDF_PAGES = 5
 MAX_TEXT_CHARS = 50_000  # 5 full pages are about 25,000; the skill search runs over all of it
-MIN_TEXT_CHARS = 50  # fewer than this means a scan, which needs OCR
+MIN_TEXT_CHARS = 50  # a page with fewer than this may be a scan, which needs OCR
 # OCR is the expensive path: measured on one A4 page, 1684 px took 1.6 GB and 11 s, 1200 px 0.9 GB and 7 s
 # with the same words read. The server has 908 MB of RAM, so OCR stays small and short.
 MAX_OCR_PAGES = 2
@@ -54,14 +54,22 @@ def visible_text(page) -> str:
     return "".join("".join(s["text"] for s in line["spans"] if seen(s)) + "\n" for line in lines)
 
 
+def is_picture(page) -> bool:
+    """True when pictures cover more than half the page (some scanners save one page as many strips)."""
+    return sum((fitz.Rect(i["bbox"]) & page.rect).get_area() for i in page.get_image_info()) > page.rect.get_area() / 2
+
+
 def main(path: str) -> dict:
     with fitz.open(path) as doc:
-        text = "".join(visible_text(page) for page in doc.pages(0, min(MAX_PDF_PAGES, doc.page_count)))
-    text = text[:MAX_TEXT_CHARS].encode("utf-8", "ignore").decode()  # a broken font can give characters nothing can store
+        texts = [visible_text(page) for page in doc.pages(0, min(MAX_PDF_PAGES, doc.page_count))]
+    text = "".join(texts)[:MAX_TEXT_CHARS].encode("utf-8", "ignore").decode()  # a broken font can give characters nothing can store
     scans = []
-    if len(text.strip()) < MIN_TEXT_CHARS:
+    # Counted per page: apps stamp "Scanned by CamScanner" on each one, which over 3 pages looked like a CV's own text.
+    short = [i for i, t in enumerate(texts) if len(t.strip()) < MIN_TEXT_CHARS]
+    if short:
         with fitz.open(path) as doc:
-            for page in doc.pages(0, min(MAX_OCR_PAGES, doc.page_count)):
+            no_text = len(text.strip()) < MIN_TEXT_CHARS
+            for page in [doc[i] for i in short if no_text or is_picture(doc[i])][:MAX_OCR_PAGES]:
                 # capped size: the uploader sets the page size, and OCR memory grows with pixels
                 zoom = min(2, MAX_OCR_SIDE_PX / max(page.rect.width, page.rect.height, 1))
                 scans.append(base64.b64encode(page.get_pixmap(matrix=fitz.Matrix(zoom, zoom)).tobytes("png")).decode())

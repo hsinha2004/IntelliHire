@@ -89,7 +89,7 @@ def apply_score(app: dict, resume: Optional[dict]) -> dict:
     return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
-SCORE_VERSION = 3  # bump when scoring or skill rules change, so stored scores of sent applications are made again
+SCORE_VERSION = 4  # bump when scoring or skill rules change, so stored scores of sent applications are made again
 
 
 def job_fingerprint(job: dict) -> str:

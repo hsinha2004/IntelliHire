@@ -153,7 +153,7 @@ export default function Account() {
       )}
 
       <p className="cc-muted" style={{ fontSize: 14 }}><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/privacy#grievance">Grievance Officer</a></p>
-      <Notice notice={notice} onClose={() => setNotice(null)} />
+      <Notice notice={notice} onClose={(n) => setNotice((now) => (now === n ? null : now))} />
       <style>{`
         .acct { columns: 2 380px; column-gap: 20px; }
         .acct > section { break-inside: avoid; margin-bottom: 20px; }

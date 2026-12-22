@@ -37,6 +37,24 @@ const ProtectedRoute = ({ children, allowedRole }) => {
   return children;
 };
 
+// Anything that breaks while drawing a page shows this instead of an empty white screen.
+class ErrorScreen extends React.Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="cc-panel cc-empty" role="alert" style={{ maxWidth: 520, margin: "12vh auto" }}>
+        <h1 style={{ fontSize: "var(--fs-xl)", margin: "0 0 8px" }}>Something went wrong on this page</h1>
+        <p style={{ margin: "0 0 20px" }}>Your saved work is safe. Reload the page to carry on.</p>
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
 // Animated routes wrapper
 function AnimatedRoutes() {
   const location = useLocation();
@@ -99,7 +117,7 @@ function App() {
         <div className="app">
           <Navbar />
           <main className="main-content">
-            <AnimatedRoutes />
+            <ErrorScreen><AnimatedRoutes /></ErrorScreen>
           </main>
         </div>
         </ThemeProvider>

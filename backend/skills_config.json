@@ -51,7 +51,13 @@
         "crop management", "soil science", "irrigation", "agronomy", "fertilizers",
         "pest control", "farm management", "precision agriculture",
         "blockchain", "solidity", "ethereum", "web3", "smart contracts",
-        "cryptocurrency", "defi", "nft", "hyperledger"
+        "cryptocurrency", "defi", "nft", "hyperledger",
+        "c", "dart", "rest api", "graphql", "websockets", "microservices", "redux", "jquery", "material ui",
+        "oop", "data structures", "algorithms", "devops", "unix",
+        "oracle", "mariadb", "nosql", "supabase", "snowflake", "databricks", "big data", "looker",
+        "jest", "cypress", "playwright",
+        "llm", "langchain", "generative ai", "prompt engineering",
+        "power automate", "sharepoint", "zoho"
     ],
     "SOFT_SKILLS": [
         "communication", "leadership", "teamwork", "problem solving", "critical thinking",
@@ -125,7 +131,7 @@
         "scikit-learn": ["python", "machine learning"]
     },
     "SEMANTIC_SKILL_GROUPS": [
-        ["mysql", "sql", "postgresql", "sqlite", "sql server"],
+        ["mysql", "sql", "postgresql", "sqlite", "sql server", "oracle", "mariadb"],
         ["tensorflow", "keras"],
         ["pytorch", "tensorflow"],
         ["pandas", "data analysis"],

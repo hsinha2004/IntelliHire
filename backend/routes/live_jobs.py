@@ -36,7 +36,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
              "au": ("Australia", "australia", "AUD"), "ca": ("Canada", "canada", "CAD")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
-CACHE_VERSION = 6  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 7  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency) -> str:
     """"EUR 50000 - 60000" in the board's own currency: boards list euros and rupees too, not only dollars."""
@@ -48,10 +48,12 @@ def place_list(places) -> str:
     places = places or []
     return ", ".join(places[:3]) + (f" +{len(places) - 3} more" if len(places) > 3 else "") or "Worldwide"
 
+POOR_SEARCH_WORDS = {"c", "oop", "data structures", "algorithms"}  # skills, but no board lists jobs under them
+
 def search_skills(resume: dict) -> List[str]:
     """The resume's 3 strongest technical skills. Each is searched on its own: boards want every word of a query."""
     strength = resume.get("skill_strength") or {}
-    tech = [s for s in resume.get("skills", []) if s not in SOFT_SKILLS]
+    tech = [s for s in resume.get("skills", []) if s not in SOFT_SKILLS and s not in POOR_SEARCH_WORDS]
     return sorted(tech, key=lambda s: (-strength.get(s, 0), s))[:3]
 
 async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]:

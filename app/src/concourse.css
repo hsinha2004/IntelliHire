@@ -393,6 +393,9 @@
 .cc-uploads td.act .btn { color: var(--cc-red); }
 .board td.loc { max-width: 220px; }
 .board .detail b.sal { color: var(--cc-letter); }
+/* a posted job's full text: long ones scroll here, so Apply stays in reach */
+.board .detail .jd { white-space: pre-line; overflow-wrap: anywhere; max-height: 340px; overflow-y: auto; }
+.board .detail .jd:focus-visible { outline: 2px solid var(--cc-amber); outline-offset: 3px; }
 
 /* AI feedback (Resume tab) */
 .rf { display: flex; flex-direction: column; gap: var(--sp-5); max-width: 880px; }

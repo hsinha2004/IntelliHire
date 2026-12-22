@@ -1,32 +1,35 @@
 import asyncio
 from collections import Counter
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from core import (approved_recruiter, current_recruiter, daily_caps, email_configured, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
-from nlp import nlp_pipeline, read_resume_pdf
+from nlp import KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
 from routes.applications import stored_score
 from routes.digest import notify_applicant
 
 router = APIRouter()
 
-# Length caps keep one huge posting from stalling scoring for every candidate.
+# Length caps keep one huge posting from stalling scoring for every candidate. Only spaces counts as empty.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
+
 class JobCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    company: str = Field(min_length=1, max_length=200)
-    description: str = Field(min_length=1, max_length=20000)
+    title: Name
+    company: Name
+    description: Description
     location: Optional[str] = Field(None, max_length=200)
     job_type: Optional[str] = Field("full-time", max_length=50)
     experience_required: Optional[str] = Field(None, max_length=200)
 
 class JobUpdate(BaseModel):
-    title: Optional[str] = Field(None, min_length=1, max_length=200)
-    company: Optional[str] = Field(None, min_length=1, max_length=200)
-    description: Optional[str] = Field(None, min_length=1, max_length=20000)
+    title: Optional[Name] = None
+    company: Optional[Name] = None
+    description: Optional[Description] = None
     location: Optional[str] = Field(None, max_length=200)
     job_type: Optional[str] = Field(None, max_length=50)
     experience_required: Optional[str] = Field(None, max_length=200)
@@ -153,7 +156,7 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
             "job_id": job_id,
             "filename": file.filename,
             "file_path": file_path,
-            "extracted_text": raw_text[:10000],
+            "extracted_text": raw_text[:KEPT_TEXT_CHARS],
             "skills": skills,
             "created_at": datetime.utcnow()
         })

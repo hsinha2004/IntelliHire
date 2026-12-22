@@ -193,6 +193,9 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     assert api.get("/api/jobs/", headers=rec).json()[0]["created_at"]
     gaps = api.post(f"/api/resumes/{resume_id}/skill-gaps", headers=cand, json={"job_description": JOB}).json()["missing_skills"]
     assert "docker" in [s.lower() for s in gaps] and "python" not in [s.lower() for s in gaps]
+    asks = lambda text: api.post(f"/api/resumes/{resume_id}/skill-gaps", headers=cand, json={"job_description": text}).json()
+    assert asks("Python developer") == {"missing_skills": [], "asked": 1}
+    assert asks("Shop assistant for a small store") == {"missing_skills": [], "asked": 0}  # not "you have every skill"
 
     api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
     assert api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec, json={"status": "rejected"}).status_code == 200
@@ -291,6 +294,10 @@ def test_recruiters_only_see_their_own_jobs():
     assert api.delete(f"/api/jobs/{job_id}/candidates/{added}", headers=rec_a).status_code == 200
     assert counted() == [1] and not os.path.exists(path)
 
+    for empty in ({"title": "   "}, {"company": " "}, {"description": "\n "}):
+        assert api.put(f"/api/jobs/{job_id}", headers=rec_a, json=empty).status_code == 422
+        assert api.post("/api/jobs/", headers=rec_a, json={"title": "Dev", "company": "A", "description": "Python", **empty}).status_code == 422
+
     assert api.get("/api/jobs/", headers=cand).status_code == 403
     assert api.get(f"/api/jobs/{job_id}/candidates", headers=rec_b).status_code == 404
     assert api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec_b, json={"status": "accepted"}).status_code == 404
@@ -353,6 +360,17 @@ def test_unapproved_recruiters_cannot_reach_candidates():
     core.users_collection.update_one({"email": "ru@test.dev"}, {"$set": {"approved": True}})
     assert job_id in listed() and api.get("/api/jobs/", headers=rec).json()[0]["live"] is True
     assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 200
+
+
+def test_candidates_can_read_every_posted_job():
+    cand, rec = register("read@test.dev"), register("rread@test.dev", "recruiter")
+    resume_id = upload_resume(cand, "Python developer.")
+    posted = {api.post("/api/jobs/", headers=rec, json={"title": f"Dev {i}", "company": "A", "description": f"Python team {i}", "location": "Pune",
+                                                        "job_type": "internship", "experience_required": "0-1 years"}).json()["job_id"] for i in range(12)}
+    listed = {j["job_id"]: j for j in api.get(f"/api/resumes/{resume_id}/recommendations", headers=cand).json()["recommendations"]}
+    assert posted <= set(listed)
+    job = listed[posted.pop()]
+    assert job["description"].startswith("Python team") and (job["location"], job["job_type"], job["experience_required"]) == ("Pune", "internship", "0-1 years")
 
 
 def test_resume_review_is_cached_per_resume_and_job(monkeypatch):
@@ -806,15 +824,25 @@ def test_uploads_are_capped_per_network_and_wait_for_ocr_in_a_short_queue(monkey
     locked = type("Locked", (), {"tobytes": lambda self: cv.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="a", owner_pw="b")})()
     count = lambda: core.resumes_collection.count_documents({})
     before = count()
-    for unreadable in (locked, type("Junk", (), {"tobytes": lambda self: b"not a pdf"})()):
-        r = up(unreadable, "198.51.100.9")
+    for ip, unreadable in (("198.51.100.10", locked), ("198.51.100.11", type("Junk", (), {"tobytes": lambda self: b"not a pdf"})())):
+        r = up(unreadable, ip)
         assert r.status_code == 422 and "password" in r.json()["detail"]  # not a resume with no skills
+        assert up(cv, ip).status_code == 429  # it counts: a file made to be slow keeps the reader busy, then fails
     assert set(os.listdir(core.UPLOAD_DIR)) == files and count() == before
     monkeypatch.setattr(nlp, "_ocr_queue", __import__("threading").BoundedSemaphore(1))
     nlp._ocr_queue.acquire()  # another scanned CV is already waiting
     r = up(scanned, "198.51.100.9")
     assert r.status_code == 503 and "Try again" in r.json()["detail"]
     assert set(os.listdir(core.UPLOAD_DIR)) == files  # its PDF was not kept
+    monkeypatch.setattr(nlp, "_pdf_queue", __import__("threading").BoundedSemaphore(1))
+    nlp._pdf_queue.acquire()  # the line of CVs waiting to be read is full
+    assert up(cv, "198.51.100.9").status_code == 503 and set(os.listdir(core.UPLOAD_DIR)) == files
+    nlp._pdf_queue.release()
+    monkeypatch.setattr(nlp, "MAX_PDF_WAIT", 0.1)
+    monkeypatch.setattr(nlp, "_pdf_slots", __import__("threading").BoundedSemaphore(1))
+    nlp._pdf_slots.acquire()  # slow files are being read: this one waits a moment, then is told to come back
+    assert up(cv, "198.51.100.9").status_code == 503 and set(os.listdir(core.UPLOAD_DIR)) == files
+    nlp._pdf_slots.release()
     assert up(cv, "198.51.100.9").status_code == 200  # a refused upload does not count against the network
 
 
@@ -965,12 +993,12 @@ def test_github_repos_add_skill_evidence(monkeypatch):
         def json(self): return self.body
     asked = []
     repos = [{"language": "Python", "topics": ["docker"], "fork": False}, {"language": "Python", "topics": [], "fork": False},
-             {"language": "Rust", "topics": [], "fork": False}, {"language": "TypeScript", "topics": [], "fork": True}]
+             {"language": "Rust", "topics": [], "fork": False}, {"language": "C", "topics": [], "fork": False}, {"language": "TypeScript", "topics": [], "fork": True}]
     monkeypatch.setattr(resumes.httpx, "get", lambda url, **k: asked.append(url) or Reply(200, repos))
     assert api.put("/api/users/me/github", headers=me, json={"username": "../evil"}).status_code == 422
     gh = api.put("/api/users/me/github", headers=me, json={"username": "@jane-doe"}).json()["github"]
     assert asked == ["https://api.github.com/users/jane-doe/repos"]
-    assert gh["repos"] == 3 and gh["skills"] == {"python": 2, "docker": 1, "rust": 1}  # forks are someone else's work
+    assert gh["repos"] == 4 and gh["skills"] == {"python": 2, "docker": 1, "rust": 1, "c": 1}  # forks are someone else's work
 
     strength = api.get(f"/api/resumes/{resume_id}", headers=me).json()["skill_strength"]
     assert strength["python"] == min(95, base["python"] + 10) and strength["docker"] == min(95, base["docker"] + 5)
@@ -1058,7 +1086,7 @@ def test_backup_holds_every_document_and_pdf():
     assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back
 
 
-def test_recheck_skill_drops_a_skill_its_new_rule_no_longer_finds():
+def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     from scripts.recheck_skill import recheck
     me, other = register("recheck@test.dev"), register("recheck2@test.dev")
     rec = register("rrecheck@test.dev", "recruiter")
@@ -1073,10 +1101,19 @@ def test_recheck_skill_drops_a_skill_its_new_rule_no_longer_finds():
                                                          "description": "Style React pages with Less CSS and Sass."}).json()
     assert "less" in app["match"]["matched_skills"]  # scored while the resume wrongly had it
 
-    changed = recheck("less")
+    # stored before Redux was on the list, and a long CV whose "less" was on a page that is not stored
+    core.resumes_collection.update_one({"_id": core.oid(legit)}, {"$set": {"extracted_text": "Styled pages with Less CSS and React, Redux."}})
+    long = upload_resume(other, "Frontend developer with React.")
+    core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": "React " * 2000}, "$push": {"skills": "less"}})
+
+    changed = recheck()
     assert changed["resumes"] >= 1 and changed["jobs"] >= 1 and changed["tracked_jobs_rescored"] >= 1
     wrong = core.resumes_collection.find_one({"_id": core.oid(rid)})
     assert "less" not in wrong["skills"] and "less" not in wrong["skill_strength"]
     assert "less" in core.resumes_collection.find_one({"_id": core.oid(legit)})["skills"]  # really written: kept
+    now = core.resumes_collection.find_one({"_id": core.oid(legit)})
+    assert "redux" in now["skills"] and now["skill_strength"]["redux"] >= 35
+    assert "less" in core.resumes_collection.find_one({"_id": core.oid(long)})["skills"]
+    assert recheck()["resumes"] == 0  # a second run finds nothing left to change
     assert "less" not in core.jobs_collection.find_one({"_id": core.oid(job["job_id"])})["required_skills"]
     assert "less" in api.get(f"/api/applications/{app['id']}", headers=me).json()["match"]["missing_skills"]

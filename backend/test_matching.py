@@ -204,3 +204,67 @@ def test_score_parts_add_up_to_the_score():
     p = r["parts"]
     assert p["title"] == 8 and p["level"] == 5  # "backend" in the header, "senior" in both
     assert abs(sum(p.values()) - r["similarity_score"]) <= 2  # each part is rounded on its own
+
+
+def test_names_and_everyday_uses_are_not_skills():
+    found = lambda text: set(nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text)))
+    # Real job posts and CV lines: the company, the idiom or the initials, then the skill itself.
+    for skill, no, yes in (
+        ("c", ["Presented to the C-suite of a Series C startup", "C Vijay Kumar, Chennai", "Java, C#, C++ and ASP.NET", "SQL, C.Net"],
+              ["Languages: C, C++, Java", "Python, C", "C/C++ developer", "Redux, C and REST API design"]),
+        ("spark", ["Phone screen, then a Spark Hire video"], ["Hadoop, Spark, Hive", "Apache Spark", "Python and Spark pipelines"]),
+        ("apache", ["Apache Kafka and Apache Airflow"], ["Nginx, Apache", "Apache web server"]),
+        ("shell", ["Customers such as Shell and DHL"], ["Shell scripting", "Python, shell or PowerShell"]),
+        ("sketch", ["From first sketch to start line"], ["Figma, Sketch"]),
+        ("onboarding", ["An assessment is part of our onboarding"], ["Employee onboarding", "Recruitment, onboarding"]),
+        ("leadership", ["Work with our leadership team", "Thought leadership"], ["Leadership: led a team of five"]),
+        ("excel", ["For designers who excel in a dynamic team", "To excel at this job"], ["Exported reports to Excel", "Advanced Excel"]),
+        ("oracle", ["Oracle ERP support", "Partners like Oracle Red Bull Racing"], ["Oracle, MySQL", "Oracle database"]),
+        ("llm", ["LL.B, LLM (Corporate Law)"], ["RAG and LLM apps", "LLM-based workflows", "Large language models"]),
+        ("devops", ["Azure DevOps boards"], ["DevOps intern"]),
+        ("cypress", ["Office in Cypress, CA"], ["Cypress and Jest tests"]),
+        ("rest api", ["the rest of the team"], ["RESTful services", "REST APIs"]),
+        ("data structures", ["data"], ["DSA in Java", "Data Structures & Algorithms"]),
+    ):
+        assert not [t for t in no if skill in found(t)] and not [t for t in yes if skill not in found(t)], skill
+
+
+def test_scanned_pages_are_found_one_by_one(tmp_path):
+    import pymupdf
+    from pdf_text import main
+    page = pymupdf.open()
+    page.new_page().insert_text((50, 72), "scan")
+    photo = page[0].get_pixmap(dpi=40).tobytes("png")
+    def pdf(*pages):
+        doc = pymupdf.open()
+        for text, picture in pages:
+            p = doc.new_page()
+            if picture: p.insert_image(p.rect, stream=photo)
+            p.insert_text((50, 800), text)
+        path = tmp_path / "cv.pdf"
+        doc.save(path)
+        return main(str(path))
+    stamp, cv = ("Scanned by CamScanner", True), ("Python developer who built Docker services on AWS with SQL.", False)
+    assert len(pdf(stamp, stamp, stamp)["scans"]) == 2  # 63 characters in all, but each page is a picture (2 are read)
+    mixed = pdf(cv, stamp)
+    assert "Python developer" in mixed["text"] and len(mixed["scans"]) == 1
+    assert pdf(cv, ("References on request", False))["scans"] == []  # a short page of real text
+    assert len(pdf(("", False))["scans"]) == 1  # no text at all: letters drawn as shapes
+
+
+def test_the_ocr_model_is_loaded_once(monkeypatch, tmp_path):
+    import base64, io, time
+    from concurrent.futures import ThreadPoolExecutor
+    import nlp
+    from PIL import Image
+    png = io.BytesIO(); Image.new("RGB", (8, 8)).save(png, "PNG")
+    loaded = []
+    class Reader:
+        def __init__(self, *a, **k): time.sleep(0.2); loaded.append(1)
+        def readtext(self, *a, **k): return ["Python developer"]
+    monkeypatch.setattr(nlp.easyocr, "Reader", Reader)
+    monkeypatch.setattr(nlp_pipeline, "_ocr_reader", None)
+    monkeypatch.setattr(nlp_pipeline, "read_pdf", lambda path: {"text": "stamp", "scans": [base64.b64encode(png.getvalue()).decode()]})
+    with ThreadPoolExecutor(3) as pool:
+        texts = list(pool.map(nlp_pipeline.extract_text_from_pdf, ["a", "b", "c"]))
+    assert texts == ["stamp\nPython developer"] * 3 and len(loaded) == 1

@@ -8,6 +8,7 @@ import { jobsAPI, resumeAPI, errorMessage } from "../services/api";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
 import { asUtc } from "../lib/dates";
+import { keepTabInside } from "../lib/dialog";
 
 const WAIT_DAYS = 7; // a pending applicant waiting longer is flagged
 const daysSince = (d) => (d ? Math.floor((Date.now() - asUtc(d)) / 86400000) : null);
@@ -19,7 +20,11 @@ const csvCell = (v) => {
 
 const RecruiterDashboard = () => {
   const [user, setUser] = useState(null);
-  const [notice, setNotice] = useState(null);
+  const [notices, setNotices] = useState([]);
+  // A change whose email can still be stopped keeps its message, so rejecting a second person does not take away the
+  // first one's Undo (the last 3; anyone can also be moved back from the status filter).
+  const setNotice = (n) => setNotices((list) => [
+    ...list.filter((x) => x.until > Date.now() && !x.ids.some((id) => n.ids?.includes(id))).slice(-2), n]);
   const [jobList, setJobs] = useState(null); // null while loading, so the board never says "no postings" too early
   const jobs = jobList || [];
   const [loadFailed, setLoadFailed] = useState(false);
@@ -38,6 +43,7 @@ const RecruiterDashboard = () => {
     job_type: "full-time",
     experience_required: "",
   });
+  const savedJobForm = useRef(null); // the job as it was when its edit form opened
   const [isLoading, setIsLoading] = useState(false);
   const [listFailed, setListFailed] = useState(false);
   const openJobId = useRef(null); // the job on screen now, so a slow answer about another one is not shown under it
@@ -139,7 +145,7 @@ const RecruiterDashboard = () => {
         failure = failure || errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.");
       }
     }
-    setChanging(false);
+    setTimeout(() => setChanging(false), 800); // the rows move now: the second half of a double-click would land on someone else
     const now = new Date().toISOString();
     patchList(selectedJob.job_id, (list) => list.map((x) => (done.includes(x.resume_id) ? { ...x, status: changes[x.resume_id], status_at: now } : x)));
     setSelected([]);
@@ -157,7 +163,7 @@ const RecruiterDashboard = () => {
     const undo = { label: "Undo", onClick: () => changeStatus(Object.fromEntries(done.map((id) => [id, previous[id]])), true) };
     if (left <= 0) return setNotice({ type: "success", text: `${who}: ${label}. ${emailed === done.length ? "They're" : `${emailed} of them ${emailed === 1 ? "is" : "are"}`} being emailed now.` });
     setNotice(mails
-      ? { type: "success", until: Date.now() + left, ms: left, action: undo,
+      ? { type: "success", until: Date.now() + left, ms: left, action: undo, ids: done,
           text: (s) => `${who}: ${label}. ${they} will be emailed unless you undo within ${s} second${s === 1 ? "" : "s"}.` }
       : { type: "success", text: `${who}: ${label}.`, ms: left, action: undo });
   };
@@ -214,7 +220,7 @@ const RecruiterDashboard = () => {
       });
       fetchJobs();
     } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't post this job. Check the fields; the description can be up to 20,000 characters.") });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't post this job. Fill in the title, company and description, then try again.") });
     } finally {
       setIsLoading(false);
     }
@@ -223,15 +229,22 @@ const RecruiterDashboard = () => {
   const handleEditJobClick = (e, job) => {
     e.stopPropagation();
     setEditingJobId(job.job_id);
-    setEditJobForm({
+    savedJobForm.current = {
       title: job.title || "",
       company: job.company || "",
       description: job.description || "",
       location: job.location || "",
       job_type: job.job_type || "full-time",
       experience_required: job.experience_required || "",
-    });
+    };
+    setEditJobForm(savedJobForm.current);
     setShowEditJob(true);
+  };
+  // "Post a job" needs no such question: its form keeps what was typed until it is posted.
+  const closeEditJob = () => {
+    if (Object.keys(editJobForm).some((k) => editJobForm[k] !== savedJobForm.current[k])
+      && !window.confirm("Close without saving your changes to this job?")) return;
+    setShowEditJob(false);
   };
 
   const submitEditJob = async (e) => {
@@ -244,7 +257,7 @@ const RecruiterDashboard = () => {
       const list = await fetchJobs();
       if (list && selectedJob?.job_id === editingJobId) setSelectedJob(list.find((j) => j.job_id === editingJobId));
     } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't save your changes. Check the fields; the description can be up to 20,000 characters.") });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't save your changes. Fill in the title, company and description, then try again.") });
     } finally {
       setIsLoading(false);
     }
@@ -282,6 +295,7 @@ const RecruiterDashboard = () => {
 
   const viewCv = async (resumeId) => {
     const tab = window.open("", "_blank");
+    if (!tab) return setNotice({ type: "error", text: "Your browser blocked the new tab. Allow pop-ups for this site to open CVs." });
     try {
       const response = await resumeAPI.getPdf(resumeId);
       tab.location.href = URL.createObjectURL(response.data);
@@ -358,7 +372,7 @@ const RecruiterDashboard = () => {
   // the create and edit forms are the same fields
   const jobModal = ({ title, form, setForm, onSubmit, onClose, prefix, submitLabel, busyLabel, Icon }) => (
     <motion.div className="cc-modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
-      onClick={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      onClick={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => (e.key === "Escape" ? onClose() : keepTabInside(e, e.currentTarget))}>
       <motion.div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby={`${prefix}-title`}
         initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
         <div className="cc-modal-head">
@@ -369,21 +383,21 @@ const RecruiterDashboard = () => {
           <div className="cc-form-row">
             <div className="form-group">
               <label className="form-label" htmlFor={`${prefix}-title-in`}>Job title</label>
-              <input id={`${prefix}-title-in`} type="text" className="form-input" placeholder="e.g. Data Analyst Intern" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+              <input id={`${prefix}-title-in`} type="text" className="form-input" placeholder="e.g. Data Analyst Intern" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={200} pattern=".*\S.*" title="The job title" />
             </div>
             <div className="form-group">
               <label className="form-label" htmlFor={`${prefix}-company`}>Company</label>
-              <input id={`${prefix}-company`} type="text" className="form-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} required />
+              <input id={`${prefix}-company`} type="text" className="form-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} required maxLength={200} pattern=".*\S.*" title="The company's name" />
             </div>
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor={`${prefix}-description`}>Description</label>
-            <textarea id={`${prefix}-description`} className="form-textarea" placeholder="The role, what they'll do, and the skills it needs. Required skills are read from this." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required />
+            <textarea id={`${prefix}-description`} className="form-textarea" placeholder="The role, what they'll do, and the skills it needs. Required skills are read from this." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required maxLength={20000} />
           </div>
           <div className="cc-form-row">
             <div className="form-group">
               <label className="form-label" htmlFor={`${prefix}-location`}>Location</label>
-              <input id={`${prefix}-location`} type="text" className="form-input" placeholder="e.g. Bengaluru or Remote" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+              <input id={`${prefix}-location`} type="text" className="form-input" placeholder="e.g. Bengaluru or Remote" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} maxLength={200} />
             </div>
             <div className="form-group">
               <label className="form-label" htmlFor={`${prefix}-type`}>Job type</label>
@@ -397,7 +411,7 @@ const RecruiterDashboard = () => {
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor={`${prefix}-exp`}>Experience required</label>
-            <input id={`${prefix}-exp`} type="text" className="form-input" placeholder="e.g. 0-1 years" value={form.experience_required} onChange={(e) => setForm({ ...form, experience_required: e.target.value })} />
+            <input id={`${prefix}-exp`} type="text" className="form-input" placeholder="e.g. 0-1 years" value={form.experience_required} onChange={(e) => setForm({ ...form, experience_required: e.target.value })} maxLength={200} />
           </div>
           <div className="cc-modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -468,7 +482,7 @@ const RecruiterDashboard = () => {
 
           <AnimatePresence>
             {showCreateJob && jobModal({ title: "Post a job", form: jobForm, setForm: setJobForm, onSubmit: handleCreateJob, onClose: () => setShowCreateJob(false), prefix: "create-job", submitLabel: "Post job", busyLabel: "Posting…", Icon: Plus })}
-            {showEditJob && jobModal({ title: "Edit posting", form: editJobForm, setForm: setEditJobForm, onSubmit: submitEditJob, onClose: () => setShowEditJob(false), prefix: "edit-job", submitLabel: "Save changes", busyLabel: "Saving…", Icon: Edit })}
+            {showEditJob && jobModal({ title: "Edit posting", form: editJobForm, setForm: setEditJobForm, onSubmit: submitEditJob, onClose: closeEditJob, prefix: "edit-job", submitLabel: "Save changes", busyLabel: "Saving…", Icon: Edit })}
           </AnimatePresence>
         </>
       )}
@@ -625,7 +639,7 @@ const RecruiterDashboard = () => {
         )
       )}
 
-      <Notice notice={notice} onClose={() => setNotice(null)} />
+      <Notice notice={notices} onClose={(n) => setNotices((list) => list.filter((x) => x !== n))} />
     </DashShell>
   );
 };

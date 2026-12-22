@@ -20,7 +20,7 @@ APP='
     add_header Referrer-Policy strict-origin-when-cross-origin always;
     root /usr/share/nginx/html;
     gzip on;
-    gzip_types application/javascript text/css image/svg+xml;
+    gzip_types application/javascript application/json text/css image/svg+xml;
     location / {
         expires -1;  # the page names the current script files, so browsers check for a newer one each time
         try_files $uri $uri/ /index.html;

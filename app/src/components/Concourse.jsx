@@ -40,7 +40,8 @@ export function Flap({ value, cells = false, className = "", from }) {
   }, [target, reduce]);
 
   return (
-    <span className={`flap${cells ? " cells" : ""} ${className}`}>
+    // translate="no": a translated value would stop following the real one (see main.jsx)
+    <span className={`flap${cells ? " cells" : ""} ${className}`} translate="no">
       <span className="sr-only">{target}</span>
       <span aria-hidden="true" style={{ display: "inline-flex", gap: cells ? 2 : 0 }}>
         {[...shown].map((ch, i) => <span key={i} className="ch">{ch === " " ? " " : ch}</span>)}

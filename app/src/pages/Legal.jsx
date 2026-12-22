@@ -33,7 +33,7 @@ const privacy = (
       <li><b>Google Gemini</b> receives your resume text and the job's text when you ask for an AI review, a tailored resume or a mock interview (with your answers), and only a skill name when you ask for a study plan. IntelliHire uses Gemini's free tier, under which Google may use what it receives to improve its products, and people at Google may read it. If you do not want that, do not use the AI features; matching and everything else work without them.</li>
       <li><b>Google Fonts</b> sends the site's fonts, so Google sees your IP address when a page loads.</li>
       <li><b>Google</b> receives your sign-in request if you choose "Continue with Google".</li>
-      <li><b>Job sources</b> (Himalayas, Jobicy, Adzuna) receive only skill keywords and a location to search for jobs, never your name, email or resume.</li>
+      <li><b>Job sources</b> (Himalayas and Jobicy) receive only skill keywords and a location to search for jobs, never your name, email or resume.</li>
       <li><b>GitHub</b> receives the username you link, when we read its public repositories.</li>
       <li><b>Recruiters</b> on IntelliHire see your resume, skills and match score only for jobs you apply to. They can send you a message, which we email to you from IntelliHire without storing it; they don't see your email address. They can also keep private notes on your application, which are not shown to you.</li>
       <li><b>Hosting:</b> the database runs on MongoDB Atlas and the server on Amazon Web Services in Sydney, Australia, so your data is stored outside India.</li>

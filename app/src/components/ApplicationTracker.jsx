@@ -5,8 +5,11 @@ import { Flap, scoreTone } from "./Concourse";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
 import { asUtc } from "../lib/dates";
+import { keepTabInside } from "../lib/dialog";
 
-export const WITHDRAW_DECIDED = "Withdraw this application? The recruiter's decision stays on record if you apply again.";
+export const confirmWithdraw = (decision) => window.confirm(decision === "pending"
+  ? "Withdraw this application? The recruiter will no longer see it."
+  : "Withdraw this application? The recruiter's decision stays on record if you apply again.");
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 // For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
@@ -90,14 +93,17 @@ function CopyButton({ text, label, onNotice }) {
   );
 }
 
+const hasText = (answers) => Object.values(answers).some((t) => t.trim());
+
 /** Text practice interview: AI questions from the job and the candidate's gaps, feedback per answer. */
-function InterviewSection({ app, setApp, dirty, onNotice }) {
+function InterviewSection({ app, setApp, dirty, drafts, setDrafts, onNotice }) {
   const [starting, setStarting] = useState(false);
-  const [drafts, setDrafts] = useState({});
   const [busyIndex, setBusyIndex] = useState(null);
   const questions = app.interview?.questions || [];
 
   const start = async () => {
+    if ((questions.some((q) => q.feedback) || hasText(drafts))
+      && !window.confirm("Get new questions? Your answers to these ones and their feedback are deleted.")) return;
     setStarting(true);
     try {
       const res = await applicationsAPI.startInterview(app.id);
@@ -119,6 +125,7 @@ function InterviewSection({ app, setApp, dirty, onNotice }) {
         qs[i] = { ...qs[i], ...res.data };
         return { ...a, interview: { ...a.interview, questions: qs } };
       });
+      setDrafts((d) => ({ ...d, [i]: "" })); // saved with its feedback now
     } catch (err) {
       onNotice({ type: "error", text: detail(err, "Couldn't get feedback. Try again in a moment.") });
     } finally {
@@ -173,6 +180,7 @@ function InterviewSection({ app, setApp, dirty, onNotice }) {
 function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice }) {
   const [app, setApp] = useState(null);
   const [draft, setDraft] = useState({ notes: "", description: "", interview: "" });
+  const [answers, setAnswers] = useState({}); // practice answers typed but not sent for feedback yet
   const modalRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [tailoring, setTailoring] = useState(false);
@@ -184,16 +192,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
     );
     const opener = document.activeElement;
     modalRef.current?.focus();
-    const onKey = (e) => {
-      if (e.key === "Escape") return onClose();
-      if (e.key !== "Tab" || !modalRef.current) return;
-      // keep Tab inside the dialog
-      const f = modalRef.current.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])');
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    };
+    const onKey = (e) => (e.key === "Escape" ? closeRef.current() : keepTabInside(e, modalRef.current));
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); opener?.focus?.(); };
   }, [id]);
@@ -226,6 +225,9 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   };
 
   const remove = async () => {
+    const live = app.job_id && !["withdrawn", "closed"].includes(app.decision);
+    if (!window.confirm(`Remove ${app.title} from your tracker? Its notes, tailored resumes and practice answers are deleted.${
+      live ? " Your application stays with the recruiter; to pull it back, withdraw it first." : ""}`)) return;
     try {
       await applicationsAPI.delete(id);
       onDeleted(id);
@@ -236,7 +238,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   };
 
   const withdraw = async () => {
-    if (app.decision !== "pending" && !window.confirm(WITHDRAW_DECIDED)) return;
+    if (!confirmWithdraw(app.decision)) return;
     try {
       await resumeAPI.withdrawFromJob(app.match.resume_id, app.job_id);
       const left = { id, status: "saved", decision: "withdrawn" };
@@ -253,9 +255,15 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || "")
     || draft.interview !== toLocalInput(app.interview_at));
   const waiting = app ? waitingDays(app) : 0;
+  const close = () => {
+    if ((dirty || hasText(answers)) && !window.confirm("Close without saving? What you typed here will be lost.")) return;
+    onClose();
+  };
+  const closeRef = useRef(close); // the key handler is set once, so it reads the current one here
+  closeRef.current = close;
 
   return (
-    <div className="trk-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="trk-overlay" onClick={(e) => e.target === e.currentTarget && close()}>
       <div className="trk-modal" role="dialog" aria-modal="true" aria-labelledby="trk-modal-title" tabIndex={-1} ref={modalRef}>
         {!app ? <div className="spinner" style={{ margin: "3rem auto" }} /> : (
           <>
@@ -264,7 +272,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
                 <h2 id="trk-modal-title">{app.title}</h2>
                 <p className="trk-muted">{app.company}{app.location ? ` · ${app.location}` : ""}</p>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={close} aria-label="Close" autoFocus><X size={18} /></button>
             </div>
 
             <div className="trk-row">
@@ -374,7 +382,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
               ))}
             </section>
 
-            <InterviewSection app={app} setApp={setApp} dirty={dirty} onNotice={onNotice} />
+            <InterviewSection app={app} setApp={setApp} dirty={dirty} drafts={answers} setDrafts={setAnswers} onNotice={onNotice} />
           </>
         )}
       </div>

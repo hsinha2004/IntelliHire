@@ -71,6 +71,12 @@ const css = `
   .lp-card-tags .btag { margin: 0; }
   .lp-card-miss { margin-top: 10px; font-size: var(--fs-xs); color: var(--cc-letter-dim); }
   .lp-card-miss b { font-weight: 600; color: var(--cc-board-red); }
+  /* Beside the steps there is less than the stage's full width: shrink it, or the match card runs off the screen. */
+  @media (min-width: 961px) and (max-width: 1200px) {
+    .lp-scene { --s: 0.85; }
+    .lp-stage { transform-origin: 0 50%; margin-right: calc((var(--s) - 1) * var(--stage-w)); }
+  }
+  @media (min-width: 961px) and (max-width: 1080px) { .lp-scene { --s: 0.72; } }
   @media (max-width: 960px) {
     .lp-wrap { padding-left: 20px; padding-right: 20px; }
     .lp-hero { grid-template-columns: 1fr; gap: 36px; padding-top: 32px; padding-bottom: 56px; }
@@ -177,7 +183,7 @@ const SIDES = [
     { t: "Matches you can check", d: "Every score lists the required skills you have and the ones you're missing." },
     { t: "Resume feedback", d: "Section scores, rewritten bullet points and tips for resume scanners, for the job you pick." },
     { t: "A plan for the gaps", d: "Missing skills become a learning plan, and skills you learn raise your scores." },
-    { t: "Live openings", d: "Current jobs from Himalayas, Jobicy and Adzuna, ranked against your resume." },
+    { t: "Live openings", d: "Current jobs from Himalayas and Jobicy, ranked against your resume." },
     { t: "An application tracker", d: "Every application in one place, with tailored bullets and a practice interview for each." },
   ] },
   { h: "If you're hiring", cls: "hire", items: [

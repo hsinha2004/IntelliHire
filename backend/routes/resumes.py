@@ -15,7 +15,7 @@ from pymongo.errors import DuplicateKeyError
 from core import (ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, note_failure, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, users_collection,
                   with_learned)
-from nlp import nlp_pipeline, read_resume_pdf
+from nlp import ALL_SKILLS, KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
 from routes.applications import BulletRewrite, score_against, stored_score, track_portal_application
 from routes.digest import notify_applicant
 
@@ -32,11 +32,6 @@ class SectionFeedback(BaseModel):
     rewritten: str
     bullet_rewrites: list[BulletRewrite]
 
-class KeywordMatch(BaseModel):
-    keyword: str
-    matched: bool
-    context: str
-
 class ResumeFeedbackResponse(BaseModel):
     overall_score: int
     overall_summary: str
@@ -45,10 +40,6 @@ class ResumeFeedbackResponse(BaseModel):
     tone_feedback: str
     match_score: Optional[int] = None
     match_label: Optional[str] = None
-    skill_tags: list[str] = []
-    matched_skills: list[str] = []
-    missing_skills: list[str] = []
-    keyword_matches: list[KeywordMatch] = []
     sections: list[SectionFeedback]
     top_missing_keywords: list[str]
     ats_tips: list[str]
@@ -78,18 +69,6 @@ Return this exact JSON schema:
   "match_score": <integer 0-100 if job given, else null>,
   "match_label": "<'Excellent Match' | 'Good Match' | 'Partial Match' | 'Poor Match' | null>",
 
-  "skill_tags": ["<skill found in resume>", "..."],
-  "matched_skills": ["<skill in resume AND job description>", "..."],
-  "missing_skills": ["<skill in job description but NOT in resume>", "..."],
-
-  "keyword_matches": [
-    {{
-      "keyword": "<important keyword from job description>",
-      "matched": <true if found in resume, false if not>,
-      "context": "<short phrase from resume where it appears, or empty string if not found>"
-    }}
-  ],
-
   "sections": [
     {{
       "section": "<Section name>",
@@ -112,9 +91,6 @@ Return this exact JSON schema:
 
 Rules:
 - All arrays must be arrays, never null or a string
-- skill_tags: extract 5-12 skills actually present in the resume
-- matched_skills and missing_skills: only populate when a job is provided, else use []
-- keyword_matches: extract the 8-12 most important keywords from the job description; use [] if no job
 - match_score and match_label: only when job given, else null
 - sections: one entry for every section the resume has (contact details excepted), named Summary, Experience, Projects, Skills, Education or Certifications, in that order; never skip one the resume has
 - overall_score = weighted average of section scores
@@ -139,7 +115,15 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
 
     with daily_caps([(f"upload:{user['ip']}", UPLOAD_IP_DAILY_LIMIT, "Too many resumes uploaded from your network today. "
                       "It resets at midnight UTC.")] if user.get("ip") else []):
-        file_path, raw_text, skills = read_resume_pdf(content)
+        try:
+            read = read_resume_pdf(content)
+        except HTTPException as e:
+            if e.status_code != 422:  # too busy: not the uploader's doing, so not counted
+                raise
+            read, unreadable = None, e
+    if not read:  # raised out here so it does count: reading a file made to be slow keeps the server busy for 20 seconds
+        raise unreadable
+    file_path, raw_text, skills = read
     skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
 
@@ -147,7 +131,7 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "user_id": user["id"],
         "filename": file.filename,
         "file_path": file_path,
-        "extracted_text": raw_text[:10000],
+        "extracted_text": raw_text[:KEPT_TEXT_CHARS],
         "skills": skills,
         "skill_strength": skill_strength,
         "skill_gaps": recommendations,
@@ -284,9 +268,10 @@ class SkillGapsRequest(BaseModel):
 
 @router.post("/resumes/{resume_id}/skill-gaps")
 def skill_gaps(resume_id: str, body: SkillGapsRequest, user: dict = Depends(current_user)):
-    """Skills a pasted job asks for that the resume lacks. Local matching, so it is instant and costs no AI call."""
-    match = score_against(own_resume(resume_id, user), "", body.job_description)
-    return {"missing_skills": match["missing_skills"] if match else []}
+    """Skills a pasted job asks for that the resume lacks, and how many it asks for: 0 means none was recognised, not
+    that the resume has them all. Local matching, so it is instant and costs no AI call."""
+    match = score_against(own_resume(resume_id, user), "", body.job_description) or {"matched_skills": [], "missing_skills": []}
+    return {"missing_skills": match["missing_skills"], "asked": len(match["matched_skills"]) + len(match["missing_skills"])}
 
 @router.post("/resumes/{resume_id}/feedback", response_model=ResumeFeedbackResponse)
 def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict = Depends(current_user)):
@@ -329,7 +314,7 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     sent = {jid: r for r in resumes_collection.find({"user_id": user["id"], "applied_jobs.0": {"$exists": True}}, {"live_job_cache": 0})
             for jid in r["applied_jobs"]}
 
-    # shortcut: scores every job on each call; add a prefilter on required_skills when jobs reach the thousands.
+    # shortcut: scores and sends every job on each call; add a prefilter and pages when jobs reach the hundreds.
     jobs = list(jobs_collection.find({"recruiter_id": {"$in": approved_recruiter_ids()}}))
     recommendations = []
 
@@ -341,6 +326,10 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
             "job_id": str(job["_id"]),
             "title": job.get("title"),
             "company": job.get("company"),
+            "description": job.get("description", ""),
+            "location": job.get("location"),
+            "job_type": job.get("job_type"),
+            "experience_required": job.get("experience_required"),
             "similarity_score": m["score"],
             "matched_skills": m["matched_skills"],
             "missing_skills": m["missing_skills"]
@@ -350,7 +339,7 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
 
     return {
         "resume_id": resume_id,
-        "recommendations": recommendations[:10]
+        "recommendations": recommendations
     }
 
 
@@ -399,8 +388,9 @@ def link_github(body: GitHubLink, user: dict = Depends(current_user)):
     own = [repo for repo in r.json() if not repo.get("fork")]
     counts = Counter()
     for repo in own:
-        text = nlp_pipeline.preprocess_text(" ".join([repo.get("language") or "", *repo.get("topics", [])]))
-        counts.update(set(nlp_pipeline.extract_skills(text)))
+        language = (repo.get("language") or "").lower()  # GitHub's own field, so a bare "C", "Go" or "Shell" is the language
+        text = nlp_pipeline.preprocess_text(" ".join([language, *repo.get("topics", [])]))
+        counts.update(set(nlp_pipeline.extract_skills(text)) | ({language} & ALL_SKILLS))
     github = {"username": name, "repos": len(own), "skills": dict(counts), "fetched_at": datetime.utcnow()}
     users_collection.update_one(me, {"$set": {"github": github}})
     return {"github": github}

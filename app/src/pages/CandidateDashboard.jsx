@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
 import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage } from "../services/api";
-import ApplicationTracker, { WITHDRAW_DECIDED } from "../components/ApplicationTracker";
+import ApplicationTracker, { confirmWithdraw } from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
@@ -31,7 +31,8 @@ const CandidateDashboard = () => {
   const [isDragging, setIsDragging] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
   const [isAnalyzingGaps, setIsAnalyzingGaps] = useState(false);
-  const [jobGaps, setJobGaps] = useState(null); // skills a pasted job wants that the resume lacks; null until checked
+  const [jobGaps, setJobGaps] = useState(null); // { missing_skills, asked } for a pasted job; null until checked
+  const [applying, setApplying] = useState(null); // the job whose Apply or Withdraw button is resting
   const [liveJobs, setLiveJobs] = useState([]);
   const [isFetchingLiveJobs, setIsFetchingLiveJobs] = useState(false);
   const [liveJobsLocation, setLiveJobsLocation] = useState("in");
@@ -188,8 +189,12 @@ const CandidateDashboard = () => {
     }
   };
 
+  // Withdraw takes the place of Apply: it rests a moment longer, or the second half of a double-click would press it.
+  const restButton = () => setTimeout(() => setApplying(null), 1000);
+
   const handleApplyToJob = async (jobId) => {
     if (!analysis?.resume_id) return;
+    setApplying(jobId);
     try {
       const { data } = await resumeAPI.applyToJob(analysis.resume_id, jobId);
       setResumesList(resumesList.map(r => r.resume_id === analysis.resume_id ? {
@@ -199,6 +204,8 @@ const CandidateDashboard = () => {
     } catch (error) {
       console.error("Error applying to job:", error);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't submit your application. Try again in a moment.") });
+    } finally {
+      restButton();
     }
   };
 
@@ -207,13 +214,16 @@ const CandidateDashboard = () => {
 
   const handleWithdrawFromJob = async (jobId, status) => {
     if (!analysis?.resume_id) return;
-    if (status !== "pending" && !window.confirm(WITHDRAW_DECIDED)) return;
+    if (!confirmWithdraw(status)) return;
+    setApplying(jobId);
     try {
       await resumeAPI.withdrawFromJob(analysis.resume_id, jobId);
       forgetApplication(jobId);
     } catch (error) {
       console.error("Error withdrawing from job:", error);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't withdraw your application. Try again in a moment.") });
+    } finally {
+      restButton();
     }
   };
 
@@ -222,7 +232,7 @@ const CandidateDashboard = () => {
     setIsAnalyzingGaps(true);
     try {
       const response = await resumeAPI.getSkillGaps(analysis.resume_id, targetJobDescription);
-      setJobGaps(response.data.missing_skills || []);
+      setJobGaps(response.data);
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't check this job right now. Try again.") });
     } finally {
@@ -338,7 +348,7 @@ const CandidateDashboard = () => {
               </button>
             ) : (<><span className="main">{job.title}</span><span className="sub">{job.company}</span></>)}
           </td>
-          <td className="opt dim">{job.missing_skills?.length ? `${job.missing_skills.length} to learn` : "None missing"}</td>
+          <td className="opt dim">{job.missing_skills?.length ? `${job.missing_skills.length} to learn` : job.matched_skills?.length ? "None missing" : "None listed"}</td>
           <td className={status ? STATUS_TONE[status] : "dim"}>
             {status ? <Flap value={STATUS_LABEL[status]} cells /> : "—"}
           </td>
@@ -346,14 +356,16 @@ const CandidateDashboard = () => {
         {withDetail && open && (
           <tr className="detail">
             <td colSpan={4}>
+              <p><b>{[job.location, job.job_type, job.experience_required].filter(Boolean).join(" · ")}</b></p>
               {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
               {job.missing_skills?.length > 0 && (
                 <p>{job.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>
               )}
+              <p className="jd" tabIndex={0} role="region" aria-label={`Description of ${job.title}`}>{job.description}</p>
               {status ? (
-                <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id, status)}><X size={14} aria-hidden="true" />Withdraw application</button>
+                <button type="button" className="bbtn warn" disabled={applying === job.job_id} onClick={() => handleWithdrawFromJob(job.job_id, status)}><X size={14} aria-hidden="true" />Withdraw application</button>
               ) : (
-                <button type="button" className="bbtn go" onClick={() => handleApplyToJob(job.job_id)}><Briefcase size={14} aria-hidden="true" />Apply with this resume</button>
+                <button type="button" className="bbtn go" disabled={applying === job.job_id} onClick={() => handleApplyToJob(job.job_id)}><Briefcase size={14} aria-hidden="true" />Apply with this resume</button>
               )}
             </td>
           </tr>
@@ -562,10 +574,12 @@ const CandidateDashboard = () => {
                 {jobGaps && (
                   <div className="cc-after" aria-live="polite">
                     <p className="cc-sub">
-                      {jobGaps.length ? `This job asks for ${jobGaps.length} skill${jobGaps.length === 1 ? "" : "s"} your resume doesn't show:` : "Your resume covers every skill this job asks for."}
+                      {jobGaps.missing_skills.length ? `This job asks for ${jobGaps.missing_skills.length} skill${jobGaps.missing_skills.length === 1 ? "" : "s"} your resume doesn't show:`
+                        : jobGaps.asked ? "Your resume covers every skill we found in this job."
+                        : "We didn't find any skills we know in this text, so we can't compare it. Paste the full job description."}
                     </p>
                     <div className="cc-chips">
-                      {jobGaps.map((g) => <span key={g} className="ltag need">{skillName(g)}</span>)}
+                      {jobGaps.missing_skills.map((g) => <span key={g} className="ltag need">{skillName(g)}</span>)}
                     </div>
                   </div>
                 )}
@@ -620,7 +634,7 @@ const CandidateDashboard = () => {
 
       {activeTab === "jobs" && (
         <>
-          <div className="cc-title"><div><h1>Jobs</h1><p>Everything ranked against your resume. Open a row to see the skills behind its score.</p></div></div>
+          <div className="cc-title"><div><h1>Jobs</h1><p>Everything ranked against your resume. Open a row to read about the job and see the skills behind its score.</p></div></div>
           <h2 className="cc-h2">Posted on IntelliHire</h2>
           <p className="cc-sub">Apply here and the recruiter sees your resume and score.</p>
           {matchBoard(recommendations, "jb", true, `${recommendations.length} posted ${recommendations.length === 1 ? "job" : "jobs"}`)}
@@ -700,7 +714,7 @@ const CandidateDashboard = () => {
 
       {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} onWithdrawn={forgetApplication} />}
 
-      <Notice notice={notice} onClose={() => setNotice(null)} />
+      <Notice notice={notice} onClose={(n) => setNotice((now) => (now === n ? null : now))} />
     </DashShell>
   );
 };

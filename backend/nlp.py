@@ -23,14 +23,18 @@ PDF_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_text.
 MAX_PDF_SECONDS = 20  # an ordinary CV takes about one, a file built to be slow never ends
 _pdf_slots = threading.BoundedSemaphore(2)  # each may use pdf_text.MEMORY_LIMIT_BYTES
 _ocr_lock = threading.Lock()  # one page needs about as much memory as the server has
-# Each scanned CV waiting for OCR holds one of the API's 40 threads, and every request needs one: past this many
-# waiting, uploads are turned away, so a burst of scanned PDFs cannot stall the whole site.
+# Each CV waiting to be read holds one of the API's 40 threads, and every request needs one: past this many waiting,
+# uploads are turned away, so a burst of PDFs (slow ones on purpose, or scans) cannot stall the whole site.
+MAX_PDF_QUEUE = 20
+MAX_PDF_WAIT = 30  # seconds in that line; ordinary CVs ahead take about one each
 MAX_OCR_QUEUE = 3
+_pdf_queue = threading.BoundedSemaphore(MAX_PDF_QUEUE)
 _ocr_queue = threading.BoundedSemaphore(MAX_OCR_QUEUE)
+KEPT_TEXT_CHARS = 10_000  # of a CV's text stored with it; its skills are found in all of the text
 
 
-class OcrBusy(Exception):
-    """Too many scanned CVs are already waiting for OCR."""
+class ReaderBusy(Exception):
+    """Too many CVs are already waiting to be read."""
 
 # ============== SKILL DATABASE ==============
 
@@ -51,6 +55,11 @@ ALIASES = [(re.compile(r'(?<![a-zA-Z0-9])' + re.escape(alias) + r'(?![a-zA-Z0-9]
 
 # ============== NLP PIPELINE ==============
 
+def beside(skill: str, *words: str) -> List[str]:
+    """The skill next to a related word, as in a list of tools: "spark hadoop", "hadoop and spark"."""
+    return [form for w in words for a, b in ((skill, w), (w, skill)) for form in (f"{a} {b}", f"{a} and {b}", f"{a} or {b}")]
+
+
 # Skills whose name is also an everyday word ("go to market", "R&D", "spend less time") or a company ("Adobe India
 # Hackathon") count only when written unambiguously. After changing these, run scripts/recheck_skill.py on the server.
 UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
@@ -70,9 +79,51 @@ UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"
                                                                     "management", "specialist", "executive", "coordinator")],
                      "adobe": [f"adobe {p}" for p in ("photoshop", "illustrator", "indesign", "xd", "premiere", "after effects",
                                                       "lightroom", "audition", "animate", "acrobat", "creative suite",
-                                                      "creative cloud", "analytics", "experience manager", "aem", "firefly")]}
-# Products named after their maker: a bare "Tableau" is the tool, but "intern at Oracle" or "SAP Labs India" is the employer.
-EMPLOYERS = {"salesforce", "tableau", "hubspot", "oracle", "sap"}
+                                                      "creative cloud", "analytics", "experience manager", "aem", "firefly")],
+                     # "C-suite", "Series C", and initials in a name: "C Vijay Kumar"
+                     "c": beside("c", "c++", "java", "python", "javascript", "html", "css", "sql", "mysql", "php", "matlab", "assembly",
+                                 "verilog", "vhdl", "rust", "linux", "unix", "arduino", "dbms", "kotlin", "fortran", "rest api",
+                                 "graphql", "redux", "react", "data structures", "programming", "language", "languages", "embedded"),
+                     # the companies Spark Hire and Spark Advisors
+                     "spark": ["apache spark", "pyspark", "spark streaming", "spark structured streaming", "spark core", "spark ml",
+                               "spark mllib", "spark jobs", "spark clusters", "spark dataframes"]
+                              + beside("spark", "hadoop", "hdfs", "hive", "kafka", "flink", "airflow", "databricks", "scala", "python",
+                                       "java", "sql", "aws", "emr", "glue", "snowflake", "etl", "dbt", "big data", "pandas"),
+                     # the web server, not Apache Kafka or Apache Airflow, which are skills of their own
+                     "apache": ["apache server", "apache http", "apache httpd", "apache2", "apache web server"]
+                               + beside("apache", "nginx", "tomcat", "mysql", "linux", "php", "iis"),
+                     "shell": ["shell scripting", "shell script", "shell scripts", "shell programming"]
+                              + beside("shell", "bash", "python", "perl", "powershell", "linux", "unix", "awk"),
+                     "sketch": ["sketch app"] + beside("sketch", "figma", "adobe xd", "xd", "invision", "zeplin", "photoshop",
+                                                       "illustrator", "framer", "axure", "canva"),
+                     # "our onboarding process" is in ads for any job
+                     "onboarding": ["new hire onboarding", "onboarding specialist", "onboarding program", "onboarding programs"]
+                                   + beside("onboarding", "employee", "offboarding", "recruitment", "recruiting", "induction", "payroll",
+                                            "hris", "talent acquisition", "performance management", "employee engagement"),
+                     # the database, not Oracle ERP, NetSuite or the employer
+                     "oracle": ["oracle database", "oracle databases", "oracle db", "oracle dba", "oracle 11g", "oracle 12c", "oracle 19c"]
+                               + beside("oracle", "sql", "pl/sql", "sql server", "mysql", "postgresql", "mongodb", "db2", "java"),
+                     # LLM is also a law degree
+                     "llm": ["llms", "large language model", "large language models"]
+                            + [f"llm {w}" for w in ("based", "driven", "powered", "evaluation", "developer", "engineer", "agents",
+                                                    "applications", "apps", "api", "apis", "integration", "fine tuning", "models",
+                                                    "workflows", "pipelines", "inference")]
+                            + beside("llm", "ai", "genai", "generative ai", "rag", "langchain", "openai", "nlp", "python",
+                                     "machine learning", "deep learning", "prompt engineering"),
+                     # other ways to write the same skill
+                     "rest api": ["rest api", "rest apis", "restful", "rest services", "rest web services", "rest endpoints"],
+                     "microservices": ["microservices", "microservice", "micro services"],
+                     "websockets": ["websockets", "websocket", "web sockets"], "material ui": ["material ui", "mui"],
+                     "generative ai": ["generative ai", "gen ai", "genai"], "oop": ["oop", "oops", "object oriented"],
+                     "data structures": ["data structures", "data structure", "dsa"], "algorithms": ["algorithms", "dsa"]}
+# Not the skill when this word comes right before (first list) or after (second list) it.
+NOT_BESIDE = {"leadership": ("our senior executive thought business sales revenue department company firm c-level".split(),
+                             "team teams role roles position positions".split()),  # "our leadership team", "leadership roles"
+              "excel": ("who you we".split(), ["at", "in a", "in the", "in this", "in your"]),  # "people who excel", "to excel in this role"
+              "devops": (["azure"], []),  # a skill of its own
+              "cypress": ([], "tx texas ca california".split())}
+# Products named after their maker: a bare "Tableau" is the tool, but "intern at Salesforce" or "SAP Labs India" is the employer.
+EMPLOYERS = {"salesforce", "tableau", "hubspot", "sap"}
 EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
 EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technologies|hackathon)(?![a-z0-9]))'
 
@@ -84,9 +135,16 @@ def skill_pattern(skill: str) -> re.Pattern:
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
     forms = UNAMBIGUOUS_FORMS.get(skill, [skill])
     body = "|".join(r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', f))) for f in forms)
+    start, end = r'(?<![a-z0-9])', r'(?![a-z0-9])'
     if skill in EMPLOYERS:
-        return re.compile(EMPLOYER_NOT_BEFORE + r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])' + EMPLOYER_NOT_AFTER)
-    return re.compile(r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])')
+        start, end = EMPLOYER_NOT_BEFORE + start, end + EMPLOYER_NOT_AFTER
+    if skill == "c":
+        end = r'(?![a-z0-9+#]|\.[a-z])'  # not the start of c++, c# or c.net
+    before, after = NOT_BESIDE.get(skill, ([], []))
+    start = "".join(rf'(?<!(?<![a-z0-9]){re.escape(w)} )' for w in before) + start
+    if after:
+        end += rf'(?! (?:{"|".join(after)})(?![a-z0-9]))'
+    return re.compile(f"{start}(?:{body}){end}")
 
 LEVELS = {  # in a job title or a resume; the first that is found counts
     "senior": re.compile(r"\b(senior|sr|lead|principal|manager|director|head)\b"),
@@ -186,29 +244,37 @@ class NLPPipeline:
 
     def read_pdf(self, file_path: str) -> dict:
         """pdf_text.py's answer in a process of its own; nothing when the file cannot be read within its limits."""
+        if not _pdf_queue.acquire(blocking=False):
+            raise ReaderBusy()
         try:
-            with _pdf_slots:
+            if not _pdf_slots.acquire(timeout=MAX_PDF_WAIT):
+                raise ReaderBusy()
+            try:
                 done = subprocess.run([sys.executable, PDF_READER, file_path], capture_output=True, timeout=MAX_PDF_SECONDS, check=True)
+            finally:
+                _pdf_slots.release()
             return json.loads(done.stdout)
         except (subprocess.SubprocessError, ValueError) as e:
             print(f"Unreadable PDF {file_path!r}: {e} {(getattr(e, 'stderr', None) or b'')[-300:]}")
             return {"text": "", "scans": []}
+        finally:
+            _pdf_queue.release()
 
     def extract_text_from_pdf(self, file_path: str) -> str:
-        """The PDF's visible text; a scan (no text of its own) is read with OCR."""
+        """The PDF's visible text; scanned pages (no text of their own) are read with OCR."""
         pdf = self.read_pdf(file_path)
         if not pdf["scans"]:
             return pdf["text"]
         if not _ocr_queue.acquire(blocking=False):
-            raise OcrBusy()
+            raise ReaderBusy()
         try:
             print(f"  [OCR] No text layer in {file_path!r} — running EasyOCR")
-            reader = self._get_ocr_reader()
-            with _ocr_lock:  # two OCR runs at once would need twice the memory the server has
+            with _ocr_lock:  # two OCR runs, or two copies of the model, would need twice the memory the server has
+                reader = self._get_ocr_reader()
                 text = "\n".join(" ".join(reader.readtext(np.array(Image.open(io.BytesIO(base64.b64decode(png)))), detail=0, paragraph=True))
                                  for png in pdf["scans"])
             print(f"  [OCR] Extracted {len(text)} chars via EasyOCR")
-            return text
+            return f"{pdf['text']}\n{text}"
         except Exception as e:
             print(f"  [OCR] Failed for {file_path!r}: {e}")
             return pdf["text"]
@@ -282,7 +348,7 @@ class NLPPipeline:
                 if not section_text:
                     continue
 
-                count = len(skill_pattern(skill).findall(section_text.lower()))
+                count = len(skill_pattern(skill).findall(self.preprocess_text(section_text)))  # as extract_skills read it
                 
                 if count > 0:
                     # Give points based on which section it's in (with diminishing returns for spamming)
@@ -415,9 +481,9 @@ def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
         f.write(content)
     try:
         text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))
-    except OcrBusy:
+    except ReaderBusy:
         os.remove(file_path)
-        raise HTTPException(status_code=503, detail="We're reading other scanned CVs right now. Try again in a minute.")
+        raise HTTPException(status_code=503, detail="We're reading other CVs right now. Try again in a minute.")
     if not text.strip():
         os.remove(file_path)
         raise HTTPException(status_code=422, detail="We couldn't read any text in this PDF. If it has a password, save a copy "
