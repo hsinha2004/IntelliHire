@@ -6,10 +6,10 @@ A web app that reads a resume, finds its skills, ranks jobs against it, shows th
 
 ### For candidates
 - **Resume upload**: digital or scanned PDFs. Scanned ones are read with EasyOCR (first 2 pages).
-- **Skills**: found by matching the resume text against the skill list in `backend/skills_config.json` (or the `open_skills` collection in MongoDB when it has been seeded by `backend/scripts/fetch_open_skills.py`), with a strength score for each.
+- **Skills**: found by matching the resume text against the skill list in `backend/skills_config.json`, with a strength score for each.
 - **Job matches**: jobs posted on IntelliHire, ranked by a score made of skills matched (60), how close the whole resume reads to the job description with Sentence-Transformers (40), and small bonuses for a job-title word and the same seniority.
 - **Jobs from other sites**: Himalayas, Jobicy and (with keys) Adzuna, searched with the resume's top skills and ranked the same way.
-- **Skill gaps and learning plan**: the skills your tracked jobs ask for most, each with a short study plan from Gemini. "Mark as learned" counts the skill in your scores.
+- **Skill gaps and learning plan**: the skills your tracked jobs ask for most, each with a short study plan from Gemini. "Mark as learned" counts the skill in your scores, except for jobs already applied to here: their recruiter sees the resume you sent.
 - **AI resume feedback** (Gemini): section-by-section critique and rewrites, optionally for one job.
 - **Application tracker**: Saved → Applied → Interview → Offer → Rejected, with a match score and its history per job, per-job resume tailoring and a cover letter (Gemini), and a 5-question practice interview with feedback. Interview dates export to any calendar (.ics), and jobs with no news for a week suggest a follow-up message.
 - **What a new resume changed**: after an upload, how each tracked job's score moved.
@@ -19,17 +19,17 @@ A web app that reads a resume, finds its skills, ranks jobs against it, shows th
 
 ### For recruiters
 - **Job postings** (after the site owner approves the account with `ops/approve-recruiter.sh`).
-- **Ranked applicants** with the same score candidates see, its breakdown, matched and missing skills, and the CV.
+- **Ranked applicants** with the same score candidates see, its breakdown, matched and missing skills, and the CV. Text nobody can see in a CV (white on white, tiny, covered or off the page) does not count.
 - **Pipeline**: shortlist, accept or reject, one at a time or in bulk, with Undo before the candidate is emailed; the candidate's tracker follows. Counts per status, and how long each pending applicant has waited.
 - **Screening**: filter by skill or minimum match, hide names and file names while ranking, keep private notes per applicant, export the list as CSV.
-- **CV upload**: add CVs of people who agreed to share them, one PDF at a time up to 10 MB each.
+- **CV upload**: add CVs of people who agreed to share them, PDFs up to 10 MB each, and delete any of them again.
 
 ## Technology Stack
 
 ### Backend
 - **FastAPI** and **PyMongo** (MongoDB Atlas in production)
 - **Google Gemini API** (`gemini-3.5-flash-lite`, free tier: about 500 requests a day for the whole project)
-- **pdfplumber**, **PyMuPDF** and **EasyOCR** for reading PDFs
+- **PyMuPDF** and **EasyOCR** for reading PDFs
 - **Sentence-Transformers** (`all-MiniLM-L6-v2`) for text similarity
 
 ### Frontend
@@ -43,6 +43,7 @@ intellihire/
 │   ├── main.py              # Wires the route modules under /api
 │   ├── core.py              # DB, auth, AI quota, Gemini and email helpers
 │   ├── nlp.py               # Skill extraction and matching pipeline
+│   ├── pdf_text.py          # Reads one PDF in its own process, with a memory limit
 │   ├── routes/              # auth, resumes, jobs, live_jobs, applications, learning, digest
 │   ├── backup.py            # Streams a DB + uploads backup as tar.gz
 │   ├── test_matching.py     # Scoring and auth tests
@@ -54,11 +55,11 @@ intellihire/
 │   │   ├── App.jsx          # Main application routing
 │   │   ├── index.css        # Core design tokens
 │   │   ├── pages/           # Dashboard views (Recruiter, Candidate)
-│   │   └── components/      # Reusable motion components (AnimatedStat, FloatingHint, etc)
+│   │   └── components/      # Shared parts: tracker, learning plan, board, notices
 │   └── package.json
 ├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
 ├── ops/                     # deploy.sh, backup.sh, weekly-email.sh, duckdns.sh, approve-recruiter.sh for the server
-├── .github/workflows/       # CI on every push, uptime check every 30 min
+├── .github/workflows/       # CI on every push, backup uptime check
 └── README.md
 ```
 
@@ -75,6 +76,7 @@ Create `backend/.env` (or a root `.env` for Docker Compose):
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | no | Adds Adzuna to live job search; skipped when unset |
 | `MONGO_DB` | no (defaults to `intellihire`) | Database name; tests use `intellihire_test` |
 | `AI_DAILY_LIMIT` | no (defaults to 30) | AI feedback/tailoring calls per user per day |
+| `AI_IP_DAILY_LIMIT` | no (defaults to 100) | The same per network per day; raise it for a demo on one Wi-Fi |
 | `APP_URL` | for password reset | Public site URL used in reset emails, e.g. `https://intellihire-app.duckdns.org` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | for password reset | Any SMTP provider with STARTTLS (port 587), e.g. Brevo's free tier. Without them, "Forgot password" says it is not set up |
 | `OWNER_EMAIL` | no | Gets a weekly summary when the job email runs: emails sent, and failed calls to Gemini, job boards, GitHub and email over the last 7 days |
@@ -120,17 +122,17 @@ Or run the whole stack with Docker: `docker compose --profile local-db up --buil
 - **Recruiter approval:** a new recruiter's jobs stay hidden from candidates (so nobody can sign up to collect CVs) until you run `ops/approve-recruiter.sh their@email.com` on the server. Without an email it lists the recruiters waiting.
 - **DuckDNS:** `ops/duckdns.sh` keeps the domain pointed at the server when AWS changes its IP. Put the token in `~/.duckdns-token` (`chmod 600`), then add to ubuntu's crontab: `*/5 * * * * /home/ubuntu/IntelliHire/ops/duckdns.sh >> /home/ubuntu/backups/duckdns.log 2>&1`.
 - **HTTPS certificate:** Let's Encrypt, renewed by the host's `certbot.timer` in standalone mode. The frontend container holds port 80, so the certificate was issued with hooks that stop it during a renewal and start it after (which also loads the new certificate): `sudo certbot certonly --standalone -d $DOMAIN --pre-hook "docker compose -f /home/ubuntu/IntelliHire/docker-compose.yml stop frontend" --post-hook "docker compose -f /home/ubuntu/IntelliHire/docker-compose.yml start frontend"`. On a new server, issue it the same way; `sudo certbot renew --dry-run` checks it (the site is down for a few seconds).
-- **Uploads:** each network may upload 50 resumes a day, and at most 3 scanned (image-only) CVs wait for OCR at once; past that the upload is refused with "try again in a minute", so a burst cannot hold every API thread.
+- **Uploads:** each network may upload 50 resumes a day, and at most 3 scanned (image-only) CVs wait for OCR at once; past that the upload is refused with "try again in a minute", so a burst cannot hold every API thread. Each PDF is read by `pdf_text.py` in a separate process with 384 MB and 20 seconds, so a file built to unpack to gigabytes fails alone.
 - **Restore:** `tar xzf intellihire-<date>.tar.gz`, then `mongorestore --uri "$MONGO_URI" dump/` and copy `uploads/` into the backend's uploads volume.
 - **Rate limits:** nginx allows 10 auth requests/min (bursts of 30), 30 AI requests/min (feedback, tailoring, interview, study plans) and 10 API requests/s per IP; extra requests get HTTP 429.
-- **Uptime:** the `uptime` GitHub workflow checks the site every 30 minutes and fails (emailing the repo owner) when it is down. GitHub pauses scheduled workflows after 60 days without commits.
+- **Uptime:** use a free outside monitor (such as UptimeRobot or Better Stack) on `https://<your-domain>/api/`, looking for the word `IntelliHire`. The `uptime` GitHub workflow is only a backup: GitHub often skips scheduled runs, and in one week the longest gap was 17 hours. It also pauses scheduled workflows after 60 days without commits.
 
 ## NLP Pipeline & Logic
 
 The system utilizes an enterprise-grade NLP matching pipeline:
-1. **Extraction Pipeline**: Tries digital layer extraction (`pdfplumber`). If `< 50 chars` are found, dynamically falls back to rendering PDF images to array (`PyMuPDF`) and running Neural OCR (`EasyOCR`).
+1. **Extraction Pipeline**: Reads the text a person can see (`PyMuPDF`, in `pdf_text.py`). If `< 50 chars` are found, the pages are rendered as images and read with Neural OCR (`EasyOCR`).
 2. **Text Normalization**: Comprehensive alias resolution mapped across various software/business terminology.
-3. **Semantic BERT Matching**: Matches job requirements to candidate skills via cosine similarity embeddings. Evaluates partial credit using domain-specific dependency mapping and explicit bidirectional semantic skill groups.
+3. **Skill Matching**: Exact skills count in full; skills in the same group (`SEMANTIC_SKILL_GROUPS`, such as Git and GitHub) and prerequisites (`SKILL_DEPENDENCIES`) in part. The groups are a reviewed list in `skills_config.json`.
 4. **Scoring Formula**: Final similarity scores calculate a blend of full-text semantic similarity, specific skill match ratios, Title Match bonuses, and Seniority Alignment heuristics.
 
 ## License

@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 from collections import Counter
 from datetime import datetime
 from typing import List, Literal, Optional
@@ -10,7 +9,7 @@ from pydantic import BaseModel, Field
 from core import (approved_recruiter, current_recruiter, daily_caps, email_configured, jobs_collection, oid, own_job,
                   parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection, users_collection)
 from nlp import nlp_pipeline, read_resume_pdf
-from routes.applications import score_against
+from routes.applications import stored_score
 from routes.digest import notify_applicant
 
 router = APIRouter()
@@ -120,7 +119,8 @@ def delete_job(job_id: str, user: dict = Depends(current_recruiter)):
 def remove_job(job_id: str):
     jobs_collection.delete_one({"_id": oid(job_id)})
     remove_resumes({"job_id": job_id, "user_id": "recruiter_upload"})
-    per_job = [f"{f}.{job_id}" for f in ("application_status", "status_at", "job_scores", "recruiter_notes")]
+    users_collection.update_many({f"withdrawn.{job_id}": {"$exists": True}}, {"$unset": {f"withdrawn.{job_id}": ""}})
+    per_job = [f"{f}.{job_id}" for f in ("application_status", "status_at", "applied_at", "job_scores", "recruiter_notes", "emailed_status")]
     resumes_collection.update_many(
         {"$or": [{"applied_jobs": job_id}] + [{f: {"$exists": True}} for f in per_job]},
         {"$pull": {"applied_jobs": job_id}, "$unset": {f: "" for f in per_job}}
@@ -161,25 +161,16 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
 
     return {"message": f"Successfully uploaded {len(uploaded)} candidates", "inserted_ids": uploaded}
 
-SCORE_VERSION = 2  # bump when scoring or skill rules change, so stored applicant scores are made again
 
-
-def job_fingerprint(job: dict) -> str:
-    """Changes whenever the job's title or description does, so an edited job is scored afresh."""
-    return hashlib.sha256(f"{SCORE_VERSION}|{job.get('title', '')}|{job.get('description', '')}".encode()).hexdigest()[:16]
-
-
-def stored_score(resume: dict, job: dict) -> dict:
-    """The resume's score for this job, made once and kept: a resume never changes, and a new upload is a new resume."""
-    job_id, key = str(job["_id"]), job_fingerprint(job)
-    kept = (resume.get("job_scores") or {}).get(job_id)
-    if kept and kept.get("key") == key:
-        return kept
-    m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
-    kept = {"key": key, "score": m["score"], "matched_skills": m["matched_skills"], "missing_skills": m["missing_skills"],
-            "parts": m.get("parts")}
-    resumes_collection.update_one({"_id": resume["_id"]}, {"$set": {f"job_scores.{job_id}": kept}})
-    return kept
+@router.delete("/jobs/{job_id}/candidates/{resume_id}")
+def remove_uploaded_candidate(job_id: str, resume_id: str, user: dict = Depends(current_recruiter)):
+    """Deletes one CV the recruiter uploaded: added by mistake, or its owner asked for it to go. Applicants withdraw themselves."""
+    own_job(job_id, user)
+    uploaded = {"_id": oid(resume_id), "job_id": job_id, "user_id": "recruiter_upload"}
+    if not resumes_collection.find_one(uploaded, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="That CV is not one you uploaded for this job.")
+    remove_resumes(uploaded)
+    return {"message": "CV removed"}
 
 
 @router.get("/jobs/{job_id}/candidates")
@@ -209,6 +200,7 @@ def get_matching_candidates(job_id: str, user: dict = Depends(current_recruiter)
             "parts": m.get("parts"),
             "status": resume.get("application_status", {}).get(job_id, "pending"),
             "status_at": resume.get("status_at", {}).get(job_id),  # when it reached this status; absent on older ones
+            "applied_at": resume.get("applied_at", {}).get(job_id),  # a mis-click and Undo changes status_at, never this
             "note": resume.get("recruiter_notes", {}).get(job_id, ""),
         })
 

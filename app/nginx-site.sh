@@ -19,8 +19,16 @@ APP='
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
     root /usr/share/nginx/html;
+    gzip on;
+    gzip_types application/javascript text/css image/svg+xml;
     location / {
+        expires -1;  # the page names the current script files, so browsers check for a newer one each time
         try_files $uri $uri/ /index.html;
+    }
+    # Every build names these after their content. A missing one is a 404, not the page, so an old tab knows to reload.
+    location /assets/ {
+        expires 1y;
+        try_files $uri =404;
     }
     location = /manifest.webmanifest {
         default_type application/manifest+json;  # missing from nginx mime.types; lets phones install the site
@@ -28,6 +36,13 @@ APP='
     # Per-IP rate limits: slow password guessing and protect the AI quota (429 when exceeded).
     location /api/auth/ {
         limit_req zone=auth burst=30 nodelay;  # a whole campus can share one IP
+        proxy_pass http://backend:8001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+    # Opening the sign-in page asks for this, so it must not use up the sign-in attempts of a shared network.
+    location = /api/auth/config {
+        limit_req zone=api burst=40 nodelay;
         proxy_pass http://backend:8001;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

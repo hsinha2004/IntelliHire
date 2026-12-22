@@ -26,7 +26,7 @@
         "anti-money laundering", "financial products", "treasury",
         "recruitment", "talent acquisition", "hr management", "employee relations",
         "hrms", "labor law", "performance management", "onboarding",
-        "compensation", "hris", "organizational development", "succession planning",
+        "hris", "organizational development", "succession planning",
         "autocad", "structural design", "construction management", "revit", "staad pro",
         "ms project", "civil engineering", "surveying", "site management",
         "mechanical engineering", "solidworks", "catia", "ansys",
@@ -65,15 +65,15 @@
         "nodejs": "nodejs",
         "node.js": "nodejs",
         "node": "nodejs",
+        "express.js": "expressjs",
+        "less.js": "lesscss",
         "py": "python",
-        "ts": "typescript",
         "js": "javascript",
         "sklearn": "scikit-learn",
         "sk-learn": "scikit-learn",
         "tf": "tensorflow",
         "tensorflow2": "tensorflow",
         "postgres": "postgresql",
-        "pg": "postgresql",
         "k8s": "kubernetes",
         "mongo": "mongodb",
         "aws": "aws",
@@ -102,6 +102,7 @@
         "backend": ["python", "sql"],
         "frontend": ["html", "css", "javascript"],
         "react": ["javascript", "html", "css"],
+        "react native": ["react", "javascript"],
         "angular": ["typescript", "html", "css"],
         "vue": ["javascript", "html", "css"],
         "nodejs": ["javascript", "express"],
@@ -124,7 +125,7 @@
         "scikit-learn": ["python", "machine learning"]
     },
     "SEMANTIC_SKILL_GROUPS": [
-        ["mysql", "sql", "postgresql", "sqlite"],
+        ["mysql", "sql", "postgresql", "sqlite", "sql server"],
         ["tensorflow", "keras"],
         ["pytorch", "tensorflow"],
         ["pandas", "data analysis"],
@@ -132,6 +133,13 @@
         ["react", "frontend"],
         ["angular", "frontend"],
         ["vue", "frontend"],
-        ["mongodb", "nosql"]
+        ["mongodb", "nosql"],
+        ["excel", "ms excel"],
+        [".net", "dotnet", "asp.net"],
+        ["git", "github"],
+        ["machine learning", "deep learning", "neural networks"],
+        ["bash", "shell"],
+        ["agile", "scrum"],
+        ["blockchain", "ethereum"]
     ]
 }

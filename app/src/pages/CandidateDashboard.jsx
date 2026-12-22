@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
 import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage } from "../services/api";
-import ApplicationTracker from "../components/ApplicationTracker";
+import ApplicationTracker, { WITHDRAW_DECIDED } from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
@@ -144,7 +144,7 @@ const CandidateDashboard = () => {
       }
     } catch (error) {
       console.error("Error deleting resume:", error);
-      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't delete the resume. Check your connection and try again." });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't delete the resume. Check your connection and try again.") });
     } finally {
       setIsDeleting(null);
     }
@@ -152,6 +152,7 @@ const CandidateDashboard = () => {
 
   const handleFileUpload = async (event) => {
     const file = event.target.files?.[0];
+    event.target.value = ""; // so choosing the same file again after an error counts as a change
     if (!file || !user) return;
 
     if (!file.name.toLowerCase().endsWith(".pdf")) {
@@ -173,9 +174,7 @@ const CandidateDashboard = () => {
       setActiveTab("skills");
     } catch (error) {
       console.error("Upload error:", error);
-      setUploadError(
-        error.response?.data?.detail || "Error uploading resume. Please try again."
-      );
+      setUploadError(errorMessage(error, "Error uploading resume. Please try again."));
     } finally {
       setIsUploading(false);
     }
@@ -191,19 +190,22 @@ const CandidateDashboard = () => {
       setNotice({ type: "success", text: "Applied. It's in your tracker, and its status updates when the recruiter decides." });
     } catch (error) {
       console.error("Error applying to job:", error);
-      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't submit your application. Try again in a moment." });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't submit your application. Try again in a moment.") });
     }
   };
 
-  const handleWithdrawFromJob = async (jobId) => {
+  // The server withdraws it from whichever resume applied.
+  const forgetApplication = (jobId) => setResumesList((list) => list.map((r) => ({ ...r, applied_jobs: (r.applied_jobs || []).filter((id) => id !== jobId) })));
+
+  const handleWithdrawFromJob = async (jobId, status) => {
     if (!analysis?.resume_id) return;
+    if (status !== "pending" && !window.confirm(WITHDRAW_DECIDED)) return;
     try {
       await resumeAPI.withdrawFromJob(analysis.resume_id, jobId);
-      // The server withdraws it from whichever resume applied.
-      setResumesList(resumesList.map(r => ({ ...r, applied_jobs: (r.applied_jobs || []).filter(id => id !== jobId) })));
+      forgetApplication(jobId);
     } catch (error) {
       console.error("Error withdrawing from job:", error);
-      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't withdraw your application. Try again in a moment." });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't withdraw your application. Try again in a moment.") });
     }
   };
 
@@ -224,12 +226,12 @@ const CandidateDashboard = () => {
     try {
       await applicationsAPI.create({
         title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
-        description: job.description || "", url: job.url || null, location: job.location || null, source: job.source || "live",
+        description: (job.description || "").slice(0, 20000), url: job.url || null, location: job.location || null, source: job.source || "live",
       });
       if (job.url) setTracked((t) => ({ ...t, [job.url]: "saved" }));
       setNotice({ type: "success", text: `Saved "${job.title}" to your tracker` });
     } catch (error) {
-      setNotice({ type: "error", text: error.response?.data?.detail || "Couldn't save this job. Try again in a moment." });
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't save this job. Try again in a moment.") });
     }
   };
 
@@ -239,7 +241,7 @@ const CandidateDashboard = () => {
     try {
       const res = await applicationsAPI.create({
         title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
-        description: job.description || "", url: job.url, location: job.location || null, source: job.source || "live",
+        description: (job.description || "").slice(0, 20000), url: job.url, location: job.location || null, source: job.source || "live",
         status: "applied",
       });
       setTracked((t) => ({ ...t, [job.url]: res.data.status }));
@@ -348,7 +350,7 @@ const CandidateDashboard = () => {
                 <p>{job.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>
               )}
               {status ? (
-                status === "pending" && <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id)}><X size={14} aria-hidden="true" />Withdraw application</button>
+                <button type="button" className="bbtn warn" onClick={() => handleWithdrawFromJob(job.job_id, status)}><X size={14} aria-hidden="true" />Withdraw application</button>
               ) : (
                 <button type="button" className="bbtn go" onClick={() => handleApplyToJob(job.job_id)}><Briefcase size={14} aria-hidden="true" />Apply with this resume</button>
               )}
@@ -695,7 +697,7 @@ const CandidateDashboard = () => {
         </>
       )}
 
-      {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} />}
+      {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} onWithdrawn={forgetApplication} />}
 
       <Notice notice={notice} onClose={() => setNotice(null)} />
     </DashShell>

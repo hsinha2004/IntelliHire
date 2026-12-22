@@ -39,6 +39,8 @@ const RecruiterDashboard = () => {
     experience_required: "",
   });
   const [isLoading, setIsLoading] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
+  const openJobId = useRef(null); // the job on screen now, so a slow answer about another one is not shown under it
   // return focus to whatever opened a job dialog once it closes
   const modalOpener = useRef(null);
   const modalOpen = showCreateJob || showEditJob;
@@ -92,21 +94,30 @@ const RecruiterDashboard = () => {
   };
 
   const fetchCandidates = async (jobId) => {
+    if (openJobId.current !== jobId) return; // an upload finished after another job was opened
     setIsLoading(true);
+    setListFailed(false);
     try {
       const response = await jobsAPI.getCandidates(jobId);
+      if (openJobId.current !== jobId) return;
       setCandidates(response.data.candidates);
       setSelected([]);
-      setSelectedJob(jobs.find((j) => j.job_id === jobId));
     } catch (error) {
+      if (openJobId.current !== jobId) return;
+      setListFailed(true);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load candidates for this job. Try again.") });
     } finally {
-      setIsLoading(false);
+      if (openJobId.current === jobId) setIsLoading(false);
     }
   };
 
+  // Changes the list only while that job is still on screen: the same person can be on two jobs' lists.
+  const patchList = (jobId, change) => { if (openJobId.current === jobId) setCandidates(change); };
+
   const openJob = (job) => {
+    openJobId.current = job.job_id;
     setSelectedJob(job);
+    setCandidates([]); setDraft(null); setNoteDraft(null); setOpenRow(null); // nothing of the last job stays
     fetchCandidates(job.job_id);
     setActiveTab("candidates");
   };
@@ -124,13 +135,13 @@ const RecruiterDashboard = () => {
         delay = (await jobsAPI.updateCandidateStatus(selectedJob.job_id, id, changes[id])).data.email_delay;
         done.push(id);
       } catch (error) {
-        if (error.response?.status === 404) setCandidates((list) => list.filter((x) => x.resume_id !== id)); // withdrew since the list loaded
+        if (error.response?.status === 404) patchList(selectedJob.job_id, (list) => list.filter((x) => x.resume_id !== id)); // withdrew since the list loaded
         failure = failure || errorMessage(error, "Couldn't update the candidate's status. Try again in a moment.");
       }
     }
     setChanging(false);
     const now = new Date().toISOString();
-    setCandidates((list) => list.map((x) => (done.includes(x.resume_id) ? { ...x, status: changes[x.resume_id], status_at: now } : x)));
+    patchList(selectedJob.job_id, (list) => list.map((x) => (done.includes(x.resume_id) ? { ...x, status: changes[x.resume_id], status_at: now } : x)));
     setSelected([]);
     if (failure) return setNotice({ type: "error", text: done.length ? `Updated ${done.length} of ${ids.length}. ${failure}` : failure });
     if (!done.length) return;
@@ -156,7 +167,7 @@ const RecruiterDashboard = () => {
     setNoteDraft({ ...noteDraft, saving: true });
     try {
       const { data } = await jobsAPI.saveNote(selectedJob.job_id, c.resume_id, noteDraft.text);
-      setCandidates((list) => list.map((x) => (x.resume_id === c.resume_id ? { ...x, note: data.note } : x)));
+      patchList(selectedJob.job_id, (list) => list.map((x) => (x.resume_id === c.resume_id ? { ...x, note: data.note } : x)));
       setNoteDraft(null);
       setNotice({ type: "success", text: "Note saved." });
     } catch (error) {
@@ -258,6 +269,17 @@ const RecruiterDashboard = () => {
     }
   };
 
+  const removeCv = async (c) => {
+    if (!window.confirm(`Delete ${displayName(c)}'s CV from this job? This can't be undone.`)) return;
+    try {
+      await jobsAPI.removeCandidate(selectedJob.job_id, c.resume_id);
+      patchList(selectedJob.job_id, (list) => list.filter((x) => x.resume_id !== c.resume_id));
+      setNotice({ type: "success", text: "CV deleted." });
+    } catch (error) {
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't delete this CV. Try again.") });
+    }
+  };
+
   const viewCv = async (resumeId) => {
     const tab = window.open("", "_blank");
     try {
@@ -329,7 +351,7 @@ const RecruiterDashboard = () => {
       && (!skillQuery || c.matched_skills.some((s) => s.includes(skillQuery) || skillName(s).toLowerCase().includes(skillQuery)));
   });
   const countAt = (status) => candidates.filter((c) => (c.status || "pending") === status).length;
-  const longWaits = candidates.filter((c) => (c.status || "pending") === "pending" && daysSince(c.status_at) >= WAIT_DAYS).length;
+  const longWaits = candidates.filter((c) => (c.status || "pending") === "pending" && daysSince(c.applied_at || c.status_at) >= WAIT_DAYS).length;
   const picked = shownCandidates.filter((c) => selected.includes(c.resume_id)).map((c) => c.resume_id);
   const pickAll = (status) => changeStatus(Object.fromEntries(picked.map((id) => [id, status])));
 
@@ -520,7 +542,7 @@ const RecruiterDashboard = () => {
                   <tbody>
                     {isLoading && <tr className="empty"><td colSpan={7}><span className="lamp" aria-hidden="true" />Reading and ranking resumes…</td></tr>}
                     {!isLoading && shownCandidates.length === 0 && (
-                      <tr className="empty"><td colSpan={7}>{candidates.length ? "No candidates match these filters." : "No applicants yet. Add resumes, or wait for candidates to apply."}</td></tr>
+                      <tr className="empty"><td colSpan={7}>{listFailed ? "Couldn't load the applicants. Open this job again to retry." : candidates.length ? "No candidates match these filters." : "No applicants yet. Add resumes, or wait for candidates to apply."}</td></tr>
                     )}
                     {!isLoading && shownCandidates.map((c, index) => {
                       const status = c.status || "pending";
@@ -528,7 +550,7 @@ const RecruiterDashboard = () => {
                       const open = openRow === key;
                       const score = Math.round(c.similarity_score);
                       const who = displayName(c);
-                      const waited = status === "pending" ? daysSince(c.status_at) : null;
+                      const waited = status === "pending" ? daysSince(c.applied_at || c.status_at) : null;
                       const noteText = noteDraft?.id === key ? noteDraft.text : c.note || "";
                       const actions = (
                         <>
@@ -563,6 +585,7 @@ const RecruiterDashboard = () => {
                               <p>{c.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>
                               {c.missing_skills.length > 0 && <p>{c.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               <p className="phone-acts">{actions}</p>
+                              {c.user_id === "recruiter_upload" && <p><button type="button" className="bbtn warn" onClick={() => removeCv(c)}><Trash2 size={14} aria-hidden="true" /><span className="lbl">Delete this CV</span></button></p>}
                               <form className="compose" onSubmit={(e) => saveNote(e, c)}>
                                 <label htmlFor={`note-${key}`}>Private note</label>
                                 <textarea id={`note-${key}`} rows={2} maxLength={2000} disabled={noteDraft?.id === key && noteDraft.saving}

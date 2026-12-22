@@ -146,6 +146,7 @@ export const jobsAPI = {
   },
   
   messageCandidate: (jobId, resumeId, message) => api.post(`/jobs/${jobId}/candidates/${resumeId}/message`, { message }),
+  removeCandidate: (jobId, resumeId) => api.delete(`/jobs/${jobId}/candidates/${resumeId}`), // CVs the recruiter uploaded
   updateCandidateStatus: (jobId, resumeId, status) => 
     api.put(`/jobs/${jobId}/candidates/${resumeId}/status`, { status }),
   saveNote: (jobId, resumeId, note) => api.put(`/jobs/${jobId}/candidates/${resumeId}/note`, { note }),

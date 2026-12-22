@@ -15,7 +15,7 @@ from core import (ai_feedback_cache, current_user, ai_json, daily_caps, jobs_col
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, users_collection,
                   with_learned)
 from nlp import nlp_pipeline, read_resume_pdf
-from routes.applications import BulletRewrite, score_against, track_portal_application
+from routes.applications import BulletRewrite, score_against, stored_score, track_portal_application
 from routes.digest import notify_applicant
 
 router = APIRouter()
@@ -200,10 +200,15 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
         for r in resumes
     ]
 
+def recruiter_record(resume: dict, job_id: str) -> dict:
+    """What the recruiter decided and wrote about an application, by field."""
+    return {f: resume[f][job_id] for f in ("application_status", "recruiter_notes", "emailed_status") if job_id in resume.get(f, {})}
+
+
 @router.post("/resumes/{resume_id}/apply/{job_id}")
 def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user: dict = Depends(current_user)):
     """Apply to a job using a resume"""
-    own_resume(resume_id, user)
+    resume = own_resume(resume_id, user)
     job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": {"$in": approved_recruiter_ids()}},
                                    {"title": 1, "company": 1, "description": 1, "location": 1})
     if not job:
@@ -211,27 +216,35 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
     # One application per candidate, whichever resume it was sent with.
     if resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="You already applied to this job")
-    # A re-application, even with a newer resume, keeps the recruiter's earlier decision; a first one starts as pending.
-    earlier = resumes_collection.find_one({"user_id": user["id"], f"application_status.{job_id}": {"$exists": True}},
-                                          {"application_status": 1})
-    status = earlier["application_status"][job_id] if earlier else "pending"
+    # A re-application, with whichever resume, keeps the recruiter's earlier decision and note; a first one starts as pending.
+    earlier = user.get("withdrawn", {}).get(job_id)
+    if not earlier:  # withdrawn before those were kept on the account
+        old = resumes_collection.find_one({"user_id": user["id"], f"application_status.{job_id}": {"$exists": True}},
+                                          sort=[(f"status_at.{job_id}", -1)])
+        earlier = recruiter_record(old, job_id) if old else {}
+    status, now = earlier.get("application_status", "pending"), datetime.utcnow()
     # Conditional, so a double-click that passed the check above twice applies (and emails) only once.
     if not resumes_collection.update_one({"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
                                          {"$push": {"applied_jobs": job_id},
-                                          "$set": {f"application_status.{job_id}": status,
-                                                   f"status_at.{job_id}": datetime.utcnow()}}).matched_count:
+                                          "$set": {f"{field}.{job_id}": value for field, value in
+                                                   {**earlier, "application_status": status, "status_at": now, "applied_at": now}.items()}}
+                                         ).matched_count:
         raise HTTPException(status_code=409, detail="You already applied to this job")
-    track_portal_application(user, job)
-    background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
-                        f"Your application for {job['title']} at {job['company']} was sent. The recruiter sees your resume "
-                        "and match score, and we'll email you when they shortlist, accept or reject it.")
+    track_portal_application(user, job, resume)
+    if not earlier:  # only the first time: applying and withdrawing in a loop could use up the site's daily emails
+        background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
+                            f"Your application for {job['title']} at {job['company']} was sent. The recruiter sees your resume "
+                            "and match score, and we'll email you when they shortlist, accept or reject it.")
     return {"message": "Successfully applied to job", "applied": True, "status": status}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")
 def withdraw_from_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Withdraw application from a job"""
     own_resume(resume_id, user)
-    resumes_collection.update_many({"user_id": user["id"]}, {"$pull": {"applied_jobs": job_id}})  # whichever resume applied
+    sent = resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"live_job_cache": 0})  # whichever resume applied
+    if sent:  # kept on the account, because the resume itself may be deleted next
+        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {f"withdrawn.{job_id}": recruiter_record(sent, job_id)}})
+    resumes_collection.update_many({"user_id": user["id"]}, {"$pull": {"applied_jobs": job_id}})
     return {"message": "Successfully withdrawn from job", "applied": False}
 
 @router.delete("/resumes/{resume_id}")
@@ -307,13 +320,18 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
 def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
     """Get job recommendations for a resume"""
     resume = with_learned(own_resume(resume_id, user), user)  # same score as the tracker and Live jobs show
+    # a job already applied to shows the score its recruiter sees
+    sent = {jid: r for r in resumes_collection.find({"user_id": user["id"], "applied_jobs.0": {"$exists": True}}, {"live_job_cache": 0})
+            for jid in r["applied_jobs"]}
 
     # shortcut: scores every job on each call; add a prefilter on required_skills when jobs reach the thousands.
     jobs = list(jobs_collection.find({"recruiter_id": {"$in": approved_recruiter_ids()}}))
     recommendations = []
 
     for job in jobs:
-        m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
+        applied = sent.get(str(job["_id"]))
+        m = stored_score(applied, job) if applied else \
+            score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
         recommendations.append({
             "job_id": str(job["_id"]),
             "title": job.get("title"),

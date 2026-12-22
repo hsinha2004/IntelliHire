@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare, CalendarPlus } from "lucide-react";
-import { applicationsAPI, errorMessage as detail } from "../services/api";
+import { applicationsAPI, resumeAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
 import { asUtc } from "../lib/dates";
+
+export const WITHDRAW_DECIDED = "Withdraw this application? The recruiter's decision stays on record if you apply again.";
 
 const STATUS_TONE = { interview: "amber", offer: "green", rejected: "red" };
 // For jobs applied to on IntelliHire: what the recruiter has decided, read live from the portal.
@@ -168,7 +170,7 @@ function InterviewSection({ app, setApp, dirty, onNotice }) {
   );
 }
 
-function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
+function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice }) {
   const [app, setApp] = useState(null);
   const [draft, setDraft] = useState({ notes: "", description: "", interview: "" });
   const modalRef = useRef(null);
@@ -233,6 +235,20 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
     }
   };
 
+  const withdraw = async () => {
+    if (app.decision !== "pending" && !window.confirm(WITHDRAW_DECIDED)) return;
+    try {
+      await resumeAPI.withdrawFromJob(app.match.resume_id, app.job_id);
+      const left = { id, status: "saved", decision: "withdrawn" };
+      setApp((a) => ({ ...a, ...left }));
+      onChanged(left);
+      onWithdrawn(app.job_id);
+      onNotice({ type: "success", text: "Application withdrawn." });
+    } catch (err) {
+      onNotice({ type: "error", text: detail(err, "Couldn't withdraw your application. Try again in a moment.") });
+    }
+  };
+
   const versions = [...(app?.tailored || [])].reverse();
   const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || "")
     || draft.interview !== toLocalInput(app.interview_at));
@@ -269,6 +285,9 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
                 </label>
               )}
               {app.url && <a className="btn btn-secondary btn-sm" href={app.url} target="_blank" rel="noreferrer">Job posting <ExternalLink size={14} /></a>}
+              {app.job_id && app.match && !["withdrawn", "closed"].includes(app.decision) && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={withdraw}><X size={14} /> Withdraw application</button>
+              )}
               <button type="button" className="btn btn-ghost btn-sm" onClick={remove}><Trash2 size={14} /> Remove</button>
             </div>
 
@@ -363,7 +382,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onNotice }) {
   );
 }
 
-export default function ApplicationTracker({ onNotice }) {
+export default function ApplicationTracker({ onNotice, onWithdrawn }) {
   const [apps, setApps] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -535,6 +554,7 @@ export default function ApplicationTracker({ onNotice }) {
 
       {openId && (
         <DetailModal
+          onWithdrawn={onWithdrawn}
           id={openId}
           onClose={() => setOpenId(null)}
           onChanged={replace}

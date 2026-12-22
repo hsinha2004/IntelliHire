@@ -1,4 +1,5 @@
 import asyncio
+import html
 import os
 import re
 from datetime import datetime
@@ -14,12 +15,13 @@ from routes.applications import score_against
 
 router = APIRouter()
 
-def clean_html(raw_html: str) -> str:
-    """Removes HTML tags from description strings"""
-    if not raw_html: return ""
-    cleanr = re.compile('<.*?>')
-    cleantext = re.sub(cleanr, ' ', raw_html)
-    return ' '.join(cleantext.split())
+TAG = re.compile(r"</?[a-zA-Z!][^>]*>")  # not "<5 years"
+
+def clean_html(text: str) -> str:
+    """Plain text from a job board's HTML: no tags, and "&amp;" back to "&"."""
+    for _ in range(2):  # some boards escape twice: "Zone &amp;#038; Co"
+        text = html.unescape(TAG.sub(" ", text))
+    return " ".join(TAG.sub(" ", text).split())
 
 SENIOR_TITLE = re.compile(r"\b(senior|sr|principal|lead|manager|director|head|architect|staff|vp|president|experienced|chief)\b")
 # "5-8 Years Exp", "7+ years": a range or minimum of 3+ years. Not the end of a range, so "0-3 years" stays.
@@ -34,7 +36,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
              "au": ("Australia", "australia", "AUD"), "ca": ("Canada", "canada", "CAD")}
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
-CACHE_VERSION = 5  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 6  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency) -> str:
     """"EUR 50000 - 60000" in the board's own currency: boards list euros and rupees too, not only dollars."""
@@ -84,9 +86,9 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
                 return []
             jobs = []
             for item in resp.json().get(key, []):
-                job = {k: str(v or "").strip() for k, v in to_job(item).items()}
+                job = {k: str(v or "").strip() if k == "url" else clean_html(str(v or "")) for k, v in to_job(item).items()}
                 if is_fresher_role(job["title"]):
-                    jobs.append({**job, "description": clean_html(job["description"]), "source": source})
+                    jobs.append({**job, "source": source})
             return jobs
         except Exception as e:  # one broken board must not stop the others
             note_failure(source, e)

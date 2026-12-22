@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, Form, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Header, HTTPException
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -98,19 +98,23 @@ def confirm_sign_up(body: ConfirmSignUp):
         raise HTTPException(status_code=400, detail="This sign-up link is invalid or has expired. Sign up again.")
     try:
         result = users_collection.insert_one({"email": pending["email"], "name": pending["name"], "role": pending["role"],
-                                              "password_hash": hash_password(body.password), "created_at": datetime.utcnow()})
+                                              "password_hash": hash_password(body.password), "email_verified": True,
+                                              "created_at": datetime.utcnow()})
     except DuplicateKeyError:  # signed up with Google after the link was sent
         raise HTTPException(status_code=400, detail="This email already has an account. Sign in instead.")
     new_user = parse_mongo_id(users_collection.find_one({"_id": result.inserted_id}))
     return {"access_token": make_token(new_user["id"]), "user": new_user}
 
 
+NO_ACCOUNT_HASH = hash_password(secrets.token_hex(16))  # checked when there is no account, so the answer takes as long either way
+
 @router.post("/auth/login", response_model=AuthResponse)
 def login_user(username: str = Form(...), password: str = Form(...)):
     """OAuth2-style form login: username=<email>&password=<password>"""
     user = users_collection.find_one({"email": clean_email(username)})
     # An account without a password (made before passwords existed) can only get one through "Forgot password".
-    if not user or not user.get("password_hash") or not verify_password(password, user["password_hash"]):
+    stored = (user or {}).get("password_hash")
+    if not verify_password(password, stored or NO_ACCOUNT_HASH) or not stored:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
@@ -132,11 +136,11 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 @router.post("/auth/forgot-password", dependencies=[Depends(mail_cap)])
-def forgot_password(body: ForgotPasswordRequest):
-    """Emails a one-hour reset link. Answers the same whether or not the email is registered."""
+def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks):
+    """Emails a one-hour reset link. Answers the same, and as fast, whether or not the email is registered."""
     if not email_configured():
         raise HTTPException(status_code=503, detail="Password reset by email is not set up on this server yet")
-    user =users_collection.find_one({"email": clean_email(body.email)})
+    user = users_collection.find_one({"email": clean_email(body.email)})
     # At most one reset email per account every RESET_RESEND, so nobody can flood an inbox or burn the mail quota.
     if user and user.get("reset_expires", datetime.min) <= datetime.utcnow() + RESET_TTL - RESET_RESEND:
         token = secrets.token_urlsafe(32)
@@ -144,16 +148,18 @@ def forgot_password(body: ForgotPasswordRequest):
             "reset_token_hash": _token_hash(token),  # only the hash is stored, so a DB leak cannot reset passwords
             "reset_expires": datetime.utcnow() + RESET_TTL,
         }})
-        try:
-            send_email(user["email"], "Reset your IntelliHire password",
-                       f"Hi {user.get('name', '')},\n\nSomeone asked to reset your password. The link works for one hour.\n\n"
-                       f"Reset password: {APP_URL}/reset-password?token={token}\n\nIf you did not ask for this, ignore this email.")
-        except Exception as e:
-            print(f"Reset email failed: {e}")
-            # Clear the resend wait too, so "try again" really sends a new email.
-            users_collection.update_one({"_id": user["_id"]}, {"$unset": {"reset_token_hash": "", "reset_expires": ""}})
-            raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
+        background.add_task(send_reset_email, user, token)
     return {"message": "If that email is registered, a reset link is on its way."}
+
+def send_reset_email(user: dict, token: str):
+    try:
+        send_email(user["email"], "Reset your IntelliHire password",
+                   f"Hi {user.get('name', '')},\n\nSomeone asked to reset your password. The link works for one hour.\n\n"
+                   f"Reset password: {APP_URL}/reset-password?token={token}\n\nIf you did not ask for this, ignore this email.")
+    except Exception as e:  # send_email counted the failure
+        print(f"Reset email failed: {e}")
+        # Clear the resend wait, so asking again really sends a new email.
+        users_collection.update_one({"_id": user["_id"]}, {"$unset": {"reset_token_hash": "", "reset_expires": ""}})
 
 @router.post("/auth/reset-password", response_model=AuthResponse)
 def reset_password(body: ResetPasswordRequest):
@@ -161,7 +167,7 @@ def reset_password(body: ResetPasswordRequest):
     if not user:
         raise HTTPException(status_code=400, detail="This reset link is invalid or has expired")
     users_collection.update_one({"_id": user["_id"]}, {
-        "$set": {"password_hash": hash_password(body.password), "password_changed_at": int(time.time())},
+        "$set": {"password_hash": hash_password(body.password), "password_changed_at": int(time.time()), "email_verified": True},
         "$unset": {"reset_token_hash": "", "reset_expires": ""},
     })
     user = parse_mongo_id(user)
@@ -172,7 +178,7 @@ def reset_password(body: ResetPasswordRequest):
 
 class GoogleLogin(BaseModel):
     credential: str = Field(min_length=20, max_length=4096)
-    role: Literal["candidate", "recruiter"] = "candidate"  # only used when the email has no account yet
+    role: Optional[Literal["candidate", "recruiter"]] = None  # only used when the email has no account yet; Login sends none
 
 @router.get("/auth/config")
 def auth_config():
@@ -200,13 +206,16 @@ def google_login(body: GoogleLogin):
     # Google has verified the address, so an existing account with it is theirs.
     user = users_collection.find_one({"email": email})
     if not user:
+        if not body.role:  # a role cannot be changed later, so it is never guessed
+            raise HTTPException(status_code=404, detail="There is no IntelliHire account for this Google email yet. "
+                                                        "Choose \"Create one\" below, then continue with Google there.")
         try:
             users_collection.insert_one({"email": email, "name": (info.get("name") or email.split("@")[0])[:100],
                                          "role": body.role, "created_at": datetime.utcnow()})
         except DuplicateKeyError:  # signed up twice at the same moment
             pass
     update = {"$set": {"google_sub": info["sub"]}}
-    if user and user.get("password_hash") and not user.get("google_sub"):
+    if user and user.get("password_hash") and not user.get("google_sub") and not user.get("email_verified"):
         # Accounts made before sign-up emailed a link never proved they own the email, so someone else may know its
         # password: on first Google link the password and every session made with it stop working.
         update = {"$set": {"google_sub": info["sub"], "password_changed_at": int(time.time())}, "$unset": {"password_hash": ""}}

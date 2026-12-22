@@ -206,6 +206,18 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     assert job_id not in core.resumes_collection.find_one({"_id": core.oid(resume_id)})["applied_jobs"]
     assert api.post(f"/api/resumes/{newer}/apply/{job_id}", headers=cand).json()["status"] == "rejected"
 
+    # The newest decision and its note come back with an older resume too, even once the one that was sent is deleted.
+    api.put(f"/api/jobs/{job_id}/candidates/{newer}/status", headers=rec, json={"status": "shortlisted"})
+    api.put(f"/api/jobs/{job_id}/candidates/{newer}/note", headers=rec, json={"note": "Call back in May"})
+    api.post(f"/api/resumes/{newer}/withdraw/{job_id}", headers=cand)
+    pdf_path = core.resumes_collection.find_one({"_id": core.oid(newer)})["file_path"]
+    assert api.delete(f"/api/resumes/{newer}", headers=cand).status_code == 200  # nothing active on it any more
+    assert not os.path.exists(pdf_path) and api.get(f"/api/resumes/{newer}", headers=cand).status_code == 404
+    assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).json()["status"] == "shortlisted"
+    back = api.get(f"/api/jobs/{job_id}/candidates", headers=rec).json()["candidates"]
+    assert [(c["resume_id"], c["status"], c["note"]) for c in back] == [(resume_id, "shortlisted", "Call back in May")]
+    assert "Call back" not in api.get("/api/users/me", headers=cand).text + api.get("/api/applications", headers=cand).text
+
     # Recruiter uploads are capped like candidate uploads, so one account cannot fill the disk.
     from routes import jobs
     monkeypatch.setattr(jobs, "MAX_UPLOADS_PER_JOB", 0)
@@ -222,6 +234,24 @@ def test_recruiters_only_see_their_own_jobs():
     api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
     doc = fitz.open()
     doc.new_page()
+
+    counted = lambda: [j["candidates_count"] for j in api.get("/api/jobs/", headers=rec_a).json()]
+    assert counted() == [1]
+    api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec_a, json={"status": "rejected"})
+    assert counted() == [0]  # rejected people are not waiting
+    api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec_a, json={"status": "pending"})
+
+    # One uploaded CV can be deleted; an applicant's cannot, and nobody else's recruiter may.
+    cv = fitz.open()
+    cv.new_page().insert_text((50, 72), "Python developer uploaded by the recruiter, with SQL.")
+    added = api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec_a,
+                     files={"files": ("cv.pdf", cv.tobytes(), "application/pdf")}).json()["inserted_ids"][0]
+    path = core.resumes_collection.find_one({"_id": core.oid(added)})["file_path"]
+    assert counted() == [2]
+    assert api.delete(f"/api/jobs/{job_id}/candidates/{added}", headers=rec_b).status_code == 404
+    assert api.delete(f"/api/jobs/{job_id}/candidates/{resume_id}", headers=rec_a).status_code == 404
+    assert api.delete(f"/api/jobs/{job_id}/candidates/{added}", headers=rec_a).status_code == 200
+    assert counted() == [1] and not os.path.exists(path)
 
     assert api.get("/api/jobs/", headers=cand).status_code == 403
     assert api.get(f"/api/jobs/{job_id}/candidates", headers=rec_b).status_code == 404
@@ -244,13 +274,26 @@ def test_recruiter_and_candidate_see_the_same_score():
     assert seen_by_recruiter["missing_skills"] == tracked["match"]["missing_skills"]
     assert seen_by_recruiter["name"] == "Test"  # the applicant's account name, not just a resume id
 
-    # The Overview board counts skills marked as learned, as the tracker does.
-    board = lambda: next(j for j in api.get(f"/api/resumes/{resume_id}/recommendations", headers=cand).json()["recommendations"]
-                         if j["job_id"] == job["job_id"])
-    before = board()["similarity_score"]
+    # A better resume, a learned skill and an edited job: the candidate still sees what the recruiter sees.
+    open_job = api.post("/api/jobs/", headers=rec, json={"title": "Web Developer", "company": "A", "description": "JavaScript, CSS and Docker."}).json()
+    board = lambda job_id, rid: next(j for j in api.get(f"/api/resumes/{rid}/recommendations", headers=cand).json()["recommendations"]
+                                     if j["job_id"] == job_id)["similarity_score"]
+    row = lambda: next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id") == job["job_id"])
+    theirs = lambda: api.get(f"/api/jobs/{job['job_id']}/candidates", headers=rec).json()["candidates"][0]["similarity_score"]
+    before = board(open_job["job_id"], resume_id)
+    newer = upload_resume(cand, "React developer. JavaScript, CSS, Docker and TypeScript user interfaces.")
+    assert api.post("/api/applications/rescore", headers=cand).json()["changes"] == []  # the sent resume did not change
     api.put("/api/learning-plan/learned", headers=cand, json={"skill": "css", "learned": True})
-    tracked = next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id") == job["job_id"])
-    assert board()["similarity_score"] == tracked["match"]["score"] > before
+    assert row()["match"]["score"] == theirs() == board(job["job_id"], newer) == seen_by_recruiter["similarity_score"]
+    assert board(open_job["job_id"], resume_id) > before  # a job not applied to counts the learned skill
+    api.put(f"/api/jobs/{job['job_id']}", headers=rec, json={"description": "Java and Oracle services for a bank."})
+    now = row()
+    assert now["match"]["score"] == theirs() != seen_by_recruiter["similarity_score"]
+    assert now["description"].startswith("Java and Oracle") and len(now["score_history"]) == 2
+    # Withdrawn, it is just a tracked job again, scored with the latest resume
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job['job_id']}", headers=cand)
+    row()
+    assert [c["title"] for c in api.post("/api/applications/rescore", headers=cand).json()["changes"]] == ["React Developer"]
 
 
 def test_unapproved_recruiters_cannot_reach_candidates():
@@ -400,7 +443,8 @@ def test_password_reset_signs_out_old_sessions(monkeypatch):
         raise OSError("smtp down")
     monkeypatch.setattr(auth, "send_email", down)
     core.users_collection.update_one({"email": "d@test.dev"}, {"$unset": {"reset_expires": ""}})
-    assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 502
+    # the same answer as for an unknown address: a different one would tell who has an account
+    assert api.post("/api/auth/forgot-password", json={"email": "d@test.dev"}).status_code == 200
     monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append(body))
     api.post("/api/auth/forgot-password", json={"email": "d@test.dev"})
     assert len(sent) == 2  # a failed send does not start the 5-minute wait
@@ -594,12 +638,22 @@ def test_google_sign_in(monkeypatch):
 
     good = {"aud": "app-id", "iss": "https://accounts.google.com", "email_verified": "true", "sub": "g1"}
     claims.update(good, email="New.Person@test.dev", name="New Person")
-    r = api.post("/api/auth/google", json={"credential": "x" * 30})
+    r = api.post("/api/auth/google", json={"credential": "x" * 30})  # the Login page sends no role
+    assert r.status_code == 404 and not core.users_collection.find_one({"email": "new.person@test.dev"})
+    r = api.post("/api/auth/google", json={"credential": "x" * 30, "role": "candidate"})
     assert r.status_code == 200 and r.json()["user"]["role"] == "candidate"
     me = api.get("/api/users/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
     assert me == {"name": "New Person", "email": "new.person@test.dev", "role": "candidate", "has_password": False, "google_linked": True}
 
-    squatter = register("pw.user@test.dev")  # made by someone else? sign-up never checks the email is theirs
+    mine = register("own.pw@test.dev")  # proved the email is theirs through the link
+    claims.update(email="own.pw@test.dev", sub="g3")
+    assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 200
+    assert api.get("/api/users/me", headers=mine).json()["has_password"] is True  # password and sessions stay
+    assert api.post("/api/auth/login", data={"username": "own.pw@test.dev", "password": "secret123"}).status_code == 200
+
+    squatter = register("pw.user@test.dev")
+    # an account from before sign-up sent a link: someone else may have made it
+    core.users_collection.update_one({"email": "pw.user@test.dev"}, {"$unset": {"email_verified": ""}})
     time.sleep(1.1)  # tokens carry whole seconds
     claims.update(email="pw.user@test.dev", sub="g2")
     r = api.post("/api/auth/google", json={"credential": "x" * 30, "role": "recruiter"})
@@ -708,6 +762,13 @@ def test_uploads_are_capped_per_network_and_wait_for_ocr_in_a_short_queue(monkey
     scanned = fitz.open()
     scanned.new_page()  # no text layer, so it needs OCR
     files = set(os.listdir(core.UPLOAD_DIR))
+    locked = type("Locked", (), {"tobytes": lambda self: cv.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="a", owner_pw="b")})()
+    count = lambda: core.resumes_collection.count_documents({})
+    before = count()
+    for unreadable in (locked, type("Junk", (), {"tobytes": lambda self: b"not a pdf"})()):
+        r = up(unreadable, "198.51.100.9")
+        assert r.status_code == 422 and "password" in r.json()["detail"]  # not a resume with no skills
+    assert set(os.listdir(core.UPLOAD_DIR)) == files and count() == before
     monkeypatch.setattr(nlp, "_ocr_queue", __import__("threading").BoundedSemaphore(1))
     nlp._ocr_queue.acquire()  # another scanned CV is already waiting
     r = up(scanned, "198.51.100.9")
@@ -741,6 +802,10 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
     assert len(sent) == 1 and sent[0][0] == "mail.c@test.dev" and sent[0][1].startswith("Application sent")
     assert "\n" not in sent[0][1]  # a line break in a job title cannot add email headers
+    for _ in range(3):  # a loop of these must not use up the site's daily emails
+        api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+        assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 200
+    assert len(sent) == 1
     assert status(resume_id, "shortlisted") == 200 and "shortlisted" in sent[-1][1] and len(sent) == 2
     assert status(resume_id, "shortlisted") == 200 and len(sent) == 2  # no change, no email
     assert status(resume_id, "pending") == 200 and len(sent) == 2
@@ -818,8 +883,8 @@ def test_recruiter_keeps_scores_notes_and_wait_times(monkeypatch):
 
     # Scored once and kept, so opening the job again does not run the matcher for every applicant
     calls = []
-    real = jobs.score_against
-    monkeypatch.setattr(jobs, "score_against", lambda *a: calls.append(1) or real(*a))
+    real = applications.score_against
+    monkeypatch.setattr(applications, "score_against", lambda *a: calls.append(1) or real(*a))
     assert api.get(url, headers=rec).json()["candidates"][0]["similarity_score"] == first["similarity_score"]
     assert calls == []
     api.put(f"/api/jobs/{jid}", headers=rec, json={"description": "Build React user interfaces with JavaScript and CSS."})
@@ -839,12 +904,14 @@ def test_recruiter_keeps_scores_notes_and_wait_times(monkeypatch):
     before = api.get(url, headers=rec).json()["candidates"][0]["status_at"]
     api.put(f"{url}/{resume_id}/status", headers=rec, json={"status": "shortlisted"})
     assert api.get(url, headers=rec).json()["candidates"][0]["status_at"] > before
+    api.put(f"{url}/{resume_id}/status", headers=rec, json={"status": "pending"})  # a mis-click, undone
+    assert api.get(url, headers=rec).json()["candidates"][0]["applied_at"] == first["applied_at"] <= before  # still waiting since then
 
     # Deleting the job takes its notes, stored scores and times off the candidate's resume
     api.put(note, headers=rec, json={"note": "keep"})
     api.delete(f"/api/jobs/{jid}", headers=rec)
     doc = core.resumes_collection.find_one({"_id": core.oid(resume_id)})
-    assert all(jid not in doc.get(f, {}) for f in ("recruiter_notes", "job_scores", "status_at", "application_status"))
+    assert all(jid not in doc.get(f, {}) for f in ("recruiter_notes", "job_scores", "status_at", "applied_at", "application_status"))
 
 
 def test_github_repos_add_skill_evidence(monkeypatch):

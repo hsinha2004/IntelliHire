@@ -21,7 +21,7 @@ const privacy = (
       <li><b>GitHub, if you link it:</b> your GitHub username and, from your own public repositories, how many use each language or topic. Unlink it on the Skills page to delete this.</li>
       <li><b>Your activity:</b> jobs you track and their stages and interview dates, applications you send to posted jobs, skills you mark as learned, your email choices, how many AI requests you and your network (IP address) made today, and how many messages a recruiter sent today. These counters are deleted after 2 days.</li>
       <li><b>Recruiters:</b> the job postings you create, your decisions on applicants, when you made them, and private notes you write on applicants. Notes are deleted with the job.</li>
-      <li><b>CVs added by recruiters:</b> a recruiter can add CVs of people who applied to them elsewhere, after confirming those people agreed. We keep these CVs, their text and skills until the recruiter removes the job. If your CV was added this way and you want it removed, write to the Grievance Officer below.</li>
+      <li><b>CVs added by recruiters:</b> a recruiter can add CVs of people who applied to them elsewhere, after confirming those people agreed. We keep these CVs, their text and skills until the recruiter deletes the CV or the job. If your CV was added this way and you want it removed, write to the Grievance Officer below.</li>
       <li><b>Server logs:</b> IP address, time and page requested, kept for security and debugging.</li>
     </ul>
 
@@ -98,7 +98,7 @@ const terms = (
       <li>No discriminatory, misleading, obscene or unlawful content, and nothing that breaks Rule 3(1)(b) of the IT (Intermediary Guidelines) Rules, 2021.</li>
       <li>Use candidate data only to consider them for the job they applied to.</li>
       <li>Message candidates only about their application: no spam, no advertising, and never ask for payment or passwords.</li>
-      <li>Add someone's CV only if they agreed to share it with you, and remove the job when you no longer need their CVs.</li>
+      <li>Add someone's CV only if they agreed to share it with you, and delete each CV when you no longer need it, or when that person asks.</li>
       <li>Recruiter accounts need approval before they can post jobs or add CVs.</li>
     </ul>
 

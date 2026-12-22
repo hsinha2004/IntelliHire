@@ -1,8 +1,8 @@
-"""Re-checks one skill on stored resumes, jobs and tracker scores after its matching rule changed in nlp.py
+"""Re-checks skills on stored resumes, jobs and tracker scores after its matching rule changed in nlp.py
 (UNAMBIGUOUS_FORMS, EMPLOYERS), since stored data keeps the skills found under the old rule.
-Server:  docker exec intellihire-backend-1 python -m scripts.recheck_skill less < /dev/null
+Server:  docker exec intellihire-backend-1 python -m scripts.recheck_skill less spring "machine learning" < /dev/null
 (`docker compose exec -T` from the Instance Connect terminal stopped without running it.)
-Also bump SCORE_VERSION (routes/jobs.py) and CACHE_VERSION (routes/live_jobs.py) in the same change."""
+Also bump SCORE_VERSION (routes/applications.py) and CACHE_VERSION (routes/live_jobs.py) in the same change."""
 import sys
 
 from bson import ObjectId
@@ -40,4 +40,5 @@ def recheck(skill: str) -> dict:
 
 
 if __name__ == "__main__":
-    print(recheck(sys.argv[1]))
+    for name in sys.argv[1:]:
+        print(name, recheck(name))

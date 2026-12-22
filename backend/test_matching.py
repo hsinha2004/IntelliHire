@@ -43,9 +43,84 @@ def test_everyday_words_are_not_skills():
     assert "less" in nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Styled pages with Sass and Less CSS."))
 
 
+def test_everyday_words_need_a_tool_beside_them():
+    found = lambda text: set(nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text)))
+    everyday = found("PG Diploma, Sem 5, Spring 2024. Please express your interest: compensation and our recruitment process.")
+    assert not {"postgresql", "sem", "spring", "express", "compensation", "recruitment"} & everyday
+    assert {"spring", "java"} <= found("Core Java, Spring, SQL") and "spring" in found("Spring Boot services")
+    assert "express" in found("Built APIs with Express.js") and "express" in found("MongoDB, Express, React, Node.js")
+    assert "sem" in found("SEO/SEM campaigns") and "recruitment" in found("End-to-end recruitment for IT roles")
+    assert "less" in found("Styled with Less.js")
+
+
+def test_related_skills_count_but_different_ones_do_not():
+    match = nlp_pipeline.calculate_semantic_skill_match
+    for wanted, has in (("github", "git"), ("ms excel", "excel"), ("asp.net", ".net"), ("deep learning", "machine learning")):
+        r = match({wanted}, {has})
+        assert r["matched_skills"] == [wanted] and r["skill_match_ratio"] == 1.0  # 0.85 of a skill, over the 80% rule
+    for wanted, has in (("mechanical engineering", "civil engineering"), ("sap sd", "sap fi"), ("automation testing", "manual testing"),
+                        ("b2b", "b2c")):
+        assert match({wanted}, {has}) == {"skill_match_ratio": 0.0, "matched_skills": [], "missing_skills": [wanted]}
+    assert match({"react native"}, {"react"}) == {"skill_match_ratio": 0.625, "matched_skills": [], "missing_skills": ["react native"]}
+
+
+def test_job_level_comes_from_the_title():
+    level = lambda cv, title, text: nlp_pipeline.match_resume_to_job(cv, text, ["python"], ["python"], title)["parts"]["level"]
+    fresher, senior = "Asha Rao\nIntern at Acme", "Asha Rao\nSenior developer at Acme"
+    report = "Build APIs. You report to the engineering manager and learn from senior engineers."
+    assert level(fresher, "Junior Developer", report) == 5 and level(senior, "Junior Developer", report) == 0
+    assert level(senior, "Python Developer", report) == 0  # the manager is someone else
+    assert level(senior, "Python Developer", "We want a senior engineer.") == 5
+    assert level(fresher, "Python Developer", "Freshers can apply.") == 5
+
+
+def test_text_nobody_can_see_is_not_read(tmp_path):
+    import pymupdf as fitz
+    cv = "Ravi Kumar, shop assistant with 2 years in retail. Handled the till and stocked the shelves."
+    ad, box = "Kubernetes Terraform Jenkins", fitz.Rect(50, 500, 540, 600)
+    white, dark = (1, 1, 1), (0.1, 0.1, 0.3)
+
+    def read(draw, rotation=0):
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_textbox(fitz.Rect(50, 50, 540, 200), cv)
+        draw(page)
+        page.set_rotation(rotation)
+        doc.save(tmp_path / "cv.pdf")
+        text = nlp_pipeline.extract_text_from_pdf(str(tmp_path / "cv.pdf"))
+        assert "shop assistant" in text
+        return "Terraform" in text
+    assert not read(lambda p: p.insert_textbox(box, ad, color=white))
+    assert not read(lambda p: p.insert_textbox(box, ad, color=white), rotation=90)
+    assert not read(lambda p: p.insert_textbox(box, ad, fontsize=1))
+    assert not read(lambda p: p.insert_textbox(fitz.Rect(50, 50, 540, 200), ad, color=white))  # behind visible text
+    assert not read(lambda p: p.insert_text((50, 2000), ad))  # off the page
+    assert read(lambda p: (p.draw_rect(box, color=dark, fill=dark), p.insert_textbox(box, ad, color=white)))  # a dark side panel
+    assert read(lambda p: p.insert_textbox(box, ad, fontsize=8, color=(0.7, 0.7, 0.7)))  # pale, but readable
+
+
+def test_a_pdf_that_never_ends_gives_no_text(monkeypatch, tmp_path):
+    import nlp
+    import pymupdf as fitz
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 72), "x")
+    doc.update_stream(page.get_contents()[0], b"BT /helv 9 Tf 50 700 Td (Python Docker SQL) Tj ET\n" * 400_000, compress=True)
+    doc.save(tmp_path / "bomb.pdf", deflate=True)
+    assert os.path.getsize(tmp_path / "bomb.pdf") < 100_000  # tiny on disk, 20 MB of drawing inside
+    monkeypatch.setattr(nlp, "MAX_PDF_SECONDS", 1)
+    assert nlp_pipeline.extract_text_from_pdf(str(tmp_path / "bomb.pdf")) == ""
+
+
+def test_job_board_html_becomes_plain_text():
+    from routes.live_jobs import clean_html
+    assert clean_html("<p>R&amp;D &lt;5 years</p><br/>Zone &amp;#038; Co") == "R&D <5 years Zone & Co"
+    assert clean_html("&lt;b&gt;Python&lt;/b&gt; jobs") == "Python jobs" and clean_html("") == ""
+
+
 def test_huge_scanned_page_is_rendered_small(monkeypatch, tmp_path):
     import pymupdf as fitz
-    from nlp import MAX_OCR_SIDE_PX
+    from pdf_text import MAX_OCR_SIDE_PX
     doc = fitz.open()
     for _ in range(4):
         doc.new_page(width=14400, height=14400)  # blank, so OCR runs; at 2x this would be a 2.5 GB image

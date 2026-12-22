@@ -1,10 +1,11 @@
 name: Uptime
 
 # Fails (and GitHub emails you) when the live site or its API stops answering.
+# A backup, not the main check: GitHub runs schedules late or not at all (29 of about 330 runs in one week, 17 h apart at worst).
 # Note: GitHub pauses scheduled workflows after 60 days without commits; re-enable them in the Actions tab.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "13,43 * * * *"  # away from the full and half hour, when GitHub drops most
   workflow_dispatch:
 
 jobs:

@@ -1,30 +1,28 @@
 """Resume parsing, skill extraction and resume-to-job matching."""
+import base64
 import io
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import uuid
 from functools import lru_cache
 from typing import Any, Dict, List, Tuple
 
 import easyocr
-import pymupdf as fitz  # PyMuPDF: pure-Python PDF renderer, no system binary needed
 import numpy as np
-import pdfplumber
 from fastapi import HTTPException
 from PIL import Image
 from sentence_transformers import SentenceTransformer, util
 
-from core import UPLOAD_DIR, db
+from core import UPLOAD_DIR
 
-# Resumes are 1-2 pages; reading more lets one long scanned PDF tie up the server.
-MAX_PDF_PAGES = 5
-# OCR is the expensive path: measured on one A4 page, 1684 px took 1.6 GB and 11 s, 1200 px 0.9 GB and 7 s
-# with the same words read. The server has 908 MB of RAM, so OCR stays small, short and one at a time.
-MAX_OCR_PAGES = 2
-MAX_OCR_SIDE_PX = 1200
-_ocr_lock = threading.Lock()
+PDF_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_text.py")
+MAX_PDF_SECONDS = 20  # an ordinary CV takes about one, a file built to be slow never ends
+_pdf_slots = threading.BoundedSemaphore(2)  # each may use pdf_text.MEMORY_LIMIT_BYTES
+_ocr_lock = threading.Lock()  # one page needs about as much memory as the server has
 # Each scanned CV waiting for OCR holds one of the API's 40 threads, and every request needs one: past this many
 # waiting, uploads are turned away, so a burst of scanned PDFs cannot stall the whole site.
 MAX_OCR_QUEUE = 3
@@ -33,11 +31,6 @@ _ocr_queue = threading.BoundedSemaphore(MAX_OCR_QUEUE)
 
 class OcrBusy(Exception):
     """Too many scanned CVs are already waiting for OCR."""
-
-# Configurable threshold for BERT semantic skill matching.
-# Skills with cosine similarity >= this value are considered semantically equivalent.
-# Lower is more lenient; 0.65 balances precision/recall.
-SEMANTIC_SIMILARITY_THRESHOLD = 0.65
 
 # ============== SKILL DATABASE ==============
 
@@ -52,16 +45,9 @@ ALIAS_MAP = config.get("ALIAS_MAP", {})
 DOMAIN_SKILLS = config.get("DOMAIN_SKILLS", {})
 SKILL_DEPENDENCIES = config.get("SKILL_DEPENDENCIES", {})
 SEMANTIC_SKILL_GROUPS = [set(g) for g in config.get("SEMANTIC_SKILL_GROUPS", [])]
-
-# Try to load dynamic skills from MongoDB (Open Skills)
-try:
-    if "open_skills" in db.list_collection_names():
-        open_docs = list(db["open_skills"].find({}, {"name": 1}))
-        if open_docs:
-            ALL_SKILLS |= {doc["name"].lower() for doc in open_docs if "name" in doc}  # add to the JSON list, never replace it
-            print(f"Loaded {len(ALL_SKILLS)} skills from Open Skills MongoDB collection.")
-except Exception as e:
-    print(f"Warning: Could not load Open Skills from MongoDB. Using JSON fallback. {e}")
+# longest first, so "node.js" is read before "js"
+ALIASES = [(re.compile(r'(?<![a-zA-Z0-9])' + re.escape(alias) + r'(?![a-zA-Z0-9])', re.IGNORECASE), target)
+           for alias, target in sorted(ALIAS_MAP.items(), key=lambda x: len(x[0]), reverse=True)]
 
 # ============== NLP PIPELINE ==============
 
@@ -69,7 +55,19 @@ except Exception as e:
 # Hackathon") count only when written unambiguously. After changing these, run scripts/recheck_skill.py on the server.
 UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
                      "r": ["r programming", "r language", "rstudio", "r studio"],
-                     "less": ["less css", "lesscss", "less.js"],  # 1 in 11 job posts said "less" as a word, never the tool
+                     "less": ["less css", "lesscss"],  # 1 in 11 job posts said "less" as a word, never the tool
+                     # "Spring 2024", "please express your interest", "Sem 5": counted only by full name or beside a related tool
+                     "spring": ["spring boot", "springboot", "java spring", "spring java", "spring hibernate", "hibernate spring"]
+                               + [f"spring {p}" for p in ("framework", "mvc", "cloud", "security", "data jpa", "batch", "webflux")],
+                     "express": ["expressjs", "nodejs express", "express nodejs", "react express", "express react",
+                                 "mongodb express", "express mongodb", "express framework"],
+                     "sem": ["search engine marketing", "seo sem", "sem seo", "seo and sem", "sem and seo", "sem campaigns",
+                             "sem ppc", "ppc sem"],
+                     # "our recruitment process" is in ads for any job
+                     "recruitment": [f"{p} recruitment" for p in ("end to end", "full cycle", "technical", "it", "bulk", "campus",
+                                                                  "volume", "talent")]
+                                    + [f"recruitment {p}" for p in ("lifecycle", "life cycle", "and selection", "strategy",
+                                                                    "management", "specialist", "executive", "coordinator")],
                      "adobe": [f"adobe {p}" for p in ("photoshop", "illustrator", "indesign", "xd", "premiere", "after effects",
                                                       "lightroom", "audition", "animate", "acrobat", "creative suite",
                                                       "creative cloud", "analytics", "experience manager", "aem", "firefly")]}
@@ -80,55 +78,39 @@ EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technol
 
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 
-def skill_pattern(skill: str) -> str:
+@lru_cache(maxsize=None)  # numpy cuts Python's own pattern cache to 50, so every search compiled all 270 again
+def skill_pattern(skill: str) -> re.Pattern:
     """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched.
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
     forms = UNAMBIGUOUS_FORMS.get(skill, [skill])
     body = "|".join(r'[\s/-]+'.join(map(re.escape, re.split(r'[\s/-]+', f))) for f in forms)
     if skill in EMPLOYERS:
-        return EMPLOYER_NOT_BEFORE + r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])' + EMPLOYER_NOT_AFTER
-    return r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])'
+        return re.compile(EMPLOYER_NOT_BEFORE + r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])' + EMPLOYER_NOT_AFTER)
+    return re.compile(r'(?<![a-z0-9])(?:' + body + r')(?![a-z0-9])')
+
+LEVELS = {  # in a job title or a resume; the first that is found counts
+    "senior": re.compile(r"\b(senior|sr|lead|principal|manager|director|head)\b"),
+    "mid": re.compile(r"\b(mid|intermediate)\b"),
+    "junior": re.compile(r"\b(junior|jr|entry|fresher|intern|associate)\b"),
+}
+# A job description also mentions other people ("report to the engineering manager"), so there the word must sit on the role.
+ROLE = r"[\s-]+(level|role|position|developer|engineer|analyst|designer|consultant|tester|scientist|accountant|associate)"
+DESCRIPTION_LEVELS = {
+    "senior": re.compile(rf"\b(senior|sr|principal){ROLE}\b"),  # not "senior engineers": those are colleagues
+    "mid": re.compile(r"\b(mid|intermediate)[\s-]+level"),
+    "junior": re.compile(rf"\b(freshers?|internship|(junior|jr|entry|graduate|trainee){ROLE})\b"),
+}
+
+
+def level_of(text: str, levels: dict):
+    return next((level for level, pattern in levels.items() if pattern.search(text.lower())), None)
 
 class NLPPipeline:
     def __init__(self):
         # Load a pre-trained BERT model optimized for semantic text similarity
         self.model = SentenceTransformer('all-MiniLM-L6-v2')
-        # Pre-compute embeddings for every known skill at startup (run once)
-        self.skill_embeddings = {}
-        self._precompute_skill_embeddings()
         # OCR reader is lazy-loaded on first use to avoid startup overhead
         self._ocr_reader = None
-
-    # ------------------------------------------------------------------
-    # Startup: pre-compute & cache embeddings for ALL known skills
-    # ------------------------------------------------------------------
-    def _precompute_skill_embeddings(self):
-        """Encode every skill in ALL_SKILLS once at startup and store the
-        tensor so we never re-encode the fixed dictionary on every request."""
-        skills = list(ALL_SKILLS)
-        embeddings = self.model.encode(skills, convert_to_tensor=True)
-        for skill, embedding in zip(skills, embeddings):
-            self.skill_embeddings[skill] = embedding
-        print(f"Pre-computed embeddings for {len(skills)} skills.")
-
-    # ------------------------------------------------------------------
-    # Per-skill embedding with LRU cache (for candidate / ad-hoc skills)
-    # ------------------------------------------------------------------
-    @staticmethod
-    @lru_cache(maxsize=512)
-    def _get_skill_embedding_cached(skill: str):
-        """Cache individual skill embeddings to avoid recomputation.
-        Uses the global nlp_pipeline instance (set after __init__)."""
-        # We reach for the global instance here because lru_cache cannot
-        # cache bound methods (self makes every call unique).
-        return nlp_pipeline.model.encode(skill, convert_to_tensor=True)
-
-    def get_skill_embedding(self, skill: str):
-        """Return embedding for *skill*. Uses pre-computed dict first,
-        falls back to the LRU-cached encoder for unknown skills."""
-        if skill in self.skill_embeddings:
-            return self.skill_embeddings[skill]
-        return NLPPipeline._get_skill_embedding_cached(skill)
 
     @staticmethod
     @lru_cache(maxsize=1024)
@@ -138,20 +120,12 @@ class NLPPipeline:
         chunks = [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
         return nlp_pipeline.model.encode(chunks, convert_to_tensor=True).mean(dim=0)
 
-    # ------------------------------------------------------------------
-    # Semantic skill match ratio (replaces exact-only matching)
-    # ------------------------------------------------------------------
-    def calculate_semantic_skill_match(
-        self,
-        required_skills: set,
-        candidate_skills: set,
-        threshold: float = SEMANTIC_SIMILARITY_THRESHOLD
-    ) -> Dict[str, Any]:
+    def calculate_semantic_skill_match(self, required_skills: set, candidate_skills: set) -> Dict[str, Any]:
         """For each required skill, check:
-        1. Exact match in candidate_skills         → score = 1.0
-        2. Semantic match via BERT cosine sim       → score = similarity
-        3. Related-skill bonus via SKILL_DEPENDENCIES → score = 0.5
-        4. No match                                 → score = 0.0
+        1. Exact match in candidate_skills               → score = 1.0
+        2. Same kind of skill via SEMANTIC_SKILL_GROUPS  → score = 0.85
+        3. Related-skill bonus via SKILL_DEPENDENCIES    → score = 0.5
+        4. No match                                      → score = 0.0
 
         Returns {"skill_match_ratio": float, "matched_skills": list, "missing_skills": list}.
         """
@@ -166,29 +140,9 @@ class NLPPipeline:
                 matched_skills.append(req_skill)
                 continue
 
-            # --- BERT semantic fallback ---
-            req_emb = self.get_skill_embedding(req_skill)
-            best_sim = max((util.cos_sim(self.get_skill_embedding(c), req_emb).item() for c in candidate_skills), default=0.0)
-
-            if best_sim >= threshold:
-                total_score += best_sim  # partial credit
-                matched_skills.append(req_skill)
-                continue
-
             # --- Semantic skill group fallback (0.85 partial credit) ---
-            # Catches pairs like PostgreSQL↔SQL, Pandas↔Data Analysis where
-            # BERT single-word cosine is unreliable but domain equivalence is known.
-            group_match = None
-            for group in SEMANTIC_SKILL_GROUPS:
-                if req_skill in group:
-                    for cand_skill in candidate_skills:
-                        if cand_skill in group and cand_skill != req_skill:
-                            group_match = cand_skill
-                            break
-                if group_match:
-                    break
-
-            if group_match:
+            # A reviewed list, not the language model: it also took civil for mechanical engineering and SAP FI for SAP SD.
+            if any(req_skill in group and group & candidate_skills for group in SEMANTIC_SKILL_GROUPS):
                 total_score += 0.85
                 matched_skills.append(req_skill)
                 continue
@@ -219,11 +173,9 @@ class NLPPipeline:
 
     def normalize_aliases(self, text: str) -> str:
         """Apply ALIAS_MAP substitutions using case-insensitive regex word boundaries"""
-        normalized = text
-        for alias, target in sorted(ALIAS_MAP.items(), key=lambda x: len(x[0]), reverse=True):
-            pattern = r'(?<![a-zA-Z0-9])' + re.escape(alias) + r'(?![a-zA-Z0-9])'
-            normalized = re.sub(pattern, target, normalized, flags=re.IGNORECASE)
-        return normalized
+        for pattern, target in ALIASES:
+            text = pattern.sub(target, text)
+        return text
 
     def _get_ocr_reader(self):
         """Lazy-load EasyOCR reader once on first use (avoids ~3 s startup cost)."""
@@ -232,52 +184,36 @@ class NLPPipeline:
             self._ocr_reader = easyocr.Reader(['en'], gpu=False, verbose=False)
         return self._ocr_reader
 
-    def extract_text_from_pdf(self, file_path: str) -> str:
-        """Extract text from PDF.
-
-        Strategy:
-          1. Try pdfplumber for fast text-layer extraction (works for digital PDFs).
-          2. If that yields < 50 chars (scanned image PDF), fall back to EasyOCR
-             which rasterises each page and runs a neural OCR model.
-        """
-        text = ""
+    def read_pdf(self, file_path: str) -> dict:
+        """pdf_text.py's answer in a process of its own; nothing when the file cannot be read within its limits."""
         try:
-            with pdfplumber.open(file_path) as pdf:
-                for page in pdf.pages[:MAX_PDF_PAGES]:
-                    page_text = page.extract_text()
-                    if page_text:
-                        text += page_text + "\n"
+            with _pdf_slots:
+                done = subprocess.run([sys.executable, PDF_READER, file_path], capture_output=True, timeout=MAX_PDF_SECONDS, check=True)
+            return json.loads(done.stdout)
+        except (subprocess.SubprocessError, ValueError) as e:
+            print(f"Unreadable PDF {file_path!r}: {e} {(getattr(e, 'stderr', None) or b'')[-300:]}")
+            return {"text": "", "scans": []}
+
+    def extract_text_from_pdf(self, file_path: str) -> str:
+        """The PDF's visible text; a scan (no text of its own) is read with OCR."""
+        pdf = self.read_pdf(file_path)
+        if not pdf["scans"]:
+            return pdf["text"]
+        if not _ocr_queue.acquire(blocking=False):
+            raise OcrBusy()
+        try:
+            print(f"  [OCR] No text layer in {file_path!r} — running EasyOCR")
+            reader = self._get_ocr_reader()
+            with _ocr_lock:  # two OCR runs at once would need twice the memory the server has
+                text = "\n".join(" ".join(reader.readtext(np.array(Image.open(io.BytesIO(base64.b64decode(png)))), detail=0, paragraph=True))
+                                 for png in pdf["scans"])
+            print(f"  [OCR] Extracted {len(text)} chars via EasyOCR")
+            return text
         except Exception as e:
-            print(f"pdfplumber error: {e}")
-
-        # OCR fallback for scanned / image-only PDFs
-        if len(text.strip()) < 50:
-            if not _ocr_queue.acquire(blocking=False):
-                raise OcrBusy()  # before the try below, which would turn it into an empty resume
-            try:
-                print(f"  [OCR] No text layer in {file_path!r} — running EasyOCR")
-                reader = self._get_ocr_reader()
-                # Use PyMuPDF (fitz) to render each page to a PIL Image
-                doc = fitz.open(file_path)
-                ocr_parts = []
-                with _ocr_lock:  # two OCR runs at once would need twice the memory the server has
-                    for page in doc.pages(0, min(MAX_OCR_PAGES, doc.page_count)):
-                        # capped size: the uploader sets the page size, and OCR memory grows with pixels
-                        zoom = min(2, MAX_OCR_SIDE_PX / max(page.rect.width, page.rect.height, 1))
-                        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-                        img = Image.open(io.BytesIO(pix.tobytes("png")))
-                        img_np = np.array(img)
-                        results = reader.readtext(img_np, detail=0, paragraph=True)
-                        ocr_parts.append(" ".join(results))
-                doc.close()
-                text = "\n".join(ocr_parts)
-                print(f"  [OCR] Extracted {len(text)} chars via EasyOCR")
-            except Exception as e:
-                print(f"  [OCR] Failed for {file_path!r}: {e}")
-            finally:
-                _ocr_queue.release()
-
-        return text
+            print(f"  [OCR] Failed for {file_path!r}: {e}")
+            return pdf["text"]
+        finally:
+            _ocr_queue.release()
 
     def preprocess_text(self, text: str) -> str:
         """Clean and preprocess text"""
@@ -327,7 +263,7 @@ class NLPPipeline:
         found_skills = set()
 
         for skill in ALL_SKILLS:
-            if re.search(skill_pattern(skill), text_lower):
+            if skill_pattern(skill).search(text_lower):
                 found_skills.add(skill)
 
         return list(found_skills)
@@ -346,7 +282,7 @@ class NLPPipeline:
                 if not section_text:
                     continue
 
-                count = len(re.findall(skill_pattern(skill), section_text.lower()))
+                count = len(skill_pattern(skill).findall(section_text.lower()))
                 
                 if count > 0:
                     # Give points based on which section it's in (with diminishing returns for spamming)
@@ -378,10 +314,10 @@ class NLPPipeline:
     def match_resume_to_job(self, resume_text: str, job_description: str,
                             resume_skills: List[str], job_skills: List[str],
                             job_title: str = "") -> Dict[str, Any]:
-        """Match resume to job description using BERT semantic skill matching.
+        """Match resume to job description by skills and by meaning.
 
         Scoring breakdown:
-          - 60 %  Semantic skill match ratio (exact → BERT → dependency fallback)
+          - 60 %  Skill match ratio (exact → same group → dependency fallback)
           - 40 %  Full-text semantic similarity (BERT cosine of resume vs JD)
           - +8 %  Job title keyword found in resume header / summary
           - +5 %  Seniority level alignment (junior / mid / senior)
@@ -415,23 +351,9 @@ class NLPPipeline:
                 combined_score += title_match_bonus
 
         # 4. Seniority Alignment Bonus (+0.05)
-        seniority_levels = {
-            "junior": ["junior", "jr", "entry", "fresher", "intern", "associate"],
-            "mid": ["mid", "intermediate"],
-            "senior": ["senior", "sr", "lead", "principal", "manager", "director", "head"]
-        }
-        resume_seniority = None
-        job_seniority = None
-        full_resume_lower = resume_text.lower()
-        full_job_lower = (job_title + " " + job_description).lower()
-        for level, keywords in seniority_levels.items():
-            pattern = r'\b(' + '|'.join(keywords) + r')\b'
-            if re.search(pattern, full_resume_lower):
-                resume_seniority = level
-            if re.search(pattern, full_job_lower):
-                job_seniority = level
+        job_seniority = level_of(job_title, LEVELS) or level_of(job_description, DESCRIPTION_LEVELS)
         seniority_bonus = 0.0
-        if resume_seniority and job_seniority and resume_seniority == job_seniority:
+        if job_seniority and level_of(resume_text, LEVELS) == job_seniority:
             seniority_bonus = 0.05
             combined_score += seniority_bonus
 
@@ -496,4 +418,8 @@ def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
     except OcrBusy:
         os.remove(file_path)
         raise HTTPException(status_code=503, detail="We're reading other scanned CVs right now. Try again in a minute.")
+    if not text.strip():
+        os.remove(file_path)
+        raise HTTPException(status_code=422, detail="We couldn't read any text in this PDF. If it has a password, save a copy "
+                                                    "without one; if it's a photo, try a clearer scan.")
     return file_path, text, nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text))

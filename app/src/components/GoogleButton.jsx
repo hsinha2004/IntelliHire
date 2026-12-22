@@ -11,8 +11,9 @@ const loadGsi = () => (gsi ||= new Promise((resolve, reject) => {
   document.head.appendChild(s);
 }));
 
-/** "Continue with Google", hidden until the server has a Google client ID. role is used only for a brand-new account. */
-export default function GoogleButton({ role = "candidate", onError }) {
+/** "Continue with Google", hidden until the server has a Google client ID. role is for a brand-new account;
+    without one (the Login page) the server says to sign up first. */
+export default function GoogleButton({ role, onError }) {
   const box = useRef(null);
   const roleRef = useRef(role);
   roleRef.current = role;
