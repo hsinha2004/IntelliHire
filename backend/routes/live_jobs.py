@@ -86,7 +86,8 @@ async def fetch_live_jobs(skills: List[str], location: str = "in") -> List[dict]
                 return []
             jobs = []
             for item in resp.json().get(key, []):
-                job = {k: str(v or "").strip() if k == "url" else clean_html(str(v or "")) for k, v in to_job(item).items()}
+                texts = {k: str(v or "").encode(errors="ignore").decode() for k, v in to_job(item).items()}  # half an emoji cannot be saved
+                job = {k: v.strip() if k == "url" else clean_html(v) for k, v in texts.items()}
                 if is_fresher_role(job["title"]):
                     jobs.append({**job, "source": source})
             return jobs

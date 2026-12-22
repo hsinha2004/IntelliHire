@@ -1,8 +1,10 @@
 """API tests against a real MongoDB, using the throwaway `intellihire_test` database.
 Local: `docker run -d -p 27017:27017 mongo:7`, then `python -m pytest` from backend/. Skipped when no MongoDB answers."""
 import asyncio
+import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:27017/?serverSelectionTimeoutMS=1500")
@@ -225,6 +227,42 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
     doc.new_page()
     pdf = ("cv.pdf", doc.tobytes(), "application/pdf")
     assert api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec, files={"files": pdf}).status_code == 400
+
+
+def test_resumes_sent_at_the_same_moment_make_one_application(monkeypatch):
+    emails = []
+    monkeypatch.setattr(resumes, "notify_applicant", lambda *a, **k: emails.append(a))
+    me, boss = register("twice@test.dev"), register("twice-boss@test.dev", "recruiter")
+    job = api.post("/api/jobs/", headers=boss, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()["job_id"]
+    uid = str(core.users_collection.find_one({"email": "twice@test.dev"})["_id"])
+    cvs = core.resumes_collection.insert_many([{"user_id": uid, "skills": ["python"], "applied_jobs": []} for _ in range(6)]).inserted_ids
+    with ThreadPoolExecutor(6) as pool:
+        codes = list(pool.map(lambda cv: api.post(f"/api/resumes/{cv}/apply/{job}", headers=me).status_code, cvs))
+    assert sorted(codes) == [200] + [409] * 5
+    assert core.resumes_collection.count_documents({"applied_jobs": job}) == 1 and len(emails) == 1
+    # withdrawing frees the job for any resume again
+    assert api.post(f"/api/resumes/{cvs[0]}/withdraw/{job}", headers=me).status_code == 200
+    assert api.post(f"/api/resumes/{cvs[5]}/apply/{job}", headers=me).status_code == 200
+
+
+def test_broken_text_and_impossible_dates_are_refused_without_a_crash():
+    me = register("broken@test.dev")
+    app_id = api.post("/api/applications", headers=me, json={"title": "Dev", "company": "Acme"}).json()["id"]
+    half = '"x\\ud83d"'  # half an emoji, as JavaScript sends it after cutting a text
+    for method, path, body in [
+        ("POST", "/api/applications", '{"title": %s, "company": "Acme"}' % half),
+        ("PATCH", f"/api/applications/{app_id}", '{"notes": %s}' % half),
+        ("POST", "/api/auth/register", '{"email": "half@test.dev", "name": %s}' % half),
+        ("POST", "/api/auth/forgot-password", '{"email": %s}' % half),
+    ]:
+        r = api.request(method, path, headers={**me, "Content-Type": "application/json"}, content=body)
+        assert r.status_code == 422 and r.json()["detail"][0]["msg"], path
+        assert "input" not in r.json()["detail"][0]  # what was typed, such as a password, is not sent back
+    path = f"/api/applications/{app_id}"
+    for when in ("9999-12-31T23:59:00-05:00", "0001-01-01T00:00:00+05:30", "0202-01-01T10:00:00Z"):
+        r = api.patch(path, headers=me, json={"interview_at": when})
+        assert r.status_code == 422 and "year" in r.json()["detail"], when
+    assert api.patch(path, headers=me, json={"interview_at": "2027-01-05T10:00:00+05:30"}).json()["interview_at"].startswith("2027-01-05T04:30")
 
 
 def test_recruiters_only_see_their_own_jobs():
@@ -576,10 +614,12 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     answer = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
     monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply(answer))
     assert core.ai_json("hi", Out).ok is True
-    monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply({"candidates": [{"finishReason": "SAFETY"}]}))  # blocked: no content
-    with pytest.raises(HTTPException) as e:
-        core.ai_json("hi", Out)
-    assert e.value.status_code == 502
+    half_emoji = {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "why": "\\ud83d"}'}]}}]}
+    for unusable in ({"candidates": [{"finishReason": "SAFETY"}]}, half_emoji):  # blocked: no content; text that cannot be saved
+        monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply(unusable))
+        with pytest.raises(HTTPException) as e:
+            core.ai_json("hi", Out)
+        assert e.value.status_code == 502
     assert core.failures_collection.find_one({"source": "gemini"})["count"] >= 1  # counted for the owner's weekly summary
 
     # 503 "overloaded" is retried up to 3 times; a fourth 503 gives up. The answer format is sent as a schema.
@@ -603,10 +643,10 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
         queries.append(params["q"])
         jobs = [{"title": "Python Developer", "companyName": "A", "applicationLink": "javascript:alert(1)"},
                 {"title": "Senior Python Developer", "companyName": "B", "applicationLink": "https://b.dev/1"},
-                {"title": "Junior Developer", "companyName": None, "applicationLink": "https://c.dev/1",
+                {"title": "Junior Developer", "companyName": None, "applicationLink": "https://c.dev/1", "description": "Build it \ud83d",
                  "locationRestrictions": ["India", "Nepal", "Sri Lanka", "Bhutan"],
                  "minSalary": 50000, "maxSalary": 60000, "currency": "EUR"}]
-        return httpx.Response(200, json={"jobs": jobs})
+        return httpx.Response(200, content=json.dumps({"jobs": jobs}))
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
     monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
 
@@ -619,6 +659,7 @@ def test_live_jobs_search_each_skill_and_drop_senior_roles_and_unsafe_links(monk
     assert sorted(queries) == ["aws", "docker", "python"]  # one search per skill: boards want every word of a query
     assert [(j["title"], j["url"], j["location"]) for j in jobs] == [
         ("Python Developer", "", "Worldwide"), ("Junior Developer", "https://c.dev/1", "India, Nepal, Sri Lanka +1 more")]
+    assert jobs[1]["description"] == "Build it"  # half an emoji is dropped: it could not be saved
     assert jobs[1]["salary"] == "EUR 50000 - 60000"  # the board's currency, not a "$" in front of euros
 
     me = register("live@test.dev")

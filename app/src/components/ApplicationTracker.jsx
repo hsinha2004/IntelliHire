@@ -314,7 +314,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
               <div className="trk-row" style={{ alignItems: "flex-end", marginBottom: "1rem" }}>
                 <label className="trk-field" style={{ margin: 0 }}>
                   <span className="form-label">Interview date and time</span>
-                  <input type="datetime-local" className="form-input" value={draft.interview}
+                  <input type="datetime-local" className="form-input" min="2000-01-01T00:00" max="2100-12-31T23:59" value={draft.interview}
                     onChange={(e) => setDraft({ ...draft, interview: e.target.value })} />
                 </label>
                 {app.interview_at && (

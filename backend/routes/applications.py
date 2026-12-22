@@ -257,6 +257,8 @@ def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depend
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     if "interview_at" in body.model_fields_set and body.interview_at is None:
         changes["interview_at"] = None
+    if body.interview_at and not 2000 <= body.interview_at.year <= 2100:  # a typo; the database cannot hold the most extreme ones
+        raise HTTPException(status_code=422, detail="Check the interview date: the year must be between 2000 and 2100")
     # Once the recruiter deletes the job nobody else can move it, so the stage is the candidate's again.
     if app.get("job_id") and app.get("decision") != "closed" and changes.get("status", app["status"]) != app["status"]:
         raise HTTPException(status_code=403, detail="The recruiter sets the status of jobs you applied to on IntelliHire")

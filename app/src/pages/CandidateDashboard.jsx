@@ -10,6 +10,14 @@ import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { GROUP_ORDER, skillGroup, skillName } from "../lib/skills";
 import { asUtc } from "../lib/dates";
 
+// A cut through an emoji would leave half of it, which the API refuses.
+const cut = (text, max) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+// A job from the boards, within the tracker's length limits.
+const trackerJob = (job) => ({
+  title: cut(job.title, 200), company: cut(job.company || "Unknown", 200), description: cut(job.description || "", 20000),
+  url: job.url || null, location: job.location || null, source: job.source || "live",
+});
+
 const CandidateDashboard = () => {
   const [user, setUser] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -224,10 +232,7 @@ const CandidateDashboard = () => {
 
   const saveToTracker = async (job) => {
     try {
-      await applicationsAPI.create({
-        title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
-        description: (job.description || "").slice(0, 20000), url: job.url || null, location: job.location || null, source: job.source || "live",
-      });
+      await applicationsAPI.create(trackerJob(job));
       if (job.url) setTracked((t) => ({ ...t, [job.url]: "saved" }));
       setNotice({ type: "success", text: `Saved "${job.title}" to your tracker` });
     } catch (error) {
@@ -239,11 +244,7 @@ const CandidateDashboard = () => {
   const applyLive = async (job) => {
     if (tracked[job.url] && tracked[job.url] !== "saved") return;
     try {
-      const res = await applicationsAPI.create({
-        title: job.title.slice(0, 200), company: (job.company || "Unknown").slice(0, 200),
-        description: (job.description || "").slice(0, 20000), url: job.url, location: job.location || null, source: job.source || "live",
-        status: "applied",
-      });
+      const res = await applicationsAPI.create({ ...trackerJob(job), status: "applied" });
       setTracked((t) => ({ ...t, [job.url]: res.data.status }));
       setNotice({ type: "success", text: `Marked "${job.title}" as applied in your tracker` });
     } catch (error) {

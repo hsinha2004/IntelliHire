@@ -10,6 +10,7 @@ from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
+from pymongo.errors import DuplicateKeyError
 
 from core import (ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, note_failure, oid, own_resume,
                   read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, users_collection,
@@ -223,12 +224,16 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
                                           sort=[(f"status_at.{job_id}", -1)])
         earlier = recruiter_record(old, job_id) if old else {}
     status, now = earlier.get("application_status", "pending"), datetime.utcnow()
-    # Conditional, so a double-click that passed the check above twice applies (and emails) only once.
-    if not resumes_collection.update_one({"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
-                                         {"$push": {"applied_jobs": job_id},
-                                          "$set": {f"{field}.{job_id}": value for field, value in
-                                                   {**earlier, "application_status": status, "status_at": now, "applied_at": now}.items()}}
-                                         ).matched_count:
+    # Requests that passed the check above together: $ne stops the same resume, the unique index any other one.
+    try:
+        applied = resumes_collection.update_one(
+            {"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
+            {"$push": {"applied_jobs": job_id},
+             "$set": {f"{field}.{job_id}": value for field, value in
+                      {**earlier, "application_status": status, "status_at": now, "applied_at": now}.items()}}).matched_count
+    except DuplicateKeyError:
+        applied = 0
+    if not applied:
         raise HTTPException(status_code=409, detail="You already applied to this job")
     track_portal_application(user, job, resume)
     if not earlier:  # only the first time: applying and withdrawing in a loop could use up the site's daily emails

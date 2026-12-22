@@ -57,6 +57,12 @@ def create_indexes():
         signups_collection.create_index("expires", expireAfterSeconds=0)
     except Exception as e:
         print(f"Warning: could not set sign-up indexes: {e}")
+    # One application per candidate and job, also when two resumes are sent at the same moment.
+    try:
+        resumes_collection.create_index([("user_id", 1), ("applied_jobs", 1)], unique=True,
+                                        partialFilterExpression={"applied_jobs": {"$type": "string"}})
+    except Exception as e:
+        print(f"Warning: could not make applications unique: {e}")
     # One tracker entry per portal job and per job link, so a double-click on Apply cannot add two.
     for field in ("job_id", "url"):
         try:
@@ -266,7 +272,7 @@ def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> Model
             time.sleep(2 * 2 ** attempt)  # the free tier answers 503 "overloaded" for seconds at a time: wait 2, 4, 8 s
         r.raise_for_status()
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return model(**json.loads(text.strip()))
+        return model.model_validate_json(text.strip())  # also refuses half an emoji, which could not be saved
     except (json.JSONDecodeError, ValidationError, TypeError, KeyError, IndexError) as e:  # KeyError: answer blocked or empty
         note_failure("gemini", f"malformed answer: {e}")
         raise HTTPException(status_code=502, detail="The AI returned an unusable answer, please try again")
