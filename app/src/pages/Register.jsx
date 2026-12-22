@@ -110,6 +110,7 @@ const Register = () => {
                   <input
                     type="text"
                     id="name"
+                    autoComplete="name"
                     name="name"
                     value={formData.name}
                     onChange={handleChange}
@@ -129,6 +130,7 @@ const Register = () => {
                   <input
                     type="email"
                     id="email"
+                    autoComplete="email"
                     name="email"
                     value={formData.email}
                     onChange={handleChange}

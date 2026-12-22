@@ -141,7 +141,7 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
           </div>
         </div>
       </header>
-      <main className="cc-main" role="tabpanel" aria-labelledby={`tab-${active}`}>
+      <div className="cc-main" role="tabpanel" aria-labelledby={`tab-${active}`}>
         {/* each tab slides in; the previous one fades out first */}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={active} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
@@ -149,7 +149,7 @@ export function DashShell({ tabs, active, onChange, userName, children }) {
             {children}
           </motion.div>
         </AnimatePresence>
-      </main>
+      </div>
     </div>
   );
 }

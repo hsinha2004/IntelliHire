@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import core  # noqa: E402
 import main  # noqa: E402
+import nlp  # noqa: E402
 import httpx  # noqa: E402
 
 from routes import applications, auth, digest, jobs, learning, live_jobs, resumes  # noqa: E402
@@ -35,7 +36,10 @@ JOB = ("We are hiring a backend engineer to build Python APIs with Docker and Po
 
 
 @pytest.fixture(autouse=True, scope="module")
-def clean_db():
+def clean_db(tmp_path_factory):
+    uploads = tmp_path_factory.mktemp("server") / "uploads"  # not among the real CVs in backend/uploads
+    uploads.mkdir()
+    core.UPLOAD_DIR = nlp.UPLOAD_DIR = uploads.as_posix()
     core.client.drop_database("intellihire_test")
     core.create_indexes()  # the drop removed the ones made at import
     yield
@@ -589,7 +593,7 @@ def test_weekly_digest(monkeypatch):
     confirm = link_form(sent.pop()[1], "confirm")
     assert "<form" in api.get("/api/email/confirm", params=confirm).text  # a scanner opening the link changes nothing
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
-    assert api.post("/api/email/confirm", data=confirm).status_code == 200
+    assert api.post("/api/email/confirm", params=confirm).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
 
     assert api.post("/api/internal/weekly-digest").status_code == 404  # outsiders cannot trigger emails
@@ -607,11 +611,12 @@ def test_weekly_digest(monkeypatch):
 
     stop = link_form(sent[0][1], "unsubscribe")
     tampered = {**stop, "sig": stop["sig"][:-1] + ("1" if stop["sig"][-1] == "0" else "0")}
-    assert api.post("/api/email/unsubscribe", data=tampered).status_code == 400
-    assert api.post("/api/email/unsubscribe", data={**stop, "sig": "é"}).status_code == 400
+    assert api.post("/api/email/unsubscribe", params=tampered).status_code == 400
+    assert api.post("/api/email/unsubscribe", params={**stop, "sig": "é"}).status_code == 400
     assert api.get("/api/email/unsubscribe", params=stop).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
-    assert api.post("/api/email/unsubscribe", data=stop).status_code == 200
+    # exactly what Gmail's own Unsubscribe button sends
+    assert api.post("/api/email/unsubscribe", params=stop, data={"List-Unsubscribe": "One-Click"}).status_code == 200
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
 
 
@@ -906,7 +911,7 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     u, sig = link.split("u=")[1].split("&sig=")
     assert api.get(f"/api/email/updates_off?u={u}&sig={sig}").status_code == 200
     assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is True
-    api.post("/api/email/updates_off", data={"u": u, "sig": sig})
+    api.post("/api/email/updates_off", params={"u": u, "sig": sig})
     assert api.get("/api/users/me/preferences", headers=cand).json()["application_emails"] is False
 
 
@@ -1071,17 +1076,25 @@ def test_emails_have_a_branded_html_version(monkeypatch):
     assert 'Join: <a href="https://meet.example/abc" style="color:#8A5F00">meet.example</a>' in page  # others' links stay plain
     assert f'Look-alike: <a href="{site}.evil.com/x" style="color:#8A5F00">intellihire.test.evil.com</a>' in page
     assert "&bull; first point" in page
+    # mail apps show their own Unsubscribe button for these; the real links are too long for one 78-character line
+    link = f"{site}/api/email/unsubscribe?u={'a' * 24}&sig={'b' * 64}"
+    core.send_email("jane@test.dev", "Weekly jobs", f"Hi\n\nStop these emails: {link}")
+    raw = sent[1].as_bytes().decode()
+    assert f"List-Unsubscribe: <{link}>\n" in raw and "List-Unsubscribe-Post: List-Unsubscribe=One-Click\n" in raw
+    assert "\nDate: " in raw and "@intellihire.test>\n" in raw
+    core.send_email("jane@test.dev", "Reset", f"Reset it: {site}/reset-password?token=1")
+    assert "List-Unsubscribe" not in sent[2]
 
 
 def test_backup_holds_every_document_and_pdf():
     import bson, io, subprocess, sys, tarfile
-    out = subprocess.run([sys.executable, "backup.py"], cwd=os.path.dirname(os.path.abspath(__file__)),
-                         capture_output=True, check=True).stdout
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backup.py")
+    out = subprocess.run([sys.executable, script], cwd=os.path.dirname(core.UPLOAD_DIR), capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(out), mode="r:gz") as tar:
         names = tar.getnames()
         dumped = {m.name: len(bson.decode_all(tar.extractfile(m).read())) for m in tar.getmembers() if m.name.endswith(".bson")}
     assert dumped == {f"dump/intellihire_test/{n}.bson": core.db[n].count_documents({}) for n in core.db.list_collection_names()}
-    pdfs = {r["file_path"].removeprefix("./") for r in core.resumes_collection.find({"file_path": {"$exists": True}})
+    pdfs = {"uploads/" + os.path.basename(r["file_path"]) for r in core.resumes_collection.find({"file_path": {"$exists": True}})
             if os.path.exists(r["file_path"])}  # one test deletes a PDF on purpose
     assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back
 

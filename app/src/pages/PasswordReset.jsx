@@ -64,7 +64,7 @@ export const ForgotPassword = () => {
           <div className="form-group">
             <label htmlFor="email" className="form-label">Email Address</label>
             <input
-              type="email" id="email" className="form-input" placeholder="Enter your email"
+              type="email" id="email" autoComplete="username" className="form-input" placeholder="Enter your email"
               value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isLoading}
             />
           </div>

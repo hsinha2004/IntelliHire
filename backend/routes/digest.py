@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -50,8 +50,7 @@ def page(text: str) -> str:
 
 def button_page(purpose: str, question: str, button: str, u: str, sig: str) -> str:
     # Email scanners open every link; acting only on the button's POST stops them from (un)subscribing people.
-    return page(f"<p>{question}</p><form method=post action='/api/email/{purpose}'>"
-                f"<input type=hidden name=u value='{u}'><input type=hidden name=sig value='{sig}'>"
+    return page(f"<p>{question}</p><form method=post action='/api/email/{purpose}?u={u}&amp;sig={sig}'>"
                 f"<button style='padding:10px 20px;font-size:16px'>{button}</button></form>")
 
 
@@ -120,7 +119,8 @@ def email_link_page(purpose: Literal["confirm", "unsubscribe", "updates_off"], u
 
 
 @router.post("/email/{purpose}", response_class=HTMLResponse)
-def email_link_action(purpose: Literal["confirm", "unsubscribe", "updates_off"], u: str = Form(...), sig: str = Form(...)):
+def email_link_action(purpose: Literal["confirm", "unsubscribe", "updates_off"], u: str, sig: str):
+    """The page's button, or the mail app's own Unsubscribe button: that one posts straight to the link (RFC 8058)."""
     if purpose == "updates_off":
         users_collection.update_one({"_id": checked_user_id(purpose, u, sig)}, {"$set": {"application_emails": False}})
         return page("Done. You won't get emails about your applications. Turn them back on from your account page.")

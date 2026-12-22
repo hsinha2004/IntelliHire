@@ -133,7 +133,7 @@ export default function Legal({ doc }) {
     if (el) el.scrollIntoView(); else window.scrollTo(0, 0);
   }, [doc, hash]);
   return (
-    <main className="lg">
+    <div className="lg">
       {doc === "terms" ? terms : privacy}
       <p className="lg-foot"><Link to="/terms">Terms</Link> · <Link to="/privacy">Privacy</Link> · <Link to="/">Home</Link></p>
       <style>{`
@@ -145,6 +145,6 @@ export default function Legal({ doc }) {
         .lg-meta { color: var(--cc-muted); font-size: 14px; margin: 6px 0 24px; }
         .lg-foot { border-top: 1px solid var(--cc-line); margin-top: 40px; padding-top: 18px; font-size: 14px; }
       `}</style>
-    </main>
+    </div>
   );
 }

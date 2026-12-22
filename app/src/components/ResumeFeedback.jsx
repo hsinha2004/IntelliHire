@@ -7,12 +7,10 @@ import { scoreTone } from "./Concourse";
 const RING = 2 * Math.PI * 60;
 const SECTION_VIEWS = [["issues", "Issues"], ["ai_rewrite", "Rewrite"], ["bullet_fixes", "Bullet fixes"]];
 
-const ResumeFeedback = ({ resumeId, jobs = [] }) => {
-  const [selectedJobId, setSelectedJobId] = useState("");
-  const [analysedJobId, setAnalysedJobId] = useState(""); // the job the shown result is for
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [data, setData] = useState(null);
+/** `result` is kept by the dashboard, so the feedback is still there, or still on its way, after a look at another tab. */
+const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
+  const { loading, error, data, jobId: analysedJobId = "" } = result?.resumeId === resumeId ? result : {}; // jobId: the job it is for
+  const [selectedJobId, setSelectedJobId] = useState(analysedJobId);
   const [views, setViews] = useState({}); // section index -> which of SECTION_VIEWS is open
   const [copiedSection, setCopiedSection] = useState(null);
 
@@ -20,19 +18,15 @@ const ResumeFeedback = ({ resumeId, jobs = [] }) => {
   const uniqueJobs = jobs.filter((job, i, all) => i === all.findIndex((t) => t.title === job.title && t.company === job.company));
 
   const runAnalysis = async () => {
-    setLoading(true);
-    setError(null);
-    setData(null);
+    const about = { resumeId, jobId: selectedJobId };
+    onResult({ ...about, loading: true });
+    setViews({});
     try {
       const job = uniqueJobs.find((j) => j.job_id === selectedJobId);
       const response = await resumeAPI.getFeedback(resumeId, { job_id: selectedJobId || null, job_description: job?.description || null });
-      setData(response.data);
-      setAnalysedJobId(selectedJobId);
-      setViews({});
+      onResult({ ...about, data: response.data });
     } catch (err) {
-      setError(errorMessage(err, "Couldn't analyse your resume right now. Try again in a moment."));
-    } finally {
-      setLoading(false);
+      onResult({ ...about, error: errorMessage(err, "Couldn't analyse your resume right now. Try again in a moment.") });
     }
   };
 
@@ -52,7 +46,7 @@ const ResumeFeedback = ({ resumeId, jobs = [] }) => {
     <div className="rf">
       <div className="cc-title">
         <div>
-          <h1>AI feedback</h1>
+          <h2>AI feedback</h2>
           <p>Section-by-section critique of your resume, and a rewrite ready to paste. Pick a job to tailor it.</p>
         </div>
       </div>

@@ -121,6 +121,7 @@ const RecruiterDashboard = () => {
   const patchList = (jobId, change) => { if (openJobId.current === jobId) setCandidates(change); };
 
   const openJob = (job) => {
+    if (job.job_id !== openJobId.current) { setStatusFilter("all"); setSkillFilter(""); setMinScore(""); } // they were for the last job
     openJobId.current = job.job_id;
     setSelectedJob(job);
     setCandidates([]); setDraft(null); setNoteDraft(null); setOpenRow(null); // nothing of the last job stays

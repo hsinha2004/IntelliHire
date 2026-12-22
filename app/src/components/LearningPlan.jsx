@@ -106,7 +106,7 @@ export default function LearningPlan({ onNotice }) {
     <div className="lrn">
       <div className="cc-title">
         <div>
-          <h1>Learn</h1>
+          <h2>Learn</h2>
           <p>
             {data.source === "tracker"
               ? "The skills your tracked jobs ask for that your resume doesn't show, most wanted first."

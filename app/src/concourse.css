@@ -27,10 +27,8 @@
   --cc-board-red: #FF7A6E;
   --cc-board-green: #8FDA99;
   --cc-cond: 'Barlow Condensed', 'Arial Narrow', sans-serif;
-  --cc-fg-rgb: 18, 18, 18;          /* foreground as rgb, for tints and hairlines that must flip with the theme */
   --cc-tint-red: #FBF1F0;
   --cc-tint-green: #F0F7F1;
-  --cc-tint-amber: #FFF8E6;
   --cc-tab-off: #A3A6A2;
   --cc-primary-hover: #2A2C2E;
   --cc-frame: linear-gradient(180deg, #A2A6AB, #868A90);
@@ -40,13 +38,9 @@
   /* legacy tokens the shared components read, remapped into this world */
   --primary: var(--cc-ink);
   --primary-dark: #000;
-  --primary-light: var(--cc-ink-2);
   --primary-ink: var(--cc-ink);
-  --secondary: var(--cc-ink);
   --lilac: var(--cc-steel);
   --lilac-dark: var(--cc-steel-dark);
-  --lilac-light: #BFC2BD;
-  --lilac-bg: rgba(142, 147, 153, 0.14);
   --bg-primary: var(--cc-ground);
   --bg-secondary: #E3E4E0;
   --bg-tertiary: #D9DAD5;
@@ -60,7 +54,6 @@
   --success-ink: var(--cc-green-ink);
   --error-ink: var(--cc-red);
   --radius-md: 6px;
-  --radius-lg: 8px;
   --radius-xl: 10px;
   --shadow-sm: 0 1px 2px rgba(18, 18, 18, 0.05);
   --shadow-md: 0 2px 8px rgba(18, 18, 18, 0.07);
@@ -100,7 +93,8 @@
 
 .cc-main { max-width: 1280px; margin: 0 auto; padding: 28px 32px 64px; }
 .cc-title { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.cc-title h1 { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.15; margin: 0; }
+.cc-title h1, .cc-title h2 { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.15; margin: 0; }
+.cc-title h2 { font-size: var(--fs-xl); }  /* a part of the page */
 .cc-title p { margin: 4px 0 0; color: var(--cc-muted); font-size: var(--fs-sm); }
 .cc-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .cc-section { margin-top: 28px; }
@@ -214,8 +208,10 @@
 @media (max-width: 760px) {
   .cc-top-in { flex-wrap: wrap; gap: 0 16px; padding: 0 16px; }
   .cc-brand { min-height: 52px; }
-  .cc-who { margin-left: auto; }
-  .cc-who span { display: none; }
+  /* brand, name, theme and sign out stay on one row; a long name is cut with "…" */
+  .cc-who { flex: 1 1 0; min-width: 0; justify-content: flex-end; gap: 8px; }
+  .cc-who button { flex-shrink: 0; padding: 8px; }
+  .cc-who button:first-child { flex-shrink: 1; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cc-tabs { order: 3; flex-basis: 100%; min-height: 44px; border-top: 1px solid var(--cc-line); gap: 14px; }  /* five tabs fit at 360 px */
   .cc-tab { letter-spacing: 0.03em; }
   .cc-main { padding: 20px 16px 48px; }
@@ -269,22 +265,17 @@
   --cc-green-ink: #8FDA99;
   --cc-board: #0B0B0B;
   --cc-cell: #191919;
-  --cc-fg-rgb: 244, 244, 240;
   --cc-tint-red: rgba(255, 122, 110, 0.12);
   --cc-tint-green: rgba(143, 218, 153, 0.12);
-  --cc-tint-amber: rgba(242, 169, 0, 0.14);
   --cc-tab-off: #5C5F63;
   --cc-primary-hover: #FFFFFF;
   --cc-frame: linear-gradient(180deg, #4C5055, #383B3F);
   --text-inverse: #121212;
   --primary-dark: #FFFFFF;
-  --lilac-light: #4A4D50;
-  --lilac-bg: rgba(142, 147, 153, 0.2);
   --bg-secondary: #232427;
   --bg-tertiary: #2C2E31;
   --bg-hover: #26282B;
   --border-secondary: #3E4145;
-  --warning-ink: #F2B84B;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.45);
   --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.6);
@@ -445,6 +436,7 @@
 .board .sel { width: 1%; }
 .board .sel input { width: 18px; height: 18px; accent-color: var(--cc-board-amber); cursor: pointer; }
 .cc-bulk { align-items: center; padding: var(--sp-2) var(--sp-3); background: var(--bg-secondary); border-radius: var(--radius-md); }
+.cc-consent input { width: 18px; height: 18px; margin: 0; flex-shrink: 0; accent-color: var(--cc-ink); cursor: pointer; }
 .cc-consent { display: flex; gap: var(--sp-2); align-items: flex-start; max-width: 280px; font-size: var(--fs-xs); color: var(--cc-muted); }
 .board .detail .compose { max-width: 75ch; }
 .board .detail .compose label { display: block; margin-bottom: var(--sp-2); font-weight: 600; }

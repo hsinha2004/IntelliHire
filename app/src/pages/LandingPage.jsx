@@ -188,7 +188,7 @@ const SIDES = [
   ] },
   { h: "If you're hiring", cls: "hire", items: [
     { t: "Ranked applicants", d: "Applicants are ranked by required-skill coverage plus how closely each resume reads like the job." },
-    { t: "Bulk upload", d: "Add up to 20 PDFs at a time; they're ranked with everyone who applied." },
+    { t: "Bulk upload", d: "Add PDFs you already have, up to 200 per job; they're ranked with everyone who applied." },
     { t: "Clear decisions", d: "Shortlist, accept or reject, and the candidate sees the status on their dashboard." },
   ] },
 ];

@@ -460,7 +460,7 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
         <div>
           <h1>Tracker</h1>
           <p>
-            {apps.length ? `${apps.length} job${apps.length === 1 ? "" : "s"} tracked` : "Save jobs from Live jobs, or add one by hand."}
+            {apps.length ? `${apps.length} job${apps.length === 1 ? "" : "s"} tracked` : "Save jobs from the Jobs tab, or add one by hand."}
             {avg !== null && ` · average match ${avg}`}
           </p>
         </div>
@@ -521,7 +521,7 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
             </thead>
             <tbody>
               {shown.length === 0 && (
-                <tr className="empty"><td colSpan={6}>{apps.length ? `Nothing at ${label(stage)} right now.` : "No applications yet. Save a job from Live jobs or press Add job."}</td></tr>
+                <tr className="empty"><td colSpan={6}>{apps.length ? `Nothing at ${label(stage)} right now.` : "No applications yet. Save a job from the Jobs tab or press Add job."}</td></tr>
               )}
               {shown.map((app) => {
                 const stagePicker = (

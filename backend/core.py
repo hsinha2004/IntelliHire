@@ -11,6 +11,7 @@ import smtplib
 import time
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from contextlib import contextmanager
 from typing import Optional, Type, TypeVar
 from urllib.parse import urlparse
@@ -289,9 +290,13 @@ def email_configured() -> bool:
 
 LINK_LINE = re.compile(r"^(?P<label>[^:]{1,60}?[:?])\s+(?P<url>https?://\S+)$")  # "Sign in: https://..."
 INLINE_URL = re.compile(r"https?://[^\s<>\"]+[^\s<>\".,;:!?)]")
-UNSUBSCRIBE_PATHS = ("/api/email/unsubscribe", "/api/email/updates_off")
+UNSUBSCRIBE_PATHS = ("/api/email/unsubscribe?", "/api/email/updates_off?")
 BUTTON = ("display:inline-block;background:#F2A900;color:#121212;font-weight:700;font-size:15px;text-decoration:none;"
           "padding:12px 22px;border-radius:6px")
+
+
+def is_unsubscribe(url: str) -> bool:
+    return url.startswith(tuple(APP_URL + path for path in UNSUBSCRIBE_PATHS))
 
 
 def email_html(subject: str, text: str) -> str:
@@ -311,7 +316,7 @@ def email_html(subject: str, text: str) -> str:
         line, m = line.strip(), LINK_LINE.match(line.strip())
         if not line:
             flush()
-        elif m and ours(m["url"]) and any(p in m["url"] for p in UNSUBSCRIBE_PATHS):
+        elif m and is_unsubscribe(m["url"]):
             unsubscribe = m["url"]
         elif m and ours(m["url"]):
             flush()
@@ -339,8 +344,13 @@ def send_email(to: str, subject: str, body: str):
     """Mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...): plain text plus a branded HTML version."""
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = os.environ["MAIL_FROM"], to, subject
+    msg["Date"], msg["Message-ID"] = formatdate(), make_msgid(domain=urlparse(APP_URL).hostname)
     msg.set_content(body)
     msg.add_alternative(email_html(subject, body), subtype="html")
+    stop = next((m["url"] for m in map(LINK_LINE.match, reversed(body.split("\n"))) if m and is_unsubscribe(m["url"])), None)
+    if stop:  # Gmail and others show their own Unsubscribe button for these, which sends a POST to the link
+        msg["List-Unsubscribe"], msg["List-Unsubscribe-Post"] = f"<{stop}>", "List-Unsubscribe=One-Click"
+        msg.policy = msg.policy.clone(max_line_length=998)  # the usual 78 would encode the long link and break it
     try:
         with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
             smtp.starttls()

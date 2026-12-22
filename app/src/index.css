@@ -4,27 +4,16 @@
   /* Accent — Terracotta */
   --primary: #E8521A;
   --primary-dark: #C9431A;
-  --primary-light: #F06A35;
   --primary-ink: #B83E17; /* AA (≥4.5:1) for orange text and white-on-orange fills */
 
   /* Lilac accent */
   --lilac: #9b8ec4;
   --lilac-dark: #6f62a0;
-  --lilac-light: #b8aedd;
-  --lilac-bg: rgba(155, 142, 196, 0.1);
-
-  /* Secondary — same family, no two-tone */
-  --secondary: #E8521A;
-  --secondary-dark: #C9431A;
-  --secondary-light: #F06A35;
 
   /* Status */
   --success: #16a34a;
-  --warning: #d97706;
   --error: #dc2626;
-  --info: #2563eb;
   --success-ink: #15803d;
-  --warning-ink: #b45309;
   --error-ink: #b91c1c;
 
   /* Backgrounds — warm off-whites */
@@ -44,41 +33,26 @@
   --border-primary: rgba(0, 0, 0, 0.08);
   --border-secondary: rgba(0, 0, 0, 0.12);
 
-  /* Gradients — killed, flat only */
-  --gradient-primary: var(--primary);
-  --gradient-success: var(--success);
-  --gradient-warning: var(--warning);
-  --gradient-error: var(--error);
-
   /* Shadows — soft, tasteful */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
   --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.08);
-  --shadow-glow: none;
-  --shadow-glow-purple: none;
 
   /* Spacing */
   --space-xs: 0.25rem;
   --space-sm: 0.5rem;
-  --space-md: 1rem;
   --space-lg: 1.5rem;
   --space-xl: 2rem;
   --space-2xl: 4rem;
-  --space-3xl: 7.5rem;
 
   /* Radius */
-  --radius-sm: 4px;
   --radius-md: 8px;
-  --radius-lg: 12px;
   --radius-xl: 16px;
-  --radius-2xl: 20px;
   --radius-full: 9999px;
 
   /* Transitions */
   --transition-fast: 150ms ease-out;
   --transition-normal: 250ms ease-out;
-  --transition-slow: 350ms ease-out;
-
 }
 
 /* ── Reset ── */

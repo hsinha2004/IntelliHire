@@ -24,6 +24,7 @@ export const authStyles = `
   .terms-checkbox { display: flex; align-items: flex-start; gap: 8px; color: var(--cc-ink-2); cursor: pointer; font-size: 14px; }
   .terms-checkbox input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--cc-ink); flex-shrink: 0; }
   .forgot-password, .form-link { color: var(--cc-ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--cc-amber); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  .forgot-password { padding: 6px 0; }
   .forgot-password:hover, .form-link:hover { text-decoration-color: var(--cc-ink); }
   .btn-full { width: 100%; padding-top: 12px; padding-bottom: 12px; }
   .auth-or { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; color: var(--cc-muted); font-size: 13px; }
@@ -115,6 +116,7 @@ const Login = () => {
                   <input
                     type="email"
                     id="email"
+                    autoComplete="username"
                     name="email"
                     value={formData.email}
                     onChange={handleChange}
@@ -134,6 +136,7 @@ const Login = () => {
                   <input
                     type={showPassword ? "text" : "password"}
                     id="password"
+                    autoComplete="current-password"
                     name="password"
                     value={formData.password}
                     onChange={handleChange}

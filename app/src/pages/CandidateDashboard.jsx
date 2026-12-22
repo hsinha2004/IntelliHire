@@ -47,6 +47,7 @@ const CandidateDashboard = () => {
   const [apps, setApps] = useState(null); // tracker entries for the overview summary
   const [loadFailed, setLoadFailed] = useState(false); // so a failed load never reads as "no matches"
   const [scoreMove, setScoreMove] = useState(null); // how the last upload moved each tracked job's score
+  const [feedback, setFeedback] = useState(null); // the AI review and the resume it is about
   const [githubName, setGithubName] = useState("");
   const [githubBusy, setGithubBusy] = useState(false);
   const navigate = useNavigate();
@@ -532,7 +533,7 @@ const CandidateDashboard = () => {
               </table>
             </section>
           )}
-          {analysis && <section className="cc-section"><ResumeFeedback resumeId={analysis.resume_id} jobs={recommendations} /></section>}
+          {analysis && <section className="cc-section"><ResumeFeedback resumeId={analysis.resume_id} jobs={recommendations} result={feedback} onResult={setFeedback} /></section>}
         </>
       )}
 
