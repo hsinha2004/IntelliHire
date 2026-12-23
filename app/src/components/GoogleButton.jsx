@@ -21,6 +21,10 @@ export default function GoogleButton({ role, onError }) {
   const navigate = useNavigate();
 
   useEffect(() => {
+    loadGsi().catch(() => {}); // while the server answers, not after it; a failure is reported below
+    // The page after signing in, fetched while the visitor picks an account.
+    import("../pages/CandidateDashboard").catch(() => {});
+    import("../pages/RecruiterDashboard").catch(() => {});
     authAPI.config().then((res) => setClientId(res.data.google_client_id), () => {});
   }, []);
 

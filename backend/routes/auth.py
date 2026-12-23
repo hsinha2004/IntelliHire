@@ -203,6 +203,9 @@ class GoogleLogin(BaseModel):
     credential: str = Field(min_length=20, max_length=4096)
     role: Optional[Literal["candidate", "recruiter"]] = None  # only used when the email has no account yet; Login sends none
 
+# One client for every sign-in: making a new one loads all the trusted certificates again, about as slow as asking Google.
+google_api = httpx.Client(timeout=10)
+
 @router.get("/auth/config")
 def auth_config():
     """The Google client ID is public; the sign-in button stays hidden until the server has one."""
@@ -215,7 +218,7 @@ def google_login(body: GoogleLogin):
         raise HTTPException(status_code=503, detail="Google sign-in is not set up on this server")
     # shortcut: Google checks the signature and expiry for us, one call per sign-in; verify locally with its JWKS if sign-ins get heavy.
     try:
-        r = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential}, timeout=10)
+        r = google_api.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential})
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="Could not reach Google, please try again")
     if r.status_code >= 500:
@@ -237,12 +240,13 @@ def google_login(body: GoogleLogin):
                                          "role": body.role, "created_at": datetime.utcnow()})
         except DuplicateKeyError:  # signed up twice at the same moment
             pass
-    update = {"$set": {"google_sub": info["sub"]}}
-    if user and user.get("password_hash") and not user.get("google_sub") and not user.get("email_verified"):
-        # Accounts made before sign-up emailed a link never proved they own the email, so someone else may know its
-        # password: on first Google link the password and every session made with it stop working.
-        update = {"$set": {"google_sub": info["sub"], "password_changed_at": int(time.time())}, "$unset": {"password_hash": ""}}
-    user = users_collection.find_one_and_update({"email": email}, update, return_document=True)
+    if not user or user.get("google_sub") != info["sub"]:  # linked already: nothing to write, so no second trip to the database
+        update = {"$set": {"google_sub": info["sub"]}}
+        if user and user.get("password_hash") and not user.get("google_sub") and not user.get("email_verified"):
+            # Accounts made before sign-up emailed a link never proved they own the email, so someone else may know its
+            # password: on first Google link the password and every session made with it stop working.
+            update = {"$set": {"google_sub": info["sub"], "password_changed_at": int(time.time())}, "$unset": {"password_hash": ""}}
+        user = users_collection.find_one_and_update({"email": email}, update, return_document=True)
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
 
