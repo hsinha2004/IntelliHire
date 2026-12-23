@@ -203,9 +203,6 @@ class GoogleLogin(BaseModel):
     credential: str = Field(min_length=20, max_length=4096)
     role: Optional[Literal["candidate", "recruiter"]] = None  # only used when the email has no account yet; Login sends none
 
-# One client for every sign-in: making a new one loads all the trusted certificates again, about as slow as asking Google.
-google_api = httpx.Client(timeout=10)
-
 @router.get("/auth/config")
 def auth_config():
     """The Google client ID is public; the sign-in button stays hidden until the server has one."""
@@ -218,7 +215,7 @@ def google_login(body: GoogleLogin):
         raise HTTPException(status_code=503, detail="Google sign-in is not set up on this server")
     # shortcut: Google checks the signature and expiry for us, one call per sign-in; verify locally with its JWKS if sign-ins get heavy.
     try:
-        r = google_api.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential})
+        r = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential}, timeout=10)
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="Could not reach Google, please try again")
     if r.status_code >= 500:

@@ -711,7 +711,7 @@ def test_google_sign_in(monkeypatch):
         def __init__(self, info): self.status_code, self.info = (200 if info else 400), info
         def json(self): return self.info
     claims = {}
-    monkeypatch.setattr(auth.google_api, "get", lambda url, params: Reply(claims))
+    monkeypatch.setattr(auth.httpx, "get", lambda url, params, timeout: Reply(claims))
     monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
     assert api.get("/api/auth/config").json() == {"google_client_id": ""}  # button hidden
     assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 503
@@ -756,7 +756,7 @@ def test_google_sign_in(monkeypatch):
         assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
     claims.clear()  # Google rejects the token itself
     assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 401
-    monkeypatch.setattr(auth.google_api, "get", lambda url, params: type("R", (), {"status_code": 503})())
+    monkeypatch.setattr(auth.httpx, "get", lambda url, params, timeout: type("R", (), {"status_code": 503})())
     assert api.post("/api/auth/google", json={"credential": "x" * 30}).status_code == 502  # Google down: try again
     assert not core.users_collection.find_one({"email": "x@test.dev"})
 
