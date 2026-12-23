@@ -55,6 +55,7 @@ jobs:
       - name: The site answers through nginx, also after the backend got a new address
         run: |
           answers() { curl -fsS --retry 60 --retry-delay 3 --retry-all-errors --max-time 10 http://localhost/api/ | grep -q IntelliHire; }
+          sed -i '/443:443/d' docker-compose.yml  # not used here, and sometimes taken on GitHub's machine
           docker compose --profile local-db up -d
           answers
           docker compose stop backend
