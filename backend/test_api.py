@@ -1349,12 +1349,12 @@ def test_email_change_needs_the_password_and_the_new_inbox(monkeypatch):
     monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append((to, body)))
     monkeypatch.setattr(auth, "PASSWORD_CHECKS_PER_DAY", 6)
     me = register("old.mail@test.dev")
-    register("taken@test.dev")
+    register("in-use@test.dev")
     core.users_collection.update_one({"email": "old.mail@test.dev"}, {"$set": {"google_sub": "g9"}})
     ask = lambda email, password="secret123": api.put("/api/users/me/email", headers=me, json={"email": email, "password": password})
     sent.clear()
     assert ask("new.mail@test.dev", "wrong").status_code == 400 and ask("x1,victim@site.com").status_code == 422 and not sent
-    known, free = ask("taken@test.dev"), ask("new.mail@test.dev")
+    known, free = ask("in-use@test.dev"), ask("new.mail@test.dev")
     assert known.status_code == free.status_code == 200 and "token=" not in sent[0][1]  # the answer does not tell who has an account
     token = sent[1][1].split("token=")[1].split()[0]
     assert "<form" in api.get("/api/email-change", params={"token": token}).text  # a mail scanner opening it changes nothing
