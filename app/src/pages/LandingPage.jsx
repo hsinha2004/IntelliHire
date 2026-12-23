@@ -199,7 +199,7 @@ const RESUME_SKILLS = [
   { l:"Docker", hit:true }, { l:"PyTorch", hit:false }, { l:"Pandas", hit:false },
 ];
 const STEPS = [
-  { t:"Reads every line", d:"Ordinary PDFs and scanned pages both work." },
+  { t:"Reads your PDF", d:"The first 5 pages, or the first 2 when they are scanned." },
   { t:"Pulls out the skills", d:"Each skill gets one name, so synonyms count." },
   { t:"Scores the match", d:"Required skills you have, plus how closely your resume reads like the job." },
 ];

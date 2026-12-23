@@ -3,6 +3,8 @@ matching rules changed (skills_config.json, or the word rules in nlp.py), since 
 Server:  docker exec intellihire-backend-1 python -m scripts.recheck_skill < /dev/null
 (`docker compose exec -T` from the Instance Connect terminal stopped without running it.)
 Also bump SCORE_VERSION (routes/applications.py) and CACHE_VERSION (routes/live_jobs.py) in the same change."""
+import os
+
 from core import jobs_collection, parse_mongo_id, resumes_collection, users_collection
 from nlp import KEPT_TEXT_CHARS, nlp_pipeline
 from routes.applications import rescore_all
@@ -12,12 +14,16 @@ def recheck() -> dict:
     """Returns how many of each were changed."""
     find = lambda text: set(nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text)))
     resumes = 0
-    for r in list(resumes_collection.find({"extracted_text": {"$gt": ""}}, {"extracted_text": 1, "skills": 1, "skill_strength": 1})):
+    for r in list(resumes_collection.find({"extracted_text": {"$gt": ""}}, {"extracted_text": 1, "skills": 1, "skill_strength": 1, "file_path": 1})):
         text, old = r["extracted_text"], set(r.get("skills") or [])
+        if r.get("file_path") and os.path.exists(r["file_path"]):  # read again: the stored text was made with the old rules too
+            pdf = nlp_pipeline.read_pdf(r["file_path"])
+            if pdf["text"].strip() and not pdf["scans"]:  # a scan would need slow OCR, and its text stays the same
+                text = pdf["text"]
         # Only the start of a long CV is stored, so a skill missing from it may be on a later page: keep it.
-        skills = find(text) | (old if len(text) >= KEPT_TEXT_CHARS else set())
-        if skills != old:
-            update = {"skills": sorted(skills)}
+        skills = set(nlp_pipeline.resume_skills(text)) | (old if len(text) == KEPT_TEXT_CHARS else set())
+        if skills != old or text[:KEPT_TEXT_CHARS] != r["extracted_text"]:
+            update = {"skills": sorted(skills), "extracted_text": text[:KEPT_TEXT_CHARS]}
             if "skill_strength" in r:  # not on CVs a recruiter uploaded
                 new = nlp_pipeline.calculate_skill_strength(text, sorted(skills - old))
                 update["skill_strength"] = {**{k: v for k, v in r["skill_strength"].items() if k in skills}, **new}

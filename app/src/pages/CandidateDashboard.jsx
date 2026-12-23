@@ -1,14 +1,15 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
-import { resumeAPI, jobsAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage } from "../services/api";
-import ApplicationTracker, { confirmWithdraw } from "../components/ApplicationTracker";
+import { resumeAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage, MAX_PDF_BYTES } from "../services/api";
+import ApplicationTracker, { closedText, confirmWithdraw } from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { GROUP_ORDER, skillGroup, skillName } from "../lib/skills";
 import { asUtc } from "../lib/dates";
+import { yearsText } from "../lib/years";
 
 // A cut through an emoji would leave half of it, which the API refuses.
 const cut = (text, max) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
@@ -27,7 +28,7 @@ const CandidateDashboard = () => {
   const [uploadError, setUploadError] = useState(null);
   const [recs, setRecommendations] = useState(null); // null while loading, so the board never says "no matches" too early
   const recommendations = recs || [];
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(() => (window.location.hash === "#tracker" ? "tracker" : "overview")); // emails link to #tracker
   const [isDragging, setIsDragging] = useState(false);
   const [targetJobDescription, setTargetJobDescription] = useState("");
   const [isAnalyzingGaps, setIsAnalyzingGaps] = useState(false);
@@ -35,7 +36,7 @@ const CandidateDashboard = () => {
   const [applying, setApplying] = useState(null); // the job whose Apply or Withdraw button is resting
   const [liveJobs, setLiveJobs] = useState([]);
   const [isFetchingLiveJobs, setIsFetchingLiveJobs] = useState(false);
-  const [liveJobsLocation, setLiveJobsLocation] = useState("in");
+  const [liveJobsLocation, setLiveJobsLocation] = useState(null); // the country chosen last time; null until it is known
   const [liveJobsCached, setLiveJobsCached] = useState(false);
   const [liveJobsSources, setLiveJobsSources] = useState([]);
   const [hasSearchedLiveJobs, setHasSearchedLiveJobs] = useState(false);
@@ -51,6 +52,10 @@ const CandidateDashboard = () => {
   const [githubName, setGithubName] = useState("");
   const [githubBusy, setGithubBusy] = useState(false);
   const navigate = useNavigate();
+  // What is on screen now, for answers that arrive later: one about a resume no longer in use is dropped.
+  const now = useRef({});
+  now.current = { tab: activeTab, resume: analysis?.resume_id };
+  const lastLoad = useRef(0);
 
   const groupedSkills = useMemo(() => {
     const groups = Object.fromEntries(GROUP_ORDER.map((g) => [g, []]));
@@ -59,37 +64,48 @@ const CandidateDashboard = () => {
   }, [analysis?.skills]);
 
   const fetchLiveJobs = async (refresh = false) => {
-    if (!analysis?.resume_id) return;
+    const resume = analysis?.resume_id;
+    if (!resume) return;
     
     setIsFetchingLiveJobs(true);
     setLiveJobsError(null);
     setHasSearchedLiveJobs(true);
     
     try {
-      const response = await getLiveJobs(analysis.resume_id, liveJobsLocation, 30, refresh);
+      const response = await getLiveJobs(resume, liveJobsLocation, 30, refresh);
+      if (now.current.resume !== resume) return;
       setLiveJobs(response.data.jobs || []);
       setLiveJobsCached(response.data.cached || false);
       setLiveJobsSources(response.data.sources_used || []);
-      applicationsAPI.list().then(
-        (res) => setTracked(Object.fromEntries(res.data.filter((a) => a.url).map((a) => [a.url, a.status]))),
-        () => {}, // the rows still work without the labels
-      );
     } catch (error) {
+      if (now.current.resume !== resume) return;
       console.error("Error fetching live jobs:", error);
-      setLiveJobsError("Could not fetch jobs right now. Try again.");
+      setLiveJobsError(errorMessage(error, "Could not fetch jobs right now. Try again."));
     } finally {
-      setIsFetchingLiveJobs(false);
+      if (now.current.resume === resume) setIsFetchingLiveJobs(false);
     }
   };
 
   useEffect(() => {
+    accountAPI.get().then((res) => setLiveJobsLocation(res.data.market), () => setLiveJobsLocation("in"));
+  }, []);
+
+  useEffect(() => {
     // results belong to one resume: a new active resume starts over
-    setLiveJobs([]); setHasSearchedLiveJobs(false); setLiveJobsError(null); setJobGaps(null);
+    setLiveJobs([]); setHasSearchedLiveJobs(false); setLiveJobsError(null); setJobGaps(null); setIsFetchingLiveJobs(false);
   }, [analysis?.resume_id]);
 
   useEffect(() => {
-    if (activeTab === "jobs" && analysis?.resume_id && !hasSearchedLiveJobs) fetchLiveJobs();
-  }, [activeTab, analysis?.resume_id, hasSearchedLiveJobs]);
+    if (activeTab === "jobs" && analysis?.resume_id && liveJobsLocation && !hasSearchedLiveJobs) fetchLiveJobs();
+  }, [activeTab, analysis?.resume_id, hasSearchedLiveJobs, liveJobsLocation]);
+
+  useEffect(() => {
+    if (activeTab !== "jobs") return;
+    applicationsAPI.list().then( // on each visit: a job may have been removed from the tracker
+      (res) => setTracked(Object.fromEntries(res.data.filter((a) => a.url).map((a) => [a.url, a.status]))),
+      () => {}, // the rows still work without the labels
+    );
+  }, [activeTab]);
 
   useEffect(() => {
     // refetched on each visit: tracking a job or marking a skill learned changes it
@@ -109,25 +125,22 @@ const CandidateDashboard = () => {
   }, [navigate]);
 
   const fetchDashboardData = async () => {
+    const load = ++lastLoad.current;
+    const old = () => load !== lastLoad.current; // another load started meanwhile, and its answers are newer
     try {
       const userData = JSON.parse(localStorage.getItem("user"));
-
-      // The user's resumes; the most recent one is the active one
-      const resumesResponse = await resumeAPI.getUserResumes(userData.id);
-      const resumes = resumesResponse.data;
+      const { data: resumes } = await resumeAPI.getUserResumes(userData.id);
+      if (old()) return resumes;
       setLoadFailed(false);
-      setResumesList(resumes || []);
-      
-      if (resumes && resumes.length > 0) {
-        // Last one is typically the newest
-        const latestResume = resumes[resumes.length - 1];
-        
-        // Get full analysis for this resume
-        const analysisResponse = await resumeAPI.getById(latestResume.resume_id);
+      setResumesList(resumes);
+
+      const active = resumes.find((r) => r.active);
+      if (active) {
+        const analysisResponse = await resumeAPI.getById(active.resume_id);
+        if (old()) return resumes;
         setAnalysis(analysisResponse.data);
-        
-        // Fetch job recommendations
-        const recResponse = await resumeAPI.getRecommendations(latestResume.resume_id);
+        const recResponse = await resumeAPI.getRecommendations(active.resume_id);
+        if (old()) return resumes;
         setRecommendations(recResponse.data.recommendations || []);
       } else {
         setAnalysis(null);
@@ -135,8 +148,29 @@ const CandidateDashboard = () => {
       }
       return resumes;
     } catch (error) {
+      if (old()) return;
       setLoadFailed(true);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't load your dashboard. Check your connection and refresh.") });
+    }
+  };
+
+  // Tracker scores and the Learn tab follow the resume in use; the reply says how each score moved.
+  const rescoreTracked = () => {
+    setScoreMove(null);
+    applicationsAPI.rescore().then((res) => setScoreMove(res.data.changes), () => {});
+  };
+
+  const switchResume = async (r) => {
+    setIsDeleting(r.resume_id);
+    try {
+      await resumeAPI.use(r.resume_id);
+      await fetchDashboardData();
+      rescoreTracked();
+      setNotice({ type: "success", text: `Your scores now use ${r.filename}. Jobs you applied to here keep the resume you sent.` });
+    } catch (error) {
+      setNotice({ type: "error", text: errorMessage(error, "Couldn't switch to that resume. Try again.") });
+    } finally {
+      setIsDeleting(null);
     }
   };
 
@@ -150,6 +184,7 @@ const CandidateDashboard = () => {
       const left = await fetchDashboardData();
       if (!left?.length) setActiveTab("upload");
       if (analysis?.resume_id === resumeId) {
+        setScoreMove(null); // it was about the deleted one
         applicationsAPI.rescore().catch(() => {}); // tracker scores follow the resume now in use, as after an upload
       }
     } catch (error) {
@@ -169,6 +204,10 @@ const CandidateDashboard = () => {
       setUploadError("Please upload a PDF file");
       return;
     }
+    if (file.size > MAX_PDF_BYTES) {
+      setUploadError(`${file.name} is over 10 MB. Save a smaller version and upload that.`);
+      return;
+    }
 
     setIsUploading(true);
     setUploadError(null);
@@ -177,14 +216,15 @@ const CandidateDashboard = () => {
       const response = await resumeAPI.upload(file);
       setAnalysis(response.data);
       fetchDashboardData(); // profile, resume list and job matches for the new resume
-      setScoreMove(null);
-      // tracker scores and the Learn tab follow the new resume; the reply says how each score moved
-      applicationsAPI.rescore().then((res) => setScoreMove(res.data.changes), () => {});
-
-      setActiveTab("skills");
+      rescoreTracked();
+      // someone who went on to another tab stays there, with whatever they are typing
+      if (now.current.tab === "upload") setActiveTab("skills");
+      else setNotice({ type: "success", text: `${file.name} is read: ${response.data.skills.length} skills found.` });
     } catch (error) {
       console.error("Upload error:", error);
-      setUploadError(errorMessage(error, "Error uploading resume. Please try again."));
+      const text = errorMessage(error, "Error uploading resume. Please try again.");
+      setUploadError(text);
+      if (now.current.tab !== "upload") setNotice({ type: "error", text });
     } finally {
       setIsUploading(false);
     }
@@ -198,7 +238,7 @@ const CandidateDashboard = () => {
     setApplying(jobId);
     try {
       const { data } = await resumeAPI.applyToJob(analysis.resume_id, jobId);
-      setResumesList(resumesList.map(r => r.resume_id === analysis.resume_id ? {
+      setResumesList((list) => list.map(r => r.resume_id === analysis.resume_id ? {
         ...r, applied_jobs: [...(r.applied_jobs || []), jobId], application_status: { ...r.application_status, [jobId]: data.status },
       } : r));
       setNotice({ type: "success", text: "Applied. It's in your tracker, and its status updates when the recruiter decides." });
@@ -213,13 +253,14 @@ const CandidateDashboard = () => {
   // The server withdraws it from whichever resume applied.
   const forgetApplication = (jobId) => setResumesList((list) => list.map((r) => ({ ...r, applied_jobs: (r.applied_jobs || []).filter((id) => id !== jobId) })));
 
-  const handleWithdrawFromJob = async (jobId, status) => {
+  const handleWithdrawFromJob = async (jobId, status, closed) => {
     if (!analysis?.resume_id) return;
-    if (!confirmWithdraw(status)) return;
+    if (!confirmWithdraw(status, closed)) return;
     setApplying(jobId);
     try {
       await resumeAPI.withdrawFromJob(analysis.resume_id, jobId);
       forgetApplication(jobId);
+      if (closed) setRecommendations((list) => list.filter((j) => j.job_id !== jobId)); // it is only listed for its applicants
     } catch (error) {
       console.error("Error withdrawing from job:", error);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't withdraw your application. Try again in a moment.") });
@@ -231,9 +272,10 @@ const CandidateDashboard = () => {
   const handleAnalyzeJobGaps = async () => {
     if (!targetJobDescription.trim() || !analysis?.resume_id) return;
     setIsAnalyzingGaps(true);
+    const resume = analysis.resume_id;
     try {
-      const response = await resumeAPI.getSkillGaps(analysis.resume_id, targetJobDescription);
-      setJobGaps(response.data);
+      const response = await resumeAPI.getSkillGaps(resume, targetJobDescription);
+      if (now.current.resume === resume) setJobGaps(response.data);
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't check this job right now. Try again.") });
     } finally {
@@ -242,11 +284,14 @@ const CandidateDashboard = () => {
   };
 
   const saveToTracker = async (job) => {
+    const mark = (stage) => job.url && setTracked((t) => ({ ...t, [job.url]: stage }));
+    mark("saved"); // straight away, so a double-click has no second button to press
     try {
       await applicationsAPI.create(trackerJob(job));
-      if (job.url) setTracked((t) => ({ ...t, [job.url]: "saved" }));
       setNotice({ type: "success", text: `Saved "${job.title}" to your tracker` });
     } catch (error) {
+      if (error.response?.status === 409) return setNotice({ type: "success", text: `"${job.title}" is already in your tracker` });
+      mark(undefined);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't save this job. Try again in a moment.") });
     }
   };
@@ -263,6 +308,14 @@ const CandidateDashboard = () => {
         setNotice({ type: "error", text: errorMessage(error, "The job board opened, but we couldn't add it to your tracker.") });
       }
     }
+  };
+
+  // Marking a skill learned changes the scores on Overview and Jobs too.
+  const onLearned = () => {
+    const resume = analysis?.resume_id;
+    setHasSearchedLiveJobs(false);
+    resumeAPI.getRecommendations(resume).then(
+      (res) => { if (now.current.resume === resume) setRecommendations(res.data.recommendations || []); }, () => {});
   };
 
   const linkGithub = async (username) => {
@@ -336,6 +389,8 @@ const CandidateDashboard = () => {
     const score = Math.round(job.similarity_score || job.match_score || 0);
     const status = appliedStatus(job.job_id);
     const open = openRow === key;
+    const closed = job.closed && <span className="sub amber">Closed: no new applications</span>;
+    const tag = (s, kind) => <span key={s} className={`btag ${kind}`}>{skillName(s)}{job.must_have?.includes(s) && " (must-have)"}</span>;
     return (
       <React.Fragment key={key}>
         <tr className={open ? "row-open" : undefined}>
@@ -345,9 +400,9 @@ const CandidateDashboard = () => {
           <td className="wrap">
             {withDetail ? (
               <button type="button" className="rowlink" aria-expanded={open} onClick={() => toggleRow(key)}>
-                <span className="main">{job.title}</span><span className="sub">{job.company}</span>
+                <span className="main">{job.title}</span><span className="sub">{job.company}</span>{closed}
               </button>
-            ) : (<><span className="main">{job.title}</span><span className="sub">{job.company}</span></>)}
+            ) : (<><span className="main">{job.title}</span><span className="sub">{job.company}</span>{closed}</>)}
           </td>
           <td className="opt dim">{job.missing_skills?.length ? `${job.missing_skills.length} to learn` : job.matched_skills?.length ? "None missing" : "None listed"}</td>
           <td className={status ? STATUS_TONE[status] : "dim"}>
@@ -358,13 +413,12 @@ const CandidateDashboard = () => {
           <tr className="detail">
             <td colSpan={4}>
               <p><b>{[job.location, job.job_type, job.experience_required].filter(Boolean).join(" · ")}</b></p>
-              {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
-              {job.missing_skills?.length > 0 && (
-                <p>{job.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>
-              )}
+              {job.years && <p>{yearsText(job.years, "your resume")}</p>}
+              {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => tag(s, "have"))}</p>}
+              {job.missing_skills?.length > 0 && <p>{job.missing_skills.map((s) => tag(s, "need"))}</p>}
               <p className="jd" tabIndex={0} role="region" aria-label={`Description of ${job.title}`}>{job.description}</p>
               {status ? (
-                <button type="button" className="bbtn warn" disabled={applying === job.job_id} onClick={() => handleWithdrawFromJob(job.job_id, status)}><X size={14} aria-hidden="true" />Withdraw application</button>
+                <button type="button" className="bbtn warn" disabled={applying === job.job_id} onClick={() => handleWithdrawFromJob(job.job_id, status, job.closed)}><X size={14} aria-hidden="true" />Withdraw application</button>
               ) : (
                 <button type="button" className="bbtn go" disabled={applying === job.job_id} onClick={() => handleApplyToJob(job.job_id)}><Briefcase size={14} aria-hidden="true" />Apply with this resume</button>
               )}
@@ -466,7 +520,7 @@ const CandidateDashboard = () => {
                       {apps.slice(0, 3).map((a) => (
                         <li key={a.id}>
                           <span className={`ov-score ${scoreTone(a.match?.score)}`}>{a.match ? Math.round(a.match.score) : "—"}</span>
-                          <span className="ov-app"><b>{a.title}</b><span className="cc-muted">{a.company} · {a.decision === "closed" ? "The recruiter closed this job" : STAGE_LABEL[a.status] || a.status}</span></span>
+                          <span className="ov-app"><b>{a.title}</b><span className="cc-muted">{a.company} · {a.decision === "closed" ? closedText(a) : STAGE_LABEL[a.status] || a.status}{a.unread > 0 && <b className="ov-new"> · {a.unread} new message{a.unread === 1 ? "" : "s"}</b>}</span></span>
                         </li>
                       ))}
                     </ul>
@@ -486,7 +540,7 @@ const CandidateDashboard = () => {
 
       {activeTab === "upload" && (
         <>
-          <div className="cc-title"><div><h1>Resume</h1><p>Upload a new version any time; your matches and tracker scores update from the latest one.</p></div></div>
+          <div className="cc-title"><div><h1>Resume</h1><p>Upload a new version any time. Your matches and tracker scores use the active one: the newest, unless you pick another below.</p></div></div>
           <label
             htmlFor="resume-input"
             className={`file-upload ${isUploading ? "uploading" : ""} ${isDragging ? "dragging" : ""}`}
@@ -523,6 +577,9 @@ const CandidateDashboard = () => {
                       <td className="opt cc-muted">{r.created_at ? asUtc(r.created_at).toLocaleDateString() : "—"}</td>
                       <td className="n">{Object.keys(r.skill_strength || {}).length}</td>
                       <td className="act">
+                        {analysis?.resume_id !== r.resume_id && (
+                          <button type="button" className="btn btn-secondary btn-sm use" onClick={() => switchResume(r)} disabled={Boolean(isDeleting) || isUploading} aria-label={`Use ${r.filename} for my scores`}>Use this one</button>
+                        )}
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteResume(r.resume_id)} disabled={isDeleting === r.resume_id} aria-label={`Delete ${r.filename}`}>
                           {isDeleting === r.resume_id ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
                         </button>
@@ -566,7 +623,7 @@ const CandidateDashboard = () => {
                 <h2 id="gap-h">Gaps against a job</h2>
                 <label htmlFor="target-jd" className="cc-sub">Paste a job description to see which of its skills you're missing.</label>
                 <div className="cc-chips">
-                  <input id="target-jd" type="text" className="form-input cc-grow" placeholder="Paste the job description…" value={targetJobDescription}
+                  <input id="target-jd" type="text" className="form-input cc-grow" placeholder="Paste the job description…" maxLength={20000} value={targetJobDescription}
                     onChange={(e) => setTargetJobDescription(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleAnalyzeJobGaps(); }} />
                   <button type="button" className="btn btn-primary" onClick={handleAnalyzeJobGaps} disabled={isAnalyzingGaps || !targetJobDescription.trim()}>
                     {isAnalyzingGaps ? "Checking…" : "Find gaps"}
@@ -629,7 +686,7 @@ const CandidateDashboard = () => {
               </div>
             ))}
           </section>
-          <section id="plan" className="cc-section cc-anchor"><LearningPlan onNotice={setNotice} /></section>
+          <section id="plan" className="cc-section cc-anchor"><LearningPlan onLearned={onLearned} onNotice={setNotice} /></section>
         </>
       )}
 
@@ -646,7 +703,7 @@ const CandidateDashboard = () => {
               <p className="cc-sub">Openings from public job boards, searched with your strongest skills. Apply opens their site; weak matches are left out.</p>
               <div className="cc-toolbar">
                 <label className="cc-field" htmlFor="live-jobs-market">Job market
-                  <select id="live-jobs-market" value={liveJobsLocation} onChange={(e) => setLiveJobsLocation(e.target.value)}>
+                  <select id="live-jobs-market" value={liveJobsLocation || "in"} onChange={(e) => setLiveJobsLocation(e.target.value)}>
                     <option value="in">India</option>
                     <option value="us">United States</option>
                     <option value="gb">United Kingdom</option>

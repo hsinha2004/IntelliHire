@@ -17,6 +17,7 @@ MIN_TEXT_CHARS = 50  # a page with fewer than this may be a scan, which needs OC
 # with the same words read. The server has 908 MB of RAM, so OCR stays small and short.
 MAX_OCR_PAGES = 2
 MAX_OCR_SIDE_PX = 1200
+TEXT_FLAGS = fitz.TEXTFLAGS_TEXT & ~fitz.TEXT_PRESERVE_LIGATURES  # "Airflow" in a LaTeX PDF has one character for "fl"
 MIN_FONT_PT = 5
 MIN_CONTRAST = 16  # of 255; pale grey on white (#CCC) is 51
 
@@ -50,7 +51,7 @@ def visible_text(page) -> str:
         background = Counter(area).most_common(1)[0][0]
         return abs(0.299 * r + 0.587 * g + 0.114 * b - background) >= MIN_CONTRAST
 
-    lines = (line for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"] for line in block.get("lines", []))
+    lines = (line for block in page.get_text("dict", flags=TEXT_FLAGS)["blocks"] for line in block.get("lines", []))
     return "".join("".join(s["text"] for s in line["spans"] if seen(s)) + "\n" for line in lines)
 
 

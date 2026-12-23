@@ -12,12 +12,12 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 from pymongo.errors import DuplicateKeyError
 
-from core import (ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, note_failure, oid, own_resume,
-                  read_pdf_upload, remove_resumes, resumes_collection, ai_quota, approved_recruiter_ids, users_collection,
-                  with_learned)
+from core import (active_resume, ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, messages_collection,
+                  note_failure, oid, own_resume, read_pdf_upload, remove_resumes, resumes_collection, ai_quota,
+                  approved_recruiter_ids, users_collection, with_learned)
 from nlp import ALL_SKILLS, KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
-from routes.applications import BulletRewrite, score_against, stored_score, track_portal_application
-from routes.digest import notify_applicant
+from routes.applications import JOB_FIELDS, BulletRewrite, score_against, score_job, stored_score, track_portal_application
+from routes.digest import job_row, notify
 
 router = APIRouter()
 
@@ -115,15 +115,7 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
 
     with daily_caps([(f"upload:{user['ip']}", UPLOAD_IP_DAILY_LIMIT, "Too many resumes uploaded from your network today. "
                       "It resets at midnight UTC.")] if user.get("ip") else []):
-        try:
-            read = read_resume_pdf(content)
-        except HTTPException as e:
-            if e.status_code != 422:  # too busy: not the uploader's doing, so not counted
-                raise
-            read, unreadable = None, e
-    if not read:  # raised out here so it does count: reading a file made to be slow keeps the server busy for 20 seconds
-        raise unreadable
-    file_path, raw_text, skills = read
+        file_path, raw_text, skills = read_resume_pdf(content)
     skill_strength = nlp_pipeline.calculate_skill_strength(raw_text, skills)
     recommendations = nlp_pipeline.get_skill_recommendations(skills)
 
@@ -139,6 +131,10 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "created_at": datetime.utcnow()
     }
     result = resumes_collection.insert_one(resume_doc)
+    # A new upload is the one scores use. No account: it was deleted while the PDF was being read, so nothing may stay.
+    if not users_collection.update_one({"_id": oid(user["id"])}, {"$unset": {"active_resume_id": ""}}).matched_count:
+        remove_resumes({"_id": result.inserted_id})
+        raise HTTPException(status_code=404, detail="This account was deleted, so the resume was not kept.")
 
     return {
         "resume_id": str(result.inserted_id),
@@ -168,14 +164,16 @@ def get_resume(resume_id: str, user: dict = Depends(current_user)):
 
 @router.get("/users/{user_id}/resumes")
 def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
-    """Get all resumes for a user"""
+    """All resumes of the user, oldest first; `active` marks the one match scores use"""
     if user_id != user["id"]:
         raise HTTPException(status_code=403, detail="Not allowed")
-    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}).sort("created_at", 1))  # skip the big fields; oldest first, so the last is the one the server scores with
+    resumes = list(resumes_collection.find({"user_id": user_id}, {"extracted_text": 0, "live_job_cache": 0}).sort("created_at", 1))  # skip the big fields
+    active = (active_resume(user_id) or {}).get("_id")
     return [
         {
             "resume_id": str(r["_id"]),
             "filename": r["filename"],
+            "active": r["_id"] == active,
             "skills": r.get("skills"),
             "skill_strength": r.get("skill_strength"),
             "applied_jobs": r.get("applied_jobs", []),
@@ -184,6 +182,14 @@ def get_user_resumes(user_id: str, user: dict = Depends(current_user)):
         }
         for r in resumes
     ]
+
+@router.put("/resumes/{resume_id}/active")
+def use_resume(resume_id: str, user: dict = Depends(current_user)):
+    """Makes an older upload the one that match scores, the AI tools and the weekly email use."""
+    own_resume(resume_id, user)
+    users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"active_resume_id": resume_id}})
+    return {"active": resume_id}
+
 
 def recruiter_record(resume: dict, job_id: str) -> dict:
     """What the recruiter decided and wrote about an application, by field."""
@@ -195,9 +201,11 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
     """Apply to a job using a resume"""
     resume = own_resume(resume_id, user)
     job = jobs_collection.find_one({"_id": oid(job_id), "recruiter_id": {"$in": approved_recruiter_ids()}},
-                                   {"title": 1, "company": 1, "description": 1, "location": 1})
+                                   JOB_FIELDS)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("closed_at"):
+        raise HTTPException(status_code=409, detail="This job is closed. The recruiter takes no new applications for it.")
     # One application per candidate, whichever resume it was sent with.
     if resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="You already applied to this job")
@@ -220,20 +228,24 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
     if not applied:
         raise HTTPException(status_code=409, detail="You already applied to this job")
     track_portal_application(user, job, resume)
+    # The recruiter gets no email for each one, only the summary they chose (digest.py).
     if not earlier:  # only the first time: applying and withdrawing in a loop could use up the site's daily emails
-        background.add_task(notify_applicant, user["id"], f"Application sent: {job['title']} at {job['company']}",
-                            f"Your application for {job['title']} at {job['company']} was sent. The recruiter sees your resume "
-                            "and match score, and we'll email you when they shortlist, accept or reject it.")
+        background.add_task(notify, user["id"], f"Application sent: {job['title']} at {job['company']}",
+                            f"Your application has reached the recruiter.\n\n{job_row(job, 'Applied')}\n\n"
+                            "They can see your resume and your match score. We'll email you when they shortlist, accept or reject you.")
     return {"message": "Successfully applied to job", "applied": True, "status": status}
 
 @router.post("/resumes/{resume_id}/withdraw/{job_id}")
 def withdraw_from_job(resume_id: str, job_id: str, user: dict = Depends(current_user)):
     """Withdraw application from a job"""
     own_resume(resume_id, user)
-    sent = resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"live_job_cache": 0})  # whichever resume applied
+    # Pulled first, whichever resume applied, so a decision the recruiter makes at this moment is in what is kept.
+    sent = resumes_collection.find_one_and_update({"user_id": user["id"], "applied_jobs": job_id}, {"$pull": {"applied_jobs": job_id}},
+                                                  projection={"live_job_cache": 0})
     if sent:  # kept on the account, because the resume itself may be deleted next
         users_collection.update_one({"_id": oid(user["id"])}, {"$set": {f"withdrawn.{job_id}": recruiter_record(sent, job_id)}})
-    resumes_collection.update_many({"user_id": user["id"]}, {"$pull": {"applied_jobs": job_id}})
+        # nobody can open the conversation from the recruiter's side now, so it must not count as unread there
+        messages_collection.update_many({"job_id": job_id, "candidate_id": user["id"], "from": "candidate"}, {"$set": {"read": True}})
     return {"message": "Successfully withdrawn from job", "applied": False}
 
 @router.delete("/resumes/{resume_id}")
@@ -251,7 +263,7 @@ def get_resume_pdf(resume_id: str, user: dict = Depends(current_user)):
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
     job_ids = [ObjectId(j) for j in resume.get("applied_jobs", []) + [resume.get("job_id")] if j and ObjectId.is_valid(j)]
-    allowed = resume["user_id"] == user["id"] or jobs_collection.count_documents(
+    allowed = resume["user_id"] == user["id"] or user.get("approved") and jobs_collection.count_documents(
         {"_id": {"$in": job_ids}, "recruiter_id": user["id"]}, limit=1
     )
     if not allowed:
@@ -304,6 +316,8 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         {"data": feedback.model_dump(), "resume_id": resume_id, "created_at": datetime.utcnow()},
         upsert=True
     )
+    if not resumes_collection.find_one({"_id": resume["_id"]}, {"_id": 1}):  # deleted while the AI was reading it
+        ai_feedback_cache.delete_one({"_id": prompt_hash})
     return feedback
 
 @router.get("/resumes/{resume_id}/recommendations")
@@ -320,8 +334,9 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
 
     for job in jobs:
         applied = sent.get(str(job["_id"]))
-        m = stored_score(applied, job) if applied else \
-            score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
+        if job.get("closed_at") and not applied:
+            continue
+        m = stored_score(applied, job) if applied else score_job(resume, job)
         recommendations.append({
             "job_id": str(job["_id"]),
             "title": job.get("title"),
@@ -330,6 +345,9 @@ def get_job_recommendations(resume_id: str, user: dict = Depends(current_user)):
             "location": job.get("location"),
             "job_type": job.get("job_type"),
             "experience_required": job.get("experience_required"),
+            "closed": bool(job.get("closed_at")),
+            "must_have": m.get("must_have") or [],
+            "years": m.get("years"),
             "similarity_score": m["score"],
             "matched_skills": m["matched_skills"],
             "missing_skills": m["missing_skills"]

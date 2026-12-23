@@ -8,8 +8,9 @@ import subprocess
 import sys
 import threading
 import uuid
+from datetime import datetime
 from functools import lru_cache
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import easyocr
 import numpy as np
@@ -17,7 +18,7 @@ from fastapi import HTTPException
 from PIL import Image
 from sentence_transformers import SentenceTransformer, util
 
-from core import UPLOAD_DIR
+from core import UPLOAD_DIR, Counted
 
 PDF_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_text.py")
 MAX_PDF_SECONDS = 20  # an ordinary CV takes about one, a file built to be slow never ends
@@ -49,8 +50,10 @@ ALIAS_MAP = config.get("ALIAS_MAP", {})
 DOMAIN_SKILLS = config.get("DOMAIN_SKILLS", {})
 SKILL_DEPENDENCIES = config.get("SKILL_DEPENDENCIES", {})
 SEMANTIC_SKILL_GROUPS = [set(g) for g in config.get("SEMANTIC_SKILL_GROUPS", [])]
-# longest first, so "node.js" is read before "js"
-ALIASES = [(re.compile(r'(?<![a-zA-Z0-9])' + re.escape(alias) + r'(?![a-zA-Z0-9])', re.IGNORECASE), target)
+IMPLIED_LANGUAGES = config.get("IMPLIED_LANGUAGES", {})  # who writes Django writes Python
+# longest first, so "node.js" is read before "js"; "multi-node" and "node cluster" are about servers
+ALIASES = [(re.compile(rf'(?<![a-zA-Z0-9{"-" if alias == "node" else ""}])' + r"[\s-]+".join(map(re.escape, alias.split()))
+                       + (r'(?![a-zA-Z0-9-]| (?:cluster|pool|group))' if alias == "node" else r'(?![a-zA-Z0-9])'), re.IGNORECASE), target)
            for alias, target in sorted(ALIAS_MAP.items(), key=lambda x: len(x[0]), reverse=True)]
 
 # ============== NLP PIPELINE ==============
@@ -62,8 +65,22 @@ def beside(skill: str, *words: str) -> List[str]:
 
 # Skills whose name is also an everyday word ("go to market", "R&D", "spend less time") or a company ("Adobe India
 # Hackathon") count only when written unambiguously. After changing these, run scripts/recheck_skill.py on the server.
-UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"],
-                     "r": ["r programming", "r language", "rstudio", "r studio"],
+UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"]
+                           + beside("go", "python", "java", "rust", "c++", "c#", "javascript", "typescript", "ruby", "kotlin", "scala",
+                                    "php", "nodejs", "sql", "grpc", "docker", "kubernetes", "postgresql"),
+                     "r": ["r programming", "r language", "rstudio", "r studio"]
+                          + beside("r", "python", "sql", "sas", "spss", "stata", "matlab", "julia", "tableau", "power bi", "pandas",
+                                   "statistics", "scala"),
+                     # also a first name ("Ruby Kumari"), an adjective ("swift response") and "the numbers tally"
+                     "ruby": ["ruby on rails", "ruby programming", "ruby language", "ruby developer", "using ruby", "in ruby"]
+                             + beside("ruby", "rails", "python", "java", "javascript", "typescript", "php", "perl", "go", "rust", "scala",
+                                      "elixir", "nodejs", "c++", "c#", "sql", "postgresql", "html"),
+                     "swift": ["swiftui", "swift ui", "swift programming", "swift language", "swift developer", "using swift", "in swift", "swift for"]
+                              + beside("swift", "ios", "xcode", "objective c", "uikit", "kotlin", "java", "python", "javascript",
+                                       "typescript", "flutter", "react native", "android", "c++", "c#", "go", "rust"),
+                     "tally": ["tally erp", "tally prime", "tallyprime", "tally software", "in tally", "using tally", "on tally", "of tally"]
+                              + beside("tally", "gst", "tds", "excel", "ms excel", "ms office", "quickbooks", "sap", "zoho", "accounting",
+                                       "accounts", "bookkeeping", "payroll", "taxation", "busy"),
                      "less": ["less css", "lesscss"],  # 1 in 11 job posts said "less" as a word, never the tool
                      # "Spring 2024", "please express your interest", "Sem 5": counted only by full name or beside a related tool
                      "spring": ["spring boot", "springboot", "java spring", "spring java", "spring hibernate", "hibernate spring"]
@@ -121,7 +138,11 @@ NOT_BESIDE = {"leadership": ("our senior executive thought business sales revenu
                              "team teams role roles position positions".split()),  # "our leadership team", "leadership roles"
               "excel": ("who you we".split(), ["at", "in a", "in the", "in this", "in your"]),  # "people who excel", "to excel in this role"
               "devops": (["azure"], []),  # a skill of its own
-              "cypress": ([], "tx texas ca california".split())}
+              "cypress": ([], "tx texas ca california".split()),
+              "react": ([], ["quickly", "fast", "calmly", "swiftly", "promptly", "to change", "to changes", "to changing", "to feedback",
+                             "to incidents", "to customer", "to customers", "to market", "to emergencies", "to unexpected"]),
+              "flask": ("bottom conical volumetric vacuum erlenmeyer thermos shake culture".split(), []),
+              "dart": (["blue"], [])}
 # Products named after their maker: a bare "Tableau" is the tool, but "intern at Salesforce" or "SAP Labs India" is the employer.
 EMPLOYERS = {"salesforce", "tableau", "hubspot", "sap"}
 EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
@@ -146,22 +167,75 @@ def skill_pattern(skill: str) -> re.Pattern:
         end += rf'(?! (?:{"|".join(after)})(?![a-z0-9]))'
     return re.compile(f"{start}(?:{body}){end}")
 
-LEVELS = {  # in a job title or a resume; the first that is found counts
+# What a text says it does not have or need: "no experience in Java", "Kubernetes is not required"
+SKILL_WORDS = r"[^\s.]\S*(?: (?:or|and|nor) [^\s.]\S*)*"
+NEGATED = re.compile(rf"\b(?:no|without|lack of|not) (?:(?:any|prior|previous|hands-on|much) )*(?:(?:experience|knowledge|exposure) (?:in|with|of|on|to)"
+                     rf"|(?:familiar|worked|experienced) (?:with|in|on)) {SKILL_WORDS}"
+                     rf"|{SKILL_WORDS} (?:(?:experience|knowledge) )?(?:is|are) not (?:required|needed|necessary|mandatory)")
+
+JUNIOR = r"\b(junior|jr|entry[\s-]level|freshers?|interns?|internship|trainee|associate)\b"
+LEVELS = {  # in a job title; the first that is found counts
     "senior": re.compile(r"\b(senior|sr|lead|principal|manager|director|head)\b"),
     "mid": re.compile(r"\b(mid|intermediate)\b"),
-    "junior": re.compile(r"\b(junior|jr|entry|fresher|intern|associate)\b"),
+    "junior": re.compile(JUNIOR),
+}
+# In a CV the word must belong to a job: "Team Lead, college fest" is a fresher.
+RESUME_LEVELS = {
+    "senior": re.compile(r"\b(?:senior|sr\.?|lead|principal) (?:\w+ ){0,2}(?:developer|engineer|analyst|designer|consultant|tester|"
+                         r"scientist|accountant|associate|manager|executive|architect|administrator|recruiter|nurse|teacher)\b"
+                         r"|\b(?:tech|technical) lead\b|\b(?:engineering|product|project|program|operations|sales|marketing|account|"
+                         r"hr|finance|delivery|branch|store|general|regional) manager\b|\bdirector of\b"),
+    "mid": re.compile(r"\bmid[\s-]level\b"),
+    "junior": re.compile(JUNIOR),
 }
 # A job description also mentions other people ("report to the engineering manager"), so there the word must sit on the role.
 ROLE = r"[\s-]+(level|role|position|developer|engineer|analyst|designer|consultant|tester|scientist|accountant|associate)"
-DESCRIPTION_LEVELS = {
-    "senior": re.compile(rf"\b(senior|sr|principal){ROLE}\b"),  # not "senior engineers": those are colleagues
-    "mid": re.compile(r"\b(mid|intermediate)[\s-]+level"),
+DESCRIPTION_LEVELS = {  # junior first: "Freshers can apply. You will learn from a senior developer."
     "junior": re.compile(rf"\b(freshers?|internship|(junior|jr|entry|graduate|trainee){ROLE})\b"),
+    "mid": re.compile(r"\b(mid|intermediate)[\s-]+level"),
+    "senior": re.compile(rf"\b(senior|sr|principal){ROLE}\b"),  # not "senior engineers": those are colleagues
 }
 
 
 def level_of(text: str, levels: dict):
     return next((level for level, pattern in levels.items() if pattern.search(text.lower())), None)
+
+# "3+ years", "2 - 4 yrs", "0 to 2 years"; group 1 is the least of them
+YEARS = re.compile(r"(?<![\d.-])(\d{1,2})\s*\+?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b")
+ABOUT_US = re.compile(r"\b(our|we have|we bring|company|founded|established)\b")
+STATED_YEARS = re.compile(r"(?<![\d.-])(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)(?: [\w-]+){0,4}? experience\b"
+                          r"|\bexperience\W{1,3}(?:of )?(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\b")
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_DATE = rf"(?:(?P<m{{0}}>{'|'.join(MONTHS)})[a-z]*\.?,? ?|(?P<n{{0}}>0?[1-9]|1[0-2])/)?(?P<y{{0}}>(?:19|20)\d\d)"
+DATE_RANGE = re.compile(rf"\b{_DATE.format(1)} ?(?:-|–|—|to|till|until) ?(?:(?P<now>present|current|now|today|till date|date)|{_DATE.format(2)})\b")
+MAX_YEARS_ASKED = 15  # more is the age of a company
+
+
+def years_asked(field: str, description: str) -> Optional[int]:
+    """The least years of experience a job asks for: the recruiter's own field, or else what the text says about experience."""
+    if found := YEARS.search(field.lower()):
+        return int(found[1])
+    asked = [int(m[1]) for sentence in re.split(r"[.!?;]\s|\n", description.lower()) if "experience" in sentence
+             for m in YEARS.finditer(sentence) if not ABOUT_US.search(sentence[:m.start()])]
+    return max((y for y in asked if y <= MAX_YEARS_ASKED), default=None)
+
+
+def years_worked(experience: str, whole_text: str, now: datetime) -> Optional[float]:
+    """Years of work a CV shows: what it states, or the dates in its Experience section added up, overlaps once. None
+    when it shows neither, which is not the same as no experience."""
+    stated = [float(m[1] or m[2]) for m in STATED_YEARS.finditer(" ".join(whole_text.lower().split()))]
+    spans = []
+    for d in DATE_RANGE.finditer(re.sub(r"[ \t]+", " ", experience.lower())):
+        month = lambda i: MONTHS.index(d[f"m{i}"]) if d[f"m{i}"] else int(d[f"n{i}"]) - 1 if d[f"n{i}"] else None
+        start = int(d["y1"]) * 12 + (month(1) or 0)
+        end = now.year * 12 + now.month if d["now"] else int(d["y2"]) * 12 + (0 if month(2) is None else month(2) + 1)
+        spans.append((start, end))
+    worked, reached = 0, 0
+    for start, end in sorted(spans):
+        worked += max(0, end - max(start, reached))
+        reached = max(reached, end)
+    return max(stated + ([round(worked / 12, 1)] if spans else []), default=None)
+
 
 class NLPPipeline:
     def __init__(self):
@@ -178,9 +252,9 @@ class NLPPipeline:
         chunks = [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
         return nlp_pipeline.model.encode(chunks, convert_to_tensor=True).mean(dim=0)
 
-    def calculate_semantic_skill_match(self, required_skills: set, candidate_skills: set) -> Dict[str, Any]:
-        """For each required skill, check:
-        1. Exact match in candidate_skills               → score = 1.0
+    def calculate_semantic_skill_match(self, required_skills: set, candidate_skills: set, must_have: tuple = ()) -> Dict[str, Any]:
+        """For each required skill, check (a must-have counts double):
+        1. In candidate_skills, or the language of one   → score = 1.0
         2. Same kind of skill via SEMANTIC_SKILL_GROUPS  → score = 0.85
         3. Related-skill bonus via SKILL_DEPENDENCIES    → score = 0.5
         4. No match                                      → score = 0.0
@@ -190,18 +264,20 @@ class NLPPipeline:
         total_score = 0.0
         matched_skills = []
         missing_skills = []
+        candidate_skills = candidate_skills | {IMPLIED_LANGUAGES[s] for s in candidate_skills if s in IMPLIED_LANGUAGES}
+        weights = {s: 2.0 if s in must_have else 1.0 for s in required_skills}
 
         for req_skill in required_skills:
             # --- Fast path: exact match ---
             if req_skill in candidate_skills:
-                total_score += 1.0
+                total_score += weights[req_skill]
                 matched_skills.append(req_skill)
                 continue
 
             # --- Semantic skill group fallback (0.85 partial credit) ---
             # A reviewed list, not the language model: it also took civil for mechanical engineering and SAP FI for SAP SD.
             if any(req_skill in group and group & candidate_skills for group in SEMANTIC_SKILL_GROUPS):
-                total_score += 0.85
+                total_score += 0.85 * weights[req_skill]
                 matched_skills.append(req_skill)
                 continue
 
@@ -209,7 +285,7 @@ class NLPPipeline:
             if req_skill in SKILL_DEPENDENCIES:
                 deps = SKILL_DEPENDENCIES[req_skill]
                 if any(dep in candidate_skills for dep in deps):
-                    total_score += 0.5
+                    total_score += 0.5 * weights[req_skill]
                     # Knowing Python earns half credit for Django, but Django is still a skill to learn.
                     missing_skills.append(req_skill)
                     continue
@@ -219,7 +295,7 @@ class NLPPipeline:
 
         # Use 80%-threshold denominator so 8/10 skills = full credit
         if len(required_skills) > 0:
-            ratio = min(1.0, total_score / (len(required_skills) * 0.8))
+            ratio = min(1.0, total_score / (sum(weights.values()) * 0.8))
         else:
             ratio = 0.0
 
@@ -283,7 +359,7 @@ class NLPPipeline:
 
     def preprocess_text(self, text: str) -> str:
         """Clean and preprocess text"""
-        text = text.lower()
+        text = re.sub(r'\S+@\S+', ' ', text.lower())  # "py.singh@mail.com" is not Python
         text = re.sub(r'[^a-zA-Z0-9\s+#./-]', ' ', text)  # keep + # . / - for c++, c#, .net, ci/cd, scikit-learn
         text = re.sub(r'\s+', ' ', text)
         return text.strip()
@@ -303,12 +379,12 @@ class NLPPipeline:
         lines = text.split('\n')
         current_section = "header"
 
-        section_keywords = {
+        section_keywords = {  # the first that fits: "Academic Projects" are projects, "Professional Skills" are skills
+            "projects": ["projects", "portfolio"],  # not "github": every contact line has it
+            "skills": ["skills", "technologies", "technical", "competencies"],
             "summary": ["summary", "objective", "profile", "about"],
             "experience": ["experience", "work", "employment", "career", "professional"],
             "education": ["education", "academic", "degree", "university", "college"],
-            "skills": ["skills", "technologies", "technical", "competencies"],
-            "projects": ["projects", "portfolio"]  # not "github": every contact line has it
         }
 
         for line in lines:
@@ -324,8 +400,7 @@ class NLPPipeline:
 
     def extract_skills(self, text: str) -> List[str]:
         """Extract skills from text using keyword matching"""
-        text = self.normalize_aliases(text)
-        text_lower = text.lower()
+        text_lower = NEGATED.sub(" ", self.normalize_aliases(text).lower())
         found_skills = set()
 
         for skill in ALL_SKILLS:
@@ -333,6 +408,11 @@ class NLPPipeline:
                 found_skills.add(skill)
 
         return list(found_skills)
+
+    def resume_skills(self, text: str) -> List[str]:
+        """Skills of a CV. Its first line is kept apart from the next, so "Karthik C" above "Python developer" is a name."""
+        name, _, rest = text.strip().partition("\n")
+        return self.extract_skills(self.preprocess_text(f"{name} . {rest}"))
 
     def calculate_skill_strength(self, text: str, skills: List[str]) -> Dict[str, float]:
         """Calculate skill strength based on frequency and context"""
@@ -379,14 +459,16 @@ class NLPPipeline:
 
     def match_resume_to_job(self, resume_text: str, job_description: str,
                             resume_skills: List[str], job_skills: List[str],
-                            job_title: str = "") -> Dict[str, Any]:
+                            job_title: str = "", must_have: tuple = (), experience: str = "") -> Dict[str, Any]:
         """Match resume to job description by skills and by meaning.
 
         Scoring breakdown:
-          - 60 %  Skill match ratio (exact → same group → dependency fallback)
+          - 60 %  Skill match ratio (exact → same group → dependency fallback), technical skills only: "good communication"
+                  is in every ad. A job that names none we know is compared by meaning alone.
           - 40 %  Full-text semantic similarity (BERT cosine of resume vs JD)
           - +8 %  Job title keyword found in resume header / summary
           - +5 %  Seniority level alignment (junior / mid / senior)
+          - −5 %  For each year of experience missing, when both sides state theirs; at most −15 %
           - ×0.3  Penalty multiplier when skill_match_ratio is exactly 0
         """
         # 1. Text Similarity (40% weight)
@@ -396,14 +478,13 @@ class NLPPipeline:
         resume_skills_lower = set(s.lower() for s in resume_skills)
         job_skills_lower = set(s.lower() for s in job_skills)
 
-        semantic_result = self.calculate_semantic_skill_match(
-            job_skills_lower, resume_skills_lower
-        )
-        skill_match_ratio = semantic_result["skill_match_ratio"]
-        matched_skills = semantic_result["matched_skills"]
-        missing_skills = semantic_result["missing_skills"]
+        technical = job_skills_lower - SOFT_SKILLS
+        skill_match_ratio = self.calculate_semantic_skill_match(technical, resume_skills_lower, must_have)["skill_match_ratio"]
+        listed = self.calculate_semantic_skill_match(job_skills_lower, resume_skills_lower)  # soft skills too, to show
+        matched_skills, missing_skills = listed["matched_skills"], listed["missing_skills"]
 
-        combined_score = (text_similarity * 0.4) + (skill_match_ratio * 0.6)
+        parts = {"skills": skill_match_ratio * 0.6, "fit": text_similarity * 0.4} if technical else {"fit": text_similarity}
+        combined_score = sum(parts.values())
 
         # 3. Job Title Match Bonus (+0.08)
         sections = self.extract_sections(resume_text)
@@ -419,12 +500,19 @@ class NLPPipeline:
         # 4. Seniority Alignment Bonus (+0.05)
         job_seniority = level_of(job_title, LEVELS) or level_of(job_description, DESCRIPTION_LEVELS)
         seniority_bonus = 0.0
-        if job_seniority and level_of(resume_text, LEVELS) == job_seniority:
+        if job_seniority and level_of(resume_text, RESUME_LEVELS) == job_seniority:
             seniority_bonus = 0.05
             combined_score += seniority_bonus
 
-        # 5. Irrelevant Match Penalty
-        if skill_match_ratio == 0.0:
+        # 5. Years of experience, only when the job asks for some and the resume shows how many there are
+        asked = years_asked(experience, job_description)
+        worked = years_worked(sections["experience"], resume_text, datetime.utcnow()) if asked else None
+        short = max(0.0, asked - worked) if worked is not None else 0.0
+        years_penalty = min(0.15, 0.05 * short) if short > 0.5 else 0.0
+        combined_score -= years_penalty
+
+        # 6. Irrelevant Match Penalty
+        if technical and skill_match_ratio == 0.0:
             combined_score *= 0.3
 
         # Clamp between 0.0 and 1.0; never a perfect score while the job still lists skills to learn
@@ -435,8 +523,9 @@ class NLPPipeline:
             "text_similarity": round(text_similarity * 100, 2),
             "skill_match_ratio": round(skill_match_ratio * 100, 2),
             # points each part added, so a ranking can be explained (before the no-skills penalty and the cap)
-            "parts": {"skills": round(skill_match_ratio * 60), "fit": round(text_similarity * 40),
-                      "title": round(title_match_bonus * 100), "level": round(seniority_bonus * 100)},
+            "parts": {name: round(points * 100) for name, points in
+                      {**parts, "title": title_match_bonus, "level": seniority_bonus, "years": -years_penalty}.items()},
+            "years": {"asked": asked, "has": worked} if asked else None,
             "matched_skills": matched_skills,
             "missing_skills": missing_skills,
         }
@@ -452,7 +541,9 @@ class NLPPipeline:
             if matches > 0:
                 domain_scores[domain] = matches / len(domain_skill_list)
                 
-        # Fallback to foundational tech skills if the resume is basically blank
+        # A field we know no skills for gets no guess; a resume with no skills at all starts with the basics
+        if not domain_scores and current_skills_lower:
+            return []
         if not domain_scores:
             fallback = ["python", "javascript", "sql", "git", "html"]
             return [f for f in fallback if f not in current_skills_lower][:num_recommendations]
@@ -475,17 +566,18 @@ nlp_pipeline = NLPPipeline()
 
 
 def read_resume_pdf(content: bytes) -> Tuple[str, str, List[str]]:
-    """Saves an uploaded PDF and returns (file path, its text with aliases normalised, its skills)."""
+    """Saves an uploaded PDF and returns (file path, its text, its skills)."""
     file_path = f"{UPLOAD_DIR}/{uuid.uuid4()}.pdf"  # never the client's filename (it can contain "../"); "/" so paths work on every OS
     with open(file_path, "wb") as f:
         f.write(content)
     try:
-        text = nlp_pipeline.normalize_aliases(nlp_pipeline.extract_text_from_pdf(file_path))
+        text = nlp_pipeline.extract_text_from_pdf(file_path)
     except ReaderBusy:
         os.remove(file_path)
         raise HTTPException(status_code=503, detail="We're reading other CVs right now. Try again in a minute.")
     if not text.strip():
         os.remove(file_path)
-        raise HTTPException(status_code=422, detail="We couldn't read any text in this PDF. If it has a password, save a copy "
-                                                    "without one; if it's a photo, try a clearer scan.")
-    return file_path, text, nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text))
+        # counted against the upload limit: reading a file made to be slow keeps the server busy for 20 seconds
+        raise Counted(status_code=422, detail="We couldn't read any text in this PDF. If it has a password, save a copy "
+                                              "without one; if it's a photo, try a clearer scan.")
+    return file_path, text, nlp_pipeline.resume_skills(text)

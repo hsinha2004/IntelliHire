@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import smtplib
+import threading
 import time
 from datetime import datetime
 from email.message import EmailMessage
@@ -22,6 +23,7 @@ from fastapi import Depends, Header, HTTPException, UploadFile
 import httpx
 from pydantic import BaseModel, ValidationError
 from pymongo import MongoClient
+from pymongo.errors import ConnectionFailure
 
 load_dotenv()
 
@@ -37,40 +39,40 @@ applications_collection = db["applications"]
 ai_usage_collection = db["ai_usage"]
 signups_collection = db["signups"]  # sign-up links not yet used; gone after a day
 failures_collection = db["failures"]  # failed calls to Gemini, job boards, GitHub and email, counted per day
+messages_collection = db["messages"]  # what recruiters and applicants write to each other, per job and candidate
 
 def create_indexes():
-    """Run at start (and by the tests after they reset the database)."""
-    # Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
-    try:
-        users_collection.create_index("email", unique=True)
-    except Exception as e:  # duplicate emails already stored, or the DB is not reachable yet
-        print(f"Warning: could not enforce unique emails: {e}")
-    try:
-        ai_usage_collection.create_index("created_at", expireAfterSeconds=2 * 86400)  # daily counters are useless after a day
-    except Exception as e:
-        print(f"Warning: could not set AI usage expiry: {e}")
-    try:
-        failures_collection.create_index("created_at", expireAfterSeconds=8 * 86400)  # a week for the weekly summary
-    except Exception as e:
-        print(f"Warning: could not set failure expiry: {e}")
-    try:
-        signups_collection.create_index("email", unique=True)
-        signups_collection.create_index("expires", expireAfterSeconds=0)
-    except Exception as e:
-        print(f"Warning: could not set sign-up indexes: {e}")
-    # One application per candidate and job, also when two resumes are sent at the same moment.
-    try:
-        resumes_collection.create_index([("user_id", 1), ("applied_jobs", 1)], unique=True,
-                                        partialFilterExpression={"applied_jobs": {"$type": "string"}})
-    except Exception as e:
-        print(f"Warning: could not make applications unique: {e}")
-    # One tracker entry per portal job and per job link, so a double-click on Apply cannot add two.
-    for field in ("job_id", "url"):
+    """Run at start (and by the tests after they reset the database). Each on its own: one that fails, because old data
+    breaks its rule or the database is not reachable yet, must not stop the others."""
+    once = lambda field: {"unique": True, "partialFilterExpression": {field: {"$type": "string"}}}
+    for collection, keys, options in (
+        # Emails are stored lower-case so "Harsh@Gmail.com" and "harsh@gmail.com" are one account.
+        (users_collection, "email", {"unique": True}),
+        (signups_collection, "email", {"unique": True}),
+        (signups_collection, "expires", {"expireAfterSeconds": 0}),
+        (ai_usage_collection, "created_at", {"expireAfterSeconds": 2 * 86400}),  # daily counters are useless after a day
+        (failures_collection, "created_at", {"expireAfterSeconds": 8 * 86400}),  # a week for the weekly summary
+        # One application per candidate and job, also when two resumes are sent at the same moment.
+        (resumes_collection, [("user_id", 1), ("applied_jobs", 1)], once("applied_jobs")),
+        # One tracker entry per portal job and per job link, so a double-click on Apply cannot add two.
+        (applications_collection, [("user_id", 1), ("job_id", 1)], once("job_id")),
+        (applications_collection, [("user_id", 1), ("url", 1)], once("url")),
+        # The lookups behind every page, so they stay fast with thousands of people.
+        (resumes_collection, [("user_id", 1), ("created_at", -1)], {}),
+        (resumes_collection, "applied_jobs", {}),
+        (resumes_collection, "job_id", {}),
+        (applications_collection, "user_id", {}),
+        (jobs_collection, "recruiter_id", {}),
+        (ai_feedback_cache, "resume_id", {}),
+        (messages_collection, [("job_id", 1), ("candidate_id", 1), ("at", 1)], {}),
+        (messages_collection, "candidate_id", {}),
+    ):
         try:
-            applications_collection.create_index([("user_id", 1), (field, 1)], unique=True,
-                                                 partialFilterExpression={field: {"$type": "string"}})
+            collection.create_index(keys, **options)
         except Exception as e:
-            print(f"Warning: could not make tracked {field}s unique: {e}")
+            print(f"Warning: could not create the index {keys} on {collection.name}: {e}")
+            if isinstance(e, ConnectionFailure):  # every other one would wait 30 seconds for the same answer
+                return
 
 create_indexes()
 
@@ -90,7 +92,8 @@ def parse_mongo_id(doc):
     return doc
 
 def oid(id_str: str) -> ObjectId:
-    if not ObjectId.is_valid(id_str):
+    # Only as we write them: "ABC..." finds the same job as "abc...", but would count as another one in lists of applied jobs.
+    if not ObjectId.is_valid(id_str) or str(ObjectId(id_str)) != id_str:
         raise HTTPException(status_code=400, detail="Invalid ID format")
     return ObjectId(id_str)
 
@@ -113,14 +116,19 @@ def read_pdf_upload(file: UploadFile) -> bytes:
 SECRET_KEY = (os.getenv("SECRET_KEY") or secrets.token_hex(32)).encode()
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 
+_scrypt_slots = threading.BoundedSemaphore(2)  # each check needs 16 MB, so 31 sign-ins at once would need half the server
+
+def _scrypt(password: str, salt: bytes) -> str:
+    with _scrypt_slots:
+        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
 def hash_password(password: str) -> str:
     salt = os.urandom(16)
-    return salt.hex() + "$" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+    return salt.hex() + "$" + _scrypt(password, salt)
 
 def verify_password(password: str, stored: str) -> bool:
     salt_hex, _, digest = stored.partition("$")
-    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1).hex()
-    return secrets.compare_digest(candidate, digest)
+    return secrets.compare_digest(_scrypt(password, bytes.fromhex(salt_hex)), digest)
 
 def make_token(user_id: str) -> str:
     payload = f"{user_id}.{int(time.time()) + TOKEN_TTL_SECONDS}"
@@ -158,9 +166,10 @@ def current_recruiter(user: dict = Depends(current_user)) -> dict:
     return user
 
 def approved_recruiter(user: dict = Depends(current_recruiter)) -> dict:
-    """Posting jobs and uploading CVs fill the disk and run OCR, so a fresh sign-up cannot do either until approved."""
+    """Everything that reaches candidates or their CVs. A fresh sign-up can do none of it until approved, nor a recruiter
+    whose approval was taken back."""
     if not user.get("approved"):
-        raise HTTPException(status_code=403, detail="Your recruiter account is waiting for approval. You can post jobs and add CVs once it is approved.")
+        raise HTTPException(status_code=403, detail="Your recruiter account is waiting for approval. You can post jobs and see applicants once it is approved.")
     return user
 
 def own_resume(resume_id: str, user: dict) -> dict:
@@ -183,9 +192,12 @@ def remove_resumes(query: dict):
         ai_feedback_cache.delete_many({"resume_id": str(r["_id"])})
     resumes_collection.delete_many(query)
 
-def latest_resume(user_id: str) -> Optional[dict]:
-    # without the saved live jobs (up to 50 full descriptions): no caller reads them, the weekly email only the location
-    return resumes_collection.find_one({"user_id": user_id}, {"live_job_cache.jobs": 0}, sort=[("created_at", -1)])
+def active_resume(user_id: str) -> Optional[dict]:
+    """The resume that match scores use: the one the candidate chose, or else the newest."""
+    light = {"live_job_cache.jobs": 0}  # not the saved live jobs, up to 50 full descriptions
+    chosen = (users_collection.find_one({"_id": ObjectId(user_id)}, {"active_resume_id": 1}) or {}).get("active_resume_id")
+    return (chosen and resumes_collection.find_one({"_id": ObjectId(chosen), "user_id": user_id}, light)) \
+        or resumes_collection.find_one({"user_id": user_id}, light, sort=[("created_at", -1)])
 
 def with_learned(resume: Optional[dict], user: dict) -> Optional[dict]:
     """The resume for match scores, with skills the user marked as learned counted as theirs."""
@@ -194,7 +206,7 @@ def with_learned(resume: Optional[dict], user: dict) -> Optional[dict]:
     return resume
 
 def scoring_resume(user: dict) -> Optional[dict]:
-    return with_learned(latest_resume(user["id"]), user)
+    return with_learned(active_resume(user["id"]), user)
 
 def sign(purpose: str, value: str) -> str:
     """HMAC for links that act without a login, such as unsubscribe."""
@@ -202,11 +214,12 @@ def sign(purpose: str, value: str) -> str:
 
 def note_failure(source: str, error) -> None:
     """Logs a failed outside call and counts it for today, so outages show in the weekly summary after logs are gone."""
+    error = re.sub(r"[^\s<>]+@[^\s<>]+", "(address)", str(error))  # a refused email names the person it was for
     print(f"{source} failed: {error}")
     try:
         failures_collection.update_one(
             {"_id": f"{source}:{datetime.utcnow():%Y-%m-%d}"},
-            {"$inc": {"count": 1}, "$set": {"source": source, "last_error": str(error)[:300]},
+            {"$inc": {"count": 1}, "$set": {"source": source, "last_error": error[:300]},
              "$setOnInsert": {"created_at": datetime.utcnow()}}, upsert=True)
     except Exception as e:  # counting must never turn a handled failure into a crash
         print(f"Could not count the failure: {e}")
@@ -219,9 +232,13 @@ AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT") or 30)
 AI_IP_DAILY_LIMIT = int(os.getenv("AI_IP_DAILY_LIMIT") or 100)
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
+class Counted(HTTPException):
+    """A failure that still used up what a daily cap protects, such as an AI answer nobody could use."""
+
 @contextmanager
 def daily_caps(caps: list):
-    """Counts one use against each (key, limit, message) for today, 429 once one is used up; a failed use is not counted."""
+    """Counts one use against each (key, limit, message) for today, 429 once one is used up. A failed use is not counted,
+    unless it is a Counted one."""
     day = f"{datetime.utcnow():%Y-%m-%d}"
     counted = []
     def undo():
@@ -239,6 +256,8 @@ def daily_caps(caps: list):
             raise HTTPException(status_code=429, detail=message)
     try:
         yield
+    except Counted:
+        raise
     except Exception:
         undo()
         raise
@@ -256,7 +275,8 @@ AI_MODEL = "gemini-3.5-flash-lite"
 AI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{AI_MODEL}:generateContent"
 
 def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> ModelT:
-    """Asks Gemini for a JSON object and validates it against `model`; 502 when the answer is unusable."""
+    """Asks Gemini for a JSON object and validates it against `model`; 502 when the answer is unusable. An answer that came
+    too late or broken was still made, so it counts against the daily limits."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not set")
@@ -276,7 +296,10 @@ def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> Model
         return model.model_validate_json(text.strip())  # also refuses half an emoji, which could not be saved
     except (json.JSONDecodeError, ValidationError, TypeError, KeyError, IndexError) as e:  # KeyError: answer blocked or empty
         note_failure("gemini", f"malformed answer: {e}")
-        raise HTTPException(status_code=502, detail="The AI returned an unusable answer, please try again")
+        raise Counted(status_code=502, detail="The AI returned an unusable answer, please try again")
+    except httpx.ReadTimeout as e:
+        note_failure("gemini", f"no answer in time: {e}")
+        raise Counted(status_code=502, detail="The AI took too long to answer, please try again shortly")
     except Exception as e:
         note_failure("gemini", e)
         raise HTTPException(status_code=502, detail="The AI service is unavailable, please try again shortly")
@@ -290,63 +313,105 @@ def email_configured() -> bool:
 
 LINK_LINE = re.compile(r"^(?P<label>[^:]{1,60}?[:?])\s+(?P<url>https?://\S+)$")  # "Sign in: https://..."
 INLINE_URL = re.compile(r"https?://[^\s<>\"]+[^\s<>\".,;:!?)]")
-UNSUBSCRIBE_PATHS = ("/api/email/unsubscribe?", "/api/email/updates_off?")
-BUTTON = ("display:inline-block;background:#F2A900;color:#121212;font-weight:700;font-size:15px;text-decoration:none;"
-          "padding:12px 22px;border-radius:6px")
+OFF_LINKS = ("unsubscribe", "updates_off", "summary_off")  # the /api/email/ links that stop an email
+SANS = "font-family:Barlow,'Segoe UI',Helvetica,Arial,sans-serif"
+BOARD = "font-family:'Barlow Condensed','Arial Narrow',Arial,sans-serif;text-transform:uppercase;letter-spacing:.03em"
+BUTTON = "display:inline-block;padding:11px 20px;font-size:15px;font-weight:600;text-decoration:none"
+COUNTS = re.compile(r"\d+ [a-z]+(, \d+ [a-z]+)+")  # "5 applied, 1 waiting": columns on the board
+STATUS_COLORS = {"shortlisted": "#F2A900", "accepted": "#8FDA99", "not selected": "#A9ABA6"}  # as on the site's boards
 
 
 def is_unsubscribe(url: str) -> bool:
-    return url.startswith(tuple(APP_URL + path for path in UNSUBSCRIBE_PATHS))
+    return url.startswith(tuple(f"{APP_URL}/api/email/{purpose}?" for purpose in OFF_LINKS))
 
 
-def email_html(subject: str, text: str) -> str:
-    """The plain-text email as a branded page. A "Label: link" line to this site becomes a button and an unsubscribe
-    link a footer button; other people's links (recruiters, job boards) stay plain links showing where they go."""
+def board_row(title: str, place: str, status: str, *details: str) -> str:
+    """One job in an email's text. Other people's words lose their tabs and line breaks here, so they cannot add rows."""
+    clean = lambda s: " ".join((s or "").split())
+    return "\n".join(["\t".join(map(clean, (title, place, status))), *filter(None, map(clean, details))])
+
+
+def status_color(status: str) -> str:
+    score = re.match(r"(\d+)% match$", status)
+    if score:
+        return "#8FDA99" if int(score[1]) >= 75 else "#F4F4F0" if int(score[1]) >= 50 else "#FF7A6E"
+    return "#F2A900" if status.endswith(" new") and status != "0 new" else STATUS_COLORS.get(status.lower(), "#F4F4F0")
+
+
+def email_html(text: str) -> str:
+    """The plain-text email as a page: a letter, plus the site's departure board for jobs. Blank lines separate parts:
+    a line with tabs (board_row) is a job on the board, "> " lines are somebody else's words, a "Label: link" line to
+    this site is a button and an unsubscribe link goes to the footer. Other people's links show where they go."""
     esc = lambda s: html.escape(s, quote=True)
-    linked = lambda s: INLINE_URL.sub(lambda m: f'<a href="{m[0]}" style="color:#8A5F00">{m[0]}</a>', esc(s))
+    linked = lambda s: INLINE_URL.sub(lambda m: f'<a href="{m[0]}" style="color:#121212">{m[0]}</a>', esc(s))
     ours = lambda url: url == APP_URL or url.startswith(APP_URL + "/")  # not a look-alike such as APP_URL + ".evil.com"
-    out, lines, unsubscribe = [], [], None
+    host = lambda url: esc(urlparse(url).hostname or "link")
+    out, board, unsubscribe = [], [], None
+    # The board is the dark thing in an email, so a button next to one is only outlined.
+    fill, ink = ("#FFFFFF", "#121212") if "\t" in text else ("#121212", "#FFFFFF")
 
-    def flush():
-        if lines:
-            out.append(f'<p style="margin:0 0 16px">{"<br>".join(lines)}</p>')
-            lines.clear()
+    def flush_board():
+        if board:
+            out.append(f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#121212" style="background:#121212;border-radius:6px;margin:4px 0 24px">{"".join(board)}</table>')
+            board.clear()
 
-    for line in text.strip().split("\n"):
-        line, m = line.strip(), LINK_LINE.match(line.strip())
-        if not line:
-            flush()
-        elif m and is_unsubscribe(m["url"]):
-            unsubscribe = m["url"]
-        elif m and ours(m["url"]):
-            flush()
-            out.append(f'<p style="margin:4px 0 20px"><a href="{esc(m["url"])}" style="{BUTTON}">{esc(m["label"].rstrip(":"))}</a></p>')
-        elif m:
-            lines.append(f'{esc(m["label"])} <a href="{esc(m["url"])}" style="color:#8A5F00">{esc(urlparse(m["url"]).hostname or "link")}</a>')
-        elif set(line) == {"-"}:
-            flush()
-            out.append('<hr style="border:none;border-top:1px solid #E4E4DF;margin:0 0 16px">')
-        else:
-            lines.append("&bull; " + linked(line[2:]) if line.startswith("- ") else linked(line))
-    flush()
-    footer = (f'<br><br><a href="{esc(unsubscribe)}" style="display:inline-block;padding:6px 14px;border:1px solid #C9C9C3;'
-              f'border-radius:6px;color:#55554F;text-decoration:none">Unsubscribe</a>') if unsubscribe else ""
-    return f"""<!doctype html><html><body style="margin:0;padding:0;background:#ECEDEA">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECEDEA"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFFFF;border-radius:12px;border-top:4px solid #F2A900;font-family:Barlow,'Segoe UI',Helvetica,Arial,sans-serif;color:#121212">
-<tr><td style="padding:20px 28px 0"><img src="{APP_URL}/logo.png" width="32" height="31" alt="" style="vertical-align:middle;border:0"><span style="font-size:18px;font-weight:700;vertical-align:middle;margin-left:10px">IntelliHire</span></td></tr>
-<tr><td style="padding:20px 28px 4px;font-size:15px;line-height:1.6"><h1 style="font-size:21px;line-height:1.3;margin:0 0 20px">{esc(subject)}</h1>{"".join(out)}</td></tr>
-<tr><td style="padding:16px 28px 24px;border-top:1px solid #E4E4DF;font-size:12px;line-height:1.5;color:#6B6B66">Sent by IntelliHire, <a href="{APP_URL}" style="color:#6B6B66">{esc(urlparse(APP_URL).hostname or "")}</a>{footer}</td></tr>
-</table></td></tr></table></body></html>"""
+    for part in re.split(r"\n\s*\n", text.strip()):
+        lines = [line.strip() for line in part.split("\n")]
+        quoted = lines[0].startswith(">")
+        if lines[0].count("\t") == 2 and not quoted:
+            title, place, status = lines[0].split("\t")
+            details, counts = [], ""
+            for line in lines[1:]:
+                m = LINK_LINE.match(line)
+                if COUNTS.fullmatch(line):
+                    cells = "".join(f'<td width="20%" style="{BOARD};letter-spacing:0;text-transform:none;color:#A9ABA6;font-size:12px;line-height:1.4">'
+                                    f'<span style="font-size:18px;color:{"#A9ABA6" if n == "0" else "#F4F4F0"}">{n}</span><br>{word.capitalize()}</td>'
+                                    for n, word in (count.split(" ") for count in line.split(", ")))
+                    counts = f'<tr><td colspan="2" style="padding:0 18px 15px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{cells}</tr></table></td></tr>'
+                    continue
+                details.append(f'<a href="{esc(m["url"])}" style="color:#F4F4F0">{esc(m["label"].rstrip(":"))} {host(m["url"])}</a>' if m else esc(line))
+            edge = "border-top:1px solid #333538;" if board else ""
+            board.append(
+                f'<tr><td valign="top" style="{edge}padding:15px 12px 15px 18px;{BOARD};color:#F4F4F0;font-size:18px;line-height:1.3;font-weight:600">{esc(title)}'
+                f'<div style="color:#A9ABA6;font-size:14px;line-height:1.5;font-weight:400">{"<br>".join(filter(None, [esc(place), *details]))}</div></td>'
+                f'<td valign="top" align="right" style="{edge}padding:15px 18px 15px 0;{BOARD};color:{status_color(status)};font-size:18px;line-height:1.3;font-weight:600;white-space:nowrap">{esc(status)}</td></tr>{counts}')
+            continue
+        flush_board()
+        if quoted:
+            words = "<br>".join(linked(line.lstrip("> ") if line.startswith(">") else line) for line in lines)
+            out.append(f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td bgcolor="#F1F2EF" style="background:#F1F2EF;border-radius:6px;padding:16px 18px">{words}</td></tr></table>')
+            continue
+        kept = []
+        for line in lines:
+            m = LINK_LINE.match(line)
+            if m and is_unsubscribe(m["url"]):
+                unsubscribe = m["url"]
+            elif m and ours(m["url"]):
+                kept.append(f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 8px"><tr><td bgcolor="{fill}" style="background:{fill};border:1px solid #121212;border-radius:6px"><a href="{esc(m["url"])}" style="{BUTTON};color:{ink}">{esc(m["label"].rstrip(":"))}</a></td></tr></table>')
+            elif m:
+                kept.append(f'{esc(m["label"])} <a href="{esc(m["url"])}" style="color:#121212">{host(m["url"])}</a><br>')
+            else:
+                kept.append(linked(line) + "<br>")
+        if kept:
+            out.append(f'<div style="margin:0 0 18px">{"".join(kept).removesuffix("<br>")}</div>')
+    flush_board()
+    footer = (f' &nbsp; <a href="{esc(unsubscribe)}" style="color:#5F6368;border:1px solid #D4D6D2;border-radius:5px;padding:4px 10px;text-decoration:none;white-space:nowrap">Unsubscribe</a>') if unsubscribe else ""
+    # Left-aligned on plain white, so it reads as a letter; "light only" stops mail apps recolouring half of it.
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light only"></head>
+<body style="margin:0;padding:0;background:#FFFFFF"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF">
+<tr><td style="padding:24px 20px 0;{SANS};color:#121212;font-size:17px;font-weight:700"><img src="{APP_URL}/logo.png" width="30" height="29" alt="" style="vertical-align:middle;border:0;background:#FFFFFF;border-radius:15px"><span style="vertical-align:middle;margin-left:9px">IntelliHire</span></td></tr>
+<tr><td style="padding:24px 20px 8px;{SANS};color:#121212;font-size:16px;line-height:1.55;overflow-wrap:anywhere;word-break:break-word">{"".join(out)}</td></tr>
+<tr><td style="padding:0 20px 28px"><div style="border-top:1px solid #D4D6D2;padding-top:16px;{SANS};font-size:13px;line-height:2;color:#5F6368">Sent by IntelliHire, <a href="{APP_URL}" style="color:#5F6368">{host(APP_URL)}</a>{footer}</div></td></tr>
+</table></body></html>"""
 
 
 def send_email(to: str, subject: str, body: str):
-    """Mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...): plain text plus a branded HTML version."""
+    """Mail over SMTP with STARTTLS (works with Brevo, Resend, Gmail app passwords...): plain text plus an HTML version."""
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = os.environ["MAIL_FROM"], to, subject
     msg["Date"], msg["Message-ID"] = formatdate(), make_msgid(domain=urlparse(APP_URL).hostname)
     msg.set_content(body)
-    msg.add_alternative(email_html(subject, body), subtype="html")
+    msg.add_alternative(email_html(body), subtype="html")
     stop = next((m["url"] for m in map(LINK_LINE.match, reversed(body.split("\n"))) if m and is_unsubscribe(m["url"])), None)
     if stop:  # Gmail and others show their own Unsubscribe button for these, which sends a POST to the link
         msg["List-Unsubscribe"], msg["List-Unsubscribe-Post"] = f"<{stop}>", "List-Unsubscribe=One-Click"

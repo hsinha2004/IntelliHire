@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { authAPI, errorMessage as errorText } from "../services/api";
@@ -64,7 +64,7 @@ export const ForgotPassword = () => {
           <div className="form-group">
             <label htmlFor="email" className="form-label">Email Address</label>
             <input
-              type="email" id="email" autoComplete="username" className="form-input" placeholder="Enter your email"
+              type="email" id="email" autoComplete="username" maxLength={254} className="form-input" placeholder="Enter your email"
               value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isLoading}
             />
           </div>
@@ -82,9 +82,15 @@ export const ResetPassword = ({ signUp = false }) => {
   const token = params.get("token") || "";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [role, setRole] = useState(null); // of the account a sign-up link makes; it cannot be changed later
   const [error, setError] = useState(token ? null : "This link is incomplete. Open the newest one from your email.");
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (signUp && token) authAPI.signUpRole(token).then((res) => setRole(res.data.role),
+      (err) => setError(errorText(err, "Couldn't check this link. Open the newest one from your email.")));
+  }, [signUp, token]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -106,20 +112,26 @@ export const ResetPassword = ({ signUp = false }) => {
 
   return (
     <AuthCard error={error} {...(signUp
-      ? { title: "Choose a password", subtitle: "Saving it creates your account", ask: "Already have an account?" }
+      ? { title: "Choose a password", subtitle: `Saving it creates your ${role ? `${role} ` : ""}account`, ask: "Already have an account?" }
       : { title: "Choose a new password", subtitle: "This signs you out on every other device" })}>
+      {role && (
+        <p className="cc-note" style={{ margin: "0 0 16px" }}>
+          {role === "recruiter" ? "A recruiter account posts jobs and ranks applicants. Looking for a job yourself?" : "A candidate account matches your resume to jobs. Hiring people instead?"}{" "}
+          <Link to="/register" className="form-link">Sign up again with the other role</Link>, because it can't be changed later.
+        </p>
+      )}
       <form onSubmit={handleSubmit} className="auth-form">
         <div className="form-group">
           <label htmlFor="password" className="form-label">{signUp ? "Password (8+ characters)" : "New password"}</label>
           <input
-            type="password" id="password" className="form-input" minLength={8} autoComplete="new-password"
+            type="password" id="password" className="form-input" minLength={8} maxLength={128} autoComplete="new-password"
             value={password} onChange={(e) => setPassword(e.target.value)} required disabled={isLoading || !token}
           />
         </div>
         <div className="form-group">
           <label htmlFor="confirm" className="form-label">Confirm password</label>
           <input
-            type="password" id="confirm" className="form-input" minLength={8} autoComplete="new-password"
+            type="password" id="confirm" className="form-input" minLength={8} maxLength={128} autoComplete="new-password"
             value={confirm} onChange={(e) => setConfirm(e.target.value)} required disabled={isLoading || !token}
           />
         </div>

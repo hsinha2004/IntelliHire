@@ -44,6 +44,26 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  # What the server builds at a deploy, so a broken image or nginx config shows here first.
+  images:
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - name: The site answers through nginx, also after the backend got a new address
+        run: |
+          answers() { curl -fsS --retry 60 --retry-delay 3 --retry-all-errors --max-time 10 http://localhost/api/ | grep -q IntelliHire; }
+          docker compose --profile local-db up -d
+          answers
+          docker compose stop backend
+          docker run -d --network "$(basename "$PWD" | tr 'A-Z' 'a-z')_default" public.ecr.aws/docker/library/nginx:alpine-slim  # takes the freed address
+          docker compose start backend
+          answers
+      - if: failure()
+        run: docker compose logs --tail 60
+
   # The candidate's core loop in a real browser against the real API: upload, skills, tracker, a new resume.
   e2e:
     runs-on: ubuntu-latest

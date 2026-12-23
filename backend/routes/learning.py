@@ -7,7 +7,7 @@ from typing import List, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from core import (ai_quota, applications_collection, current_user, db, ai_json, latest_resume, oid, resumes_collection,
+from core import (active_resume, ai_quota, applications_collection, current_user, db, ai_json, oid, resumes_collection,
                   users_collection)
 from nlp import DOMAIN_SKILLS
 from routes.applications import rescore_all
@@ -65,14 +65,13 @@ Give 2-4 resources. Never invent URLs; names only."""
 @router.get("/learning-plan")
 def get_learning_plan(user: dict = Depends(current_user)):
     """Missing skills across the user's active tracked jobs, most wanted first (resume gaps when nothing is tracked)."""
-    counts = Counter()
+    counts, source = Counter(), "resume"
     for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}, "match": {"$ne": None}},
                                             {"match.missing_skills": 1}):
         counts.update(set(app["match"].get("missing_skills", [])))
-    source = "tracker"
-    if not counts:
-        source = "resume"
-        counts.update({s: 0 for s in (latest_resume(user["id"]) or {}).get("skill_gaps", [])})
+        source = "tracker"  # also when those jobs miss nothing: then there is nothing to learn, and nothing to guess
+    if source == "resume":
+        counts.update({s: 0 for s in (active_resume(user["id"]) or {}).get("skill_gaps", [])})
 
     learned = user.get("learned_skills", [])
     skills = [s for s, _ in counts.most_common(MAX_SKILLS)]

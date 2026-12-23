@@ -33,6 +33,8 @@ api.interceptors.response.use(
 export const errorMessage = (err, fallback) =>
   typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
 
+export const MAX_PDF_BYTES = 10 * 1024 * 1024; // as MAX_UPLOAD_BYTES in the backend
+
 // Authentication API (using existing backend endpoints)
 export const authAPI = {
   register: (data) => api.post("/auth/register", data),
@@ -49,6 +51,7 @@ export const authAPI = {
   forgotPassword: (email) => api.post("/auth/forgot-password", { email }),
 
   resetPassword: (token, password) => api.post("/auth/reset-password", { token, password }),
+  signUpRole: (token) => api.post("/auth/sign-up-role", { token }),
   confirmSignUp: (token, password) => api.post("/auth/confirm-sign-up", { token, password }),
 
   config: () => api.get("/auth/config"),
@@ -60,6 +63,7 @@ export const accountAPI = {
   get: () => api.get("/users/me"),
   rename: (name) => api.patch("/users/me", { name }),
   changePassword: (current_password, new_password) => api.put("/users/me/password", { current_password, new_password }),
+  changeEmail: (email, password) => api.put("/users/me/email", { email, password }),
   remove: (email, password) => api.delete("/users/me", { data: { email, password } }),
   signOutEverywhere: () => api.post("/users/me/sign-out-everywhere"),
   linkGithub: (username) => api.put("/users/me/github", { username }), // "" unlinks
@@ -76,6 +80,8 @@ export const applicationsAPI = {
   tailor: (id) => api.post(`/applications/${id}/tailor`),
   startInterview: (id) => api.post(`/applications/${id}/interview`),
   answerInterview: (id, index, answer) => api.post(`/applications/${id}/interview/${index}/answer`, { answer }),
+  messages: (id) => api.get(`/applications/${id}/messages`),
+  reply: (id, message) => api.post(`/applications/${id}/messages`, { message }),
 };
 
 // Learning plan API
@@ -103,6 +109,8 @@ export const resumeAPI = {
     });
   },
   
+  use: (resumeId) => api.put(`/resumes/${resumeId}/active`), // match scores and the AI tools follow it
+
   getById: (resumeId) => api.get(`/resumes/${resumeId}`),
   
   getUserResumes: (userId) => api.get(`/users/${userId}/resumes`),
@@ -128,6 +136,7 @@ export const jobsAPI = {
   create: (data) => api.post("/jobs/", data),
 
   update: (jobId, data) => api.put(`/jobs/${jobId}`, data),
+  setClosed: (jobId, closed) => api.put(`/jobs/${jobId}/closed`, { closed }),
   
   delete: (jobId) => api.delete(`/jobs/${jobId}`),
   
@@ -145,6 +154,7 @@ export const jobsAPI = {
     });
   },
   
+  getMessages: (jobId, resumeId) => api.get(`/jobs/${jobId}/candidates/${resumeId}/messages`),
   messageCandidate: (jobId, resumeId, message) => api.post(`/jobs/${jobId}/candidates/${resumeId}/message`, { message }),
   removeCandidate: (jobId, resumeId) => api.delete(`/jobs/${jobId}/candidates/${resumeId}`), // CVs the recruiter uploaded
   updateCandidateStatus: (jobId, resumeId, status) => 
@@ -155,5 +165,3 @@ export const jobsAPI = {
 // Live Jobs API
 export const getLiveJobs = (resumeId, location = 'in', limit = 20, refresh = false) =>
   api.get(`/resumes/${resumeId}/live-jobs`, { params: { location, limit, refresh } });
-
-export default api;

@@ -117,6 +117,9 @@ const Register = () => {
                     placeholder="Enter your full name"
                     className="form-input"
                     required
+                    maxLength={100}
+                    pattern=".*\S.*"
+                    title="Your name"
                     disabled={isLoading}
                   />
                 </div>
@@ -137,12 +140,13 @@ const Register = () => {
                     placeholder="Enter your email"
                     className="form-input"
                     required
+                    maxLength={254}
                     disabled={isLoading}
                   />
                 </div>
               </div>
 
-              <div className="form-terms">
+              <div>
                 <label className="terms-checkbox">
                   <input type="checkbox" required disabled={isLoading} />
                   <span>

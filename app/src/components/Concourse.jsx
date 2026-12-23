@@ -12,7 +12,7 @@ const FLAP_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
  * passing through a random glyph like a split-flap leaf. Reduced motion: the new value appears at once.
  * Screen readers get the final value only.
  */
-export function Flap({ value, cells = false, className = "", from }) {
+export function Flap({ value, cells = false, from }) {
   const target = String(value ?? "");
   const reduce = useReducedMotion();
   // `from` lets a value flip in on first render (e.g. from "" on page load)
@@ -41,7 +41,7 @@ export function Flap({ value, cells = false, className = "", from }) {
 
   return (
     // translate="no": a translated value would stop following the real one (see main.jsx)
-    <span className={`flap${cells ? " cells" : ""} ${className}`} translate="no">
+    <span className={`flap${cells ? " cells" : ""}`} translate="no">
       <span className="sr-only">{target}</span>
       <span aria-hidden="true" style={{ display: "inline-flex", gap: cells ? 2 : 0 }}>
         {[...shown].map((ch, i) => <span key={i} className="ch">{ch === " " ? " " : ch}</span>)}
@@ -73,10 +73,10 @@ export function ThemeProvider({ children }) {
 }
 
 /** Sun/moon switch, used in every header. */
-export function ThemeToggle({ className = "cc-theme" }) {
+export function ThemeToggle() {
   const { dark, toggle } = useContext(ThemeContext);
   return (
-    <button type="button" className={className} onClick={toggle} aria-pressed={dark} aria-label="Dark mode" title={dark ? "Switch to light mode" : "Switch to dark mode"}>
+    <button type="button" className="cc-theme" onClick={toggle} aria-pressed={dark} aria-label="Dark mode" title={dark ? "Switch to light mode" : "Switch to dark mode"}>
       <AnimatePresence mode="wait" initial={false}>
         <motion.span key={dark ? "sun" : "moon"} style={{ display: "inline-flex" }}
           initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>

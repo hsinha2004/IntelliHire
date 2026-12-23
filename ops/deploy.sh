@@ -7,6 +7,8 @@ set -eu
 cd "$(dirname "$0")/.."
 git pull --ff-only
 sudo docker compose build
+# The site config is written when nginx starts, so a mistake in it would only show once the old one is gone.
+sudo docker compose run --rm --no-deps -T frontend nginx -t </dev/null
 
 old="$(sudo docker compose ps -aq backend)"
 if [ -n "$old" ]; then
@@ -23,7 +25,7 @@ if [ -n "$old" ]; then
     fi
     sleep 5
   done
-  # nginx looks the backends up only when it loads: once to add the new one, once more to forget the old one.
+  # nginx asks for the backends' addresses every 5 seconds; a reload is quicker, first to add the new one, then to forget the old one.
   sudo docker compose exec -T frontend nginx -s reload </dev/null || true
   sudo docker stop -t 45 $old >/dev/null  # longer than STATUS_EMAIL_DELAY, so emails waiting for Undo still go out
   sudo docker rm $old >/dev/null

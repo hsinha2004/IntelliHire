@@ -23,5 +23,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as tar:
         info = tarfile.TarInfo(f"dump/{db_name}/{name}.bson")
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
-    if os.path.isdir("uploads"):
-        tar.add("uploads", arcname="uploads")
+    for pdf in sorted(os.listdir("uploads")) if os.path.isdir("uploads") else ():
+        try:
+            tar.add(f"uploads/{pdf}")
+        except FileNotFoundError:  # deleted since the list was made; the rest still needs its backup
+            pass

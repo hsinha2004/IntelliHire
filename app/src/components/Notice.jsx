@@ -18,13 +18,16 @@ export function Notice({ notice, onClose }) {
 function Message({ notice, onClose }) {
   const [, tick] = useState(0);
   useEffect(() => {
-    const timer = setTimeout(onClose, notice.ms || (notice.type === "error" ? 8000 : 5000));
+    // a countdown keeps its own end: changing tab draws this again, and a fresh timer would keep Undo past the email
+    const timer = setTimeout(onClose, notice.until ? notice.until - Date.now() : notice.ms || (notice.type === "error" ? 8000 : 5000));
     const ticker = notice.until && setInterval(() => tick((t) => t + 1), 500); // redraws the seconds left
     return () => { clearTimeout(timer); clearInterval(ticker); };
   }, [notice]); // onClose only clears the notice, so a new function each render must not restart the timer
 
   const isError = notice.type === "error";
-  const text = typeof notice.text === "function" ? notice.text(Math.max(1, Math.ceil((notice.until - Date.now()) / 1000))) : notice.text;
+  const counting = typeof notice.text === "function";
+  const text = counting ? notice.text(Math.max(1, Math.ceil((notice.until - Date.now()) / 1000))) : notice.text;
+  const [spoken] = useState(text); // a screen reader hears the first one, not every second
   return (
     <motion.div
       role={isError ? "alert" : "status"}
@@ -42,7 +45,8 @@ function Message({ notice, onClose }) {
       {isError
         ? <AlertTriangle size={18} color="var(--cc-red)" style={{ flexShrink: 0, marginTop: 1 }} />
         : <CheckCircle2 size={18} color="var(--cc-green-ink)" style={{ flexShrink: 0, marginTop: 1 }} />}
-      <span style={{ flex: 1 }}>{text}</span>
+      {counting && <span className="sr-only">{spoken}</span>}
+      <span style={{ flex: 1 }} aria-hidden={counting || undefined}>{text}</span>
       {notice.action && (
         <button type="button" className="btn btn-secondary btn-sm" style={{ margin: "-4px 0" }}
           onClick={() => { onClose(); notice.action.onClick(); }}>{notice.action.label}</button>

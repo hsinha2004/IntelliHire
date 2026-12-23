@@ -6,7 +6,7 @@ import { skillName } from "../lib/skills";
 // The AI names resources but never writes URLs (it invents them), so each name opens a web search.
 const searchUrl = (title) => `https://duckduckgo.com/?q=${encodeURIComponent(title)}`;
 
-function SkillCard({ item, source, onChange, onNotice }) {
+function SkillCard({ item, source, onChange, onLearned, onNotice }) {
   const name = skillName(item.skill);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -17,7 +17,7 @@ function SkillCard({ item, source, onChange, onNotice }) {
     setLoading(true);
     try {
       const res = await learningAPI.plan(item.skill);
-      onChange({ ...item, plan: res.data });
+      onChange({ skill: item.skill, plan: res.data });
       setOpen(true);
     } catch (err) {
       onNotice({ type: "error", text: detail(err, "Couldn't make a plan right now. Try again in a moment.") });
@@ -30,7 +30,8 @@ function SkillCard({ item, source, onChange, onNotice }) {
     setSaving(true);
     try {
       const res = await learningAPI.setLearned(item.skill, !item.learned);
-      onChange({ ...item, learned: res.data.learned });
+      onChange({ skill: item.skill, learned: res.data.learned });
+      onLearned();
       onNotice({
         type: "success",
         text: res.data.learned
@@ -89,18 +90,21 @@ function SkillCard({ item, source, onChange, onNotice }) {
   );
 }
 
-export default function LearningPlan({ onNotice }) {
+/** onLearned runs after a skill is marked or unmarked, because every match score follows it. */
+export default function LearningPlan({ onLearned, onNotice }) {
   const [data, setData] = useState(null);
-
-  useEffect(() => {
-    learningAPI.get().then(
-      (res) => setData(res.data),
-      (err) => { setData({ skills: [] }); onNotice({ type: "error", text: detail(err, "Couldn't load your learning plan.") }); },
-    );
-  }, []);
+  const load = () => learningAPI.get().then((res) => setData(res.data), () => setData("error"));
+  useEffect(() => { load(); }, []);
 
   if (!data) return <div className="spinner" style={{ margin: "3rem auto" }} />;
-  const replace = (item) => setData((d) => ({ ...d, skills: d.skills.map((s) => (s.skill === item.skill ? item : s)) }));
+  if (data === "error") return (
+    <div className="cc-panel cc-empty" role="alert">
+      <h2>Couldn't load your learning plan</h2>
+      <button type="button" className="btn btn-primary" onClick={() => { setData(null); load(); }}>Try again</button>
+    </div>
+  );
+  // only what changed: a slow study plan must not undo a "Learned" pressed meanwhile
+  const replace = (change) => setData((d) => ({ ...d, skills: d.skills.map((s) => (s.skill === change.skill ? { ...s, ...change } : s)) }));
 
   return (
     <div className="lrn">
@@ -116,8 +120,9 @@ export default function LearningPlan({ onNotice }) {
         </div>
       </div>
       {data.skills.length === 0
-        ? <p className="lrn-muted">Nothing missing yet. Upload a resume and save some jobs to your tracker.</p>
-        : data.skills.map((item) => <SkillCard key={item.skill} item={item} source={data.source} onChange={replace} onNotice={onNotice} />)}
+        ? <p className="lrn-muted">{data.source === "tracker" ? "Your resume already shows every skill your tracked jobs ask for."
+            : "Nothing to suggest yet. Save some jobs to your tracker, and this lists the skills they ask for."}</p>
+        : data.skills.map((item) => <SkillCard key={item.skill} item={item} source={data.source} onChange={replace} onLearned={onLearned} onNotice={onNotice} />)}
 
       <style>{`
         .lrn-muted { color: var(--text-muted); font-size: 0.875rem; margin: 0; }

@@ -10,6 +10,7 @@ services:
       dockerfile: Dockerfile
     environment:
       - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
+      - MONGO_DB=${MONGO_DB:-intellihire}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - ADZUNA_APP_ID=${ADZUNA_APP_ID:-}

@@ -36,11 +36,9 @@ export const authStyles = `
   .role-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
   .role-option.active { background: var(--cc-panel); color: var(--cc-ink); box-shadow: var(--shadow-sm); }
   .role-option:focus-within { outline: 2px solid var(--cc-ink); outline-offset: 2px; }
-  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 520px) {
     .auth-page { padding: 24px 12px 40px; }
     .auth-form-wrapper { padding: 20px 18px 22px; }
-    .form-row { grid-template-columns: 1fr; }
   }
 `;
 
@@ -77,7 +75,7 @@ const Login = () => {
 
       // Redirect based on role
       if (user.role === "candidate") {
-        navigate("/candidate");
+        navigate(`/candidate${window.location.hash}`);
       } else if (user.role === "recruiter") {
         navigate("/recruiter");
       } else {

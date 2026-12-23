@@ -2,12 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, X, ExternalLink, Sparkles, Copy, Trash2, Save, MessageSquare, CalendarPlus } from "lucide-react";
 import { applicationsAPI, resumeAPI, errorMessage as detail } from "../services/api";
 import { Flap, scoreTone } from "./Concourse";
+import Messages from "./Messages";
 import { skillName } from "../lib/skills";
 import { download } from "../lib/download";
 import { asUtc } from "../lib/dates";
 import { keepTabInside } from "../lib/dialog";
 
-export const confirmWithdraw = (decision) => window.confirm(decision === "pending"
+export const confirmWithdraw = (decision, closed) => window.confirm(closed
+  ? "Withdraw this application? The job takes no new applications, so you can't apply again."
+  : decision === "pending"
   ? "Withdraw this application? The recruiter will no longer see it."
   : "Withdraw this application? The recruiter's decision stays on record if you apply again.");
 
@@ -17,6 +20,9 @@ const DECISION_LABEL = {
   pending: "Waiting on the recruiter", shortlisted: "Shortlisted by the recruiter", accepted: "Accepted by the recruiter",
   rejected: "Rejected by the recruiter", withdrawn: "You withdrew", closed: "The recruiter closed this job",
 };
+// for a job that is gone: that, after the recruiter's decision if there was one
+export const closedText = (app) => (["shortlisted", "accepted", "rejected"].includes(app.last_decision)
+  ? `${DECISION_LABEL[app.last_decision]}. The job has closed since` : DECISION_LABEL.closed);
 
 const STATUSES = [
   { id: "saved", label: "Saved" },
@@ -140,7 +146,7 @@ function InterviewSection({ app, setApp, dirty, drafts, setDrafts, onNotice }) {
     <section>
       <div className="trk-row" style={{ justifyContent: "space-between" }}>
         <h3>Practice interview{avg && <span className="trk-muted" style={{ fontWeight: 500 }}> · average {avg}/10</span>}</h3>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={start} disabled={starting || dirty}
+        <button type="button" className="btn btn-secondary btn-sm" onClick={start} disabled={starting || busyIndex !== null || dirty}
           title={dirty ? "Save your changes first" : undefined}>
           <MessageSquare size={14} /> {starting ? "Writing questions…" : questions.length ? "New set of questions" : "Start practice"}
         </button>
@@ -165,7 +171,7 @@ function InterviewSection({ app, setApp, dirty, drafts, setDrafts, onNotice }) {
                   placeholder="Type your answer as you would say it…"
                   value={drafts[i] || ""} onChange={(e) => setDrafts({ ...drafts, [i]: e.target.value })} />
                 <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: "0.5rem" }}
-                  disabled={!drafts[i]?.trim() || busyIndex !== null} onClick={() => answer(i)}>
+                  disabled={!drafts[i]?.trim() || busyIndex !== null || starting} onClick={() => answer(i)}>
                   {busyIndex === i ? "Reviewing…" : "Get feedback"}
                 </button>
               </>
@@ -177,10 +183,12 @@ function InterviewSection({ app, setApp, dirty, drafts, setDrafts, onNotice }) {
   );
 }
 
-function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice }) {
+function DetailModal({ row, onClose, onChanged, onDeleted, onWithdrawn, onNotice }) {
+  const { id } = row; // the row also has the message counts, which the single job does not
   const [app, setApp] = useState(null);
   const [draft, setDraft] = useState({ notes: "", description: "", interview: "" });
   const [answers, setAnswers] = useState({}); // practice answers typed but not sent for feedback yet
+  const [reply, setReply] = useState("");
   const modalRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [tailoring, setTailoring] = useState(false);
@@ -225,9 +233,8 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   };
 
   const remove = async () => {
-    const live = app.job_id && !["withdrawn", "closed"].includes(app.decision);
     if (!window.confirm(`Remove ${app.title} from your tracker? Its notes, tailored resumes and practice answers are deleted.${
-      live ? " Your application stays with the recruiter; to pull it back, withdraw it first." : ""}`)) return;
+      sentHere ? " Your application stays with the recruiter; to pull it back, withdraw it first." : ""}`)) return;
     try {
       await applicationsAPI.delete(id);
       onDeleted(id);
@@ -238,7 +245,7 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   };
 
   const withdraw = async () => {
-    if (!confirmWithdraw(app.decision)) return;
+    if (!confirmWithdraw(app.decision, app.job_closed)) return;
     try {
       await resumeAPI.withdrawFromJob(app.match.resume_id, app.job_id);
       const left = { id, status: "saved", decision: "withdrawn" };
@@ -255,8 +262,9 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
   const dirty = app && (draft.notes !== (app.notes || "") || draft.description !== (app.description || "")
     || draft.interview !== toLocalInput(app.interview_at));
   const waiting = app ? waitingDays(app) : 0;
+  const sentHere = Boolean(app?.job_id) && !["withdrawn", "closed"].includes(app.decision);
   const close = () => {
-    if ((dirty || hasText(answers)) && !window.confirm("Close without saving? What you typed here will be lost.")) return;
+    if ((dirty || reply.trim() || hasText(answers)) && !window.confirm("Close without saving? What you typed here will be lost.")) return;
     onClose();
   };
   const closeRef = useRef(close); // the key handler is set once, so it reads the current one here
@@ -280,8 +288,8 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
                 <div className="trk-field">
                   <span className="form-label">Status</span>
                   <p className="trk-fixed">
-                    {app.decision === "closed" ? "The recruiter closed this job."
-                      : `${STATUSES.find((s) => s.id === app.status)?.label}. ${DECISION_LABEL[app.decision] || "The recruiter sets this."}`}
+                    {app.decision === "closed" ? `${closedText(app)}.`
+                      : `${STATUSES.find((s) => s.id === app.status)?.label}. ${DECISION_LABEL[app.decision] || "The recruiter sets this."}${app.job_closed ? ". The job takes no new applications." : ""}`}
                   </p>
                 </div>
               ) : (
@@ -293,11 +301,22 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
                 </label>
               )}
               {app.url && <a className="btn btn-secondary btn-sm" href={app.url} target="_blank" rel="noreferrer">Job posting <ExternalLink size={14} /></a>}
-              {app.job_id && app.match && !["withdrawn", "closed"].includes(app.decision) && (
+              {sentHere && app.match && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={withdraw}><X size={14} /> Withdraw application</button>
               )}
               <button type="button" className="btn btn-ghost btn-sm" onClick={remove}><Trash2 size={14} /> Remove</button>
             </div>
+
+            {row.messages > 0 && (
+              <section aria-labelledby="trk-msgs-h">
+                <h3 id="trk-msgs-h">Messages</h3>
+                <Messages side="candidate" other="Recruiter" load={() => applicationsAPI.messages(id)} send={(text) => applicationsAPI.reply(id, text)}
+                  draft={reply} setDraft={setReply} onNotice={onNotice}
+                  note="The recruiter reads this on IntelliHire. They don't see your email address."
+                  closed={app.decision === "withdrawn" && "You withdrew this application, so you can't reply any more."}
+                  onRead={() => onChanged({ id, unread: 0 })} onSent={() => onNotice({ type: "success", text: "Reply sent. The recruiter sees it on IntelliHire." })} />
+              </section>
+            )}
 
             {waiting > 0 && (
               <section aria-labelledby="trk-follow-h">
@@ -332,12 +351,14 @@ function DetailModal({ id, onClose, onChanged, onDeleted, onWithdrawn, onNotice 
                   </button>
                 )}
               </div>
+              <p className="trk-muted" style={{ margin: "-0.5rem 0 1rem" }}>With application emails on, you get a reminder the day before.</p>
               <label className="form-label" htmlFor="trk-notes">Notes</label>
               <textarea id="trk-notes" className="form-textarea" style={{ minHeight: 70 }} maxLength={5000}
                 placeholder="Recruiter name, interview date, salary range…"
                 value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
               <label className="form-label" htmlFor="trk-desc" style={{ marginTop: "1rem" }}>Job description</label>
               <textarea id="trk-desc" className="form-textarea" maxLength={20000}
+                readOnly={sentHere} title={sentHere ? "The recruiter's text. It follows their posting." : undefined}
                 value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
               <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: "0.75rem" }} disabled={!dirty || saving}
                 onClick={() => save({ notes: draft.notes, description: draft.description,
@@ -398,23 +419,24 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
   const [openId, setOpenId] = useState(null);
   const [stage, setStage] = useState("all");
 
-  const load = () => applicationsAPI.list().then(
-    (res) => setApps(res.data),
-    (err) => { setApps([]); onNotice({ type: "error", text: detail(err, "Couldn't load your tracker.") }); },
-  );
+  const load = () => applicationsAPI.list().then((res) => setApps(res.data), () => setApps((now) => (Array.isArray(now) ? now : "error")));
+  const saves = useRef(Promise.resolve()); // stage changes go one after another, so the last one picked is the one that stays
   useEffect(() => { load(); }, []);
 
   const replace = (updated) => setApps((list) => list.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)));
 
-  const move = async (app, status) => {
+  const move = (app, status) => {
     if (app.status === status) return;
-    replace({ ...app, status });
-    try {
-      replace((await applicationsAPI.update(app.id, { status })).data);
-    } catch (err) {
-      replace(app);
-      onNotice({ type: "error", text: detail(err, "Couldn't move that job. Try again.") });
-    }
+    replace({ id: app.id, status });
+    saves.current = saves.current.then(async () => {
+      try {
+        const { data } = await applicationsAPI.update(app.id, { status });
+        setApps((list) => list.map((a) => (a.id === app.id && a.status === status ? { ...a, ...data } : a))); // not over a newer pick
+      } catch (err) {
+        await load();
+        onNotice({ type: "error", text: detail(err, "Couldn't move that job. Try again.") });
+      }
+    });
   };
 
   const add = async (e) => {
@@ -438,7 +460,7 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
     try {
       const res = await applicationsAPI.rescore();
       await load();
-      onNotice({ type: "success", text: `Updated ${res.data.updated} score${res.data.updated === 1 ? "" : "s"} with your latest resume` });
+      onNotice({ type: "success", text: `Updated ${res.data.updated} score${res.data.updated === 1 ? "" : "s"} with your active resume` });
     } catch (err) {
       onNotice({ type: "error", text: detail(err, "Couldn't update scores.") });
     } finally {
@@ -447,6 +469,13 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
   };
 
   if (!apps) return <div className="spinner" style={{ margin: "3rem auto" }} />;
+  if (apps === "error") return (
+    <div className="cc-panel cc-empty" role="alert">
+      <h1 style={{ fontSize: "var(--fs-lg)", margin: "0 0 8px" }}>Couldn't load your tracker</h1>
+      <p>Your jobs are safe. Check your connection.</p>
+      <button type="button" className="btn btn-primary" onClick={() => { setApps(null); load(); }}>Try again</button>
+    </div>
+  );
 
   const scored = apps.filter((a) => a.match && a.status !== "rejected");
   const avg = scored.length ? Math.round(scored.reduce((s, a) => s + a.match.score, 0) / scored.length) : null;
@@ -467,7 +496,7 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
         <div className="cc-actions">
           {apps.length > 0 && (
             <button type="button" className="btn btn-secondary" onClick={rescore} disabled={busy}>
-              <RefreshCw size={15} aria-hidden="true" /> Rescore with latest resume
+              <RefreshCw size={15} aria-hidden="true" /> Rescore with active resume
             </button>
           )}
           <button type="button" className="btn btn-primary" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
@@ -537,14 +566,15 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
                   <td className="wrap">
                     <button type="button" className="rowlink" onClick={() => setOpenId(app.id)}>
                       <span className="main">{app.title}</span><span className="sub">{app.company}</span>
+                      {app.unread > 0 && <span className="sub amber">{app.unread} new message{app.unread === 1 ? "" : "s"} from the recruiter</span>}
                     </button>
                   </td>
                   <td className="opt wrap dim" style={{ maxWidth: 200 }}>{app.location || "—"}</td>
                   <td className="opt dim">{app.updated_at ? fmtDate(app.updated_at) : ""}</td>
-                  {closed ? <td className="closed">The recruiter closed this job</td> : <td className={STATUS_TONE[app.status] || ""}>
+                  {closed ? <td className="closed">{closedText(app)}</td> : <td className={STATUS_TONE[app.status] || ""}>
                     {app.status === "interview" && <span className="lamp" aria-hidden="true" />}
                     <Flap value={label(app.status)} cells />
-                    {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}</span>}
+                    {app.decision && <span className="sub">{DECISION_LABEL[app.decision]}{app.job_closed && ". No new applications"}</span>}
                     {app.interview_at && asUtc(app.interview_at) > Date.now() && <span className="sub amber">Interview {fmtWhen(app.interview_at)}</span>}
                     {waitingDays(app) > 0 && <span className="sub amber">No news in {waitingDays(app)} days. Follow up?</span>}
                     {!app.job_id && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
@@ -560,10 +590,10 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
         </div>
       </div>
 
-      {openId && (
+      {apps.some((a) => a.id === openId) && (
         <DetailModal
           onWithdrawn={onWithdrawn}
-          id={openId}
+          row={apps.find((a) => a.id === openId)}
           onClose={() => setOpenId(null)}
           onChanged={replace}
           onDeleted={(id) => setApps((list) => list.filter((a) => a.id !== id))}
@@ -599,7 +629,6 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
         .trk-q { font-weight: 600; margin: 0 0 0.5rem; }
         .trk-feedback { background: var(--bg-secondary); border-radius: var(--radius-md); padding: 0.75rem 1rem; }
         .trk-feedback p { margin: 0 0 0.375rem; }
-        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       `}</style>
     </div>
   );

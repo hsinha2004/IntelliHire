@@ -13,7 +13,7 @@ frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.
 base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 APP='
-    client_max_body_size 12m;  # backend accepts resumes up to 10 MB
+    client_max_body_size 256k;  # every request is held in memory, and only the uploads below need more
     add_header Content-Security-Policy "'"$CSP"'" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
@@ -36,14 +36,14 @@ APP='
     # Per-IP rate limits: slow password guessing and protect the AI quota (429 when exceeded).
     location /api/auth/ {
         limit_req zone=auth burst=30 nodelay;  # a whole campus can share one IP
-        proxy_pass http://backend:8001;
+        proxy_pass http://api;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
     # Opening the sign-in page asks for this, so it must not use up the sign-in attempts of a shared network.
     location = /api/auth/config {
         limit_req zone=api burst=40 nodelay;
-        proxy_pass http://backend:8001;
+        proxy_pass http://api;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
@@ -53,24 +53,40 @@ APP='
     }
     location ~ ^/api/(resumes/[^/]+/feedback|applications/[^/]+/(tailor|interview|interview/[0-9]+/answer)|learning-plan/plan)$ {
         limit_req zone=ai burst=10 nodelay;
-        proxy_pass http://backend:8001;
+        proxy_pass http://api;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_read_timeout 120s;
     }
-    location /api/ {
+    location ~ ^/api/(upload-resume/|jobs/[^/]+/upload-candidates)$ {
+        client_max_body_size 12m;  # the backend accepts resumes up to 10 MB
         limit_req zone=api burst=40 nodelay;
-        proxy_pass http://backend:8001;
+        proxy_pass http://api;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_read_timeout 300s;  # scanned CVs are read one at a time, so an upload may wait for another
+    }
+    location /api/ {
+        limit_req zone=api burst=40 nodelay;
+        proxy_pass http://api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 300s;  # re-scoring a long tracker, or deleting a job with many applicants
     }'
 
 ZONES='server_tokens off;  # no nginx version in headers or error pages
 limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=ai:10m rate=30r/m;  # per-user daily AI cap is enforced by the backend
 limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
-limit_req_status 429;'
+limit_req_status 429;
+# Docker gives the backend a new address when it restarts. Asked every 5 seconds, because nginx on its own looks it up
+# only when it loads, and then answers 502 until somebody reloads it.
+resolver 127.0.0.11 valid=5s;
+resolver_timeout 3s;  # also the wait before asking again when no backend was found; the usual 30 s would add to every restart
+upstream api {
+    zone api_up 64k;
+    server backend:8001 resolve;
+}'
 
 if [ -n "$DOMAIN" ] && [ -f "$CERT/fullchain.pem" ]; then
   cat > /etc/nginx/conf.d/default.conf <<EOF

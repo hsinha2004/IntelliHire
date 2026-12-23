@@ -140,6 +140,15 @@ def test_fresher_filter_matches_whole_words():
     assert not is_fresher_role("AWS Devops Engineer | 5-8 Years Exp| IST Time")
     assert not is_fresher_role("AWS Data Engineer|7+ YEARS EXPERIENCE|REMOTE")
     assert is_fresher_role("Python Developer (0-3 years)") and is_fresher_role("Backend Engineer, 1+ yrs")
+    assert is_fresher_role("Developer, 0 - 3 years") and is_fresher_role("Product Manager Intern")
+    assert is_fresher_role("Lead Generation Executive") and is_fresher_role("Staff Nurse")
+    assert not is_fresher_role("Data Analyst 3-5 yr") and not is_fresher_role("Software Engineer III") and not is_fresher_role("")
+
+
+def test_salaries_say_what_they_are():
+    from routes.live_jobs import salary_range
+    assert salary_range(50000, 60000, "EUR", "yearly") == "EUR 50000 - 60000 a year"
+    assert salary_range(40, 40, "USD", "Hourly") == "USD 40 an hour" and salary_range(None, None, "USD", "yearly") == ""
 
 
 def test_exact_skills_give_full_ratio():
@@ -268,3 +277,74 @@ def test_the_ocr_model_is_loaded_once(monkeypatch, tmp_path):
     with ThreadPoolExecutor(3) as pool:
         texts = list(pool.map(nlp_pipeline.extract_text_from_pdf, ["a", "b", "c"]))
     assert texts == ["stamp\nPython developer"] * 3 and len(loaded) == 1
+
+
+def test_common_spellings_lists_and_negations():
+    found = lambda text: set(nlp_pipeline.resume_skills(text))
+    assert {"html", "css", "javascript", "power bi", "gcp", "aws", "nlp", "ci/cd"} <= found(
+        "CV\nHTML5, CSS3, ES6, PowerBI, Google Cloud Platform, Amazon Web Services, Natural Language Processing, CICD")
+    assert {"staad pro", "data pipeline", "ms excel", "tally", "gst"} <= found("CV\nSTAAD.Pro, data pipelines, Microsoft Excel, Tally and GST")
+    assert {"go", "rust"} <= found("CV\nGo, Python, Rust") and "r" in found("CV\nPython, R, SQL")
+    assert "go" not in found("CV\nThe go-to person for Python") and "r" not in found("CV\nR&D team, SQL reports")
+    # names, addresses and everyday words are not skills
+    for text, no in (("Karthik C\nPython developer", "c"), ("Ruby Kumari\nHR executive", "ruby"), ("Asha\nCourier at Blue Dart", "dart"),
+                     ("P Singh\npy.singh@mail.com", "python"), ("Asha\nSwift response to customers", "swift"),
+                     ("Asha\nRan a multi-node cluster", "nodejs"), ("Asha\nWashed the conical flask", "flask")):
+        assert no not in found(text), text
+    assert {"ruby", "swift", "flask", "nodejs", "react"} <= found("CV\nRuby on Rails, Swift for iOS, Flask, Node, used React to build pages")
+    assert found("CV\nNo experience in Java or Kotlin. Strong Python.") == {"python"}
+    assert "kubernetes" not in found("Dev\nKubernetes is not required. Docker is.")
+
+
+def test_technical_skills_decide_and_a_framework_shows_its_language():
+    m = nlp_pipeline.match_resume_to_job
+    cook, teacher = "Cook with good communication and teamwork.", "Mathematics teacher. Taught algebra to classes of forty pupils."
+    ad = "We need a mathematics teacher with good communication to teach algebra to pupils."
+    skills = nlp_pipeline.extract_skills(ad)
+    score = lambda cv: m(cv, ad, nlp_pipeline.extract_skills(cv.lower()), skills, "Mathematics Teacher")["similarity_score"]
+    assert skills == ["communication"] and score(teacher) > score(cook) + 20
+    r = m("Call centre agent, communication.", "Java developer with communication", ["communication"], ["java", "communication"])
+    assert r["skill_match_ratio"] == 0 and r["similarity_score"] < 20 and r["matched_skills"] == ["communication"]
+    assert m(ad, ad, [], [])["similarity_score"] > 95  # no skill we know: the texts alone decide
+    assert nlp_pipeline.calculate_semantic_skill_match({"python"}, {"django"})["matched_skills"] == ["python"]
+    both = lambda must: nlp_pipeline.calculate_semantic_skill_match({"python", "docker"}, {"python"}, must)["skill_match_ratio"]
+    assert both(("docker",)) < both(()) < both(("python",))
+    assert nlp_pipeline.get_skill_recommendations(["accounting", "gst"])[0] == "excel"  # not Python for an accountant
+    assert nlp_pipeline.get_skill_recommendations(["communication"]) == [] and "python" in nlp_pipeline.get_skill_recommendations([])
+
+
+def test_years_of_experience():
+    from datetime import datetime
+    from nlp import RESUME_LEVELS, level_of, years_asked, years_worked
+    asked = lambda text, field="": years_asked(field, text)
+    assert asked("", "0-2 years") == 0 and asked("5 years of experience", "2+ yrs") == 2 and asked("", "Fresher") is None
+    assert asked("3+ years of backend experience, 1+ year of experience with Docker") == 3
+    assert asked("Our company has 12 years of experience. Bonds run 5 years.") is None
+
+    now = datetime(2026, 12, 1)
+    has = lambda experience, text="": years_worked(experience, text, now)
+    assert has("Acme, Jan 2020 - Dec 2021\nBeta, 06/2021 to 06/2022") == 2.5  # the overlap counts once
+    assert has("Acme 2022 - Present") == 5.0 and has("Acme, Jan 2025 – Jun 2025") == 0.5
+    assert has("", "Backend developer with 4 years of hands-on Python experience") == 4 and has("Built APIs") is None
+    cv = "Asha\nEducation\nB.Tech, 2016 - 2020\nExperience\nAcme, Jan 2024 - Dec 2024\nPython services"
+    r = nlp_pipeline.match_resume_to_job(cv, "Python developer", ["python"], ["python"], "Developer", experience="3+ years")
+    assert r["years"] == {"asked": 3, "has": 1.0} and r["parts"]["years"] == -10  # studying is not work
+    assert nlp_pipeline.match_resume_to_job("Asha\nPython", "Python developer", ["python"], ["python"], experience="3+ years")["parts"]["years"] == 0
+
+    level = lambda text: level_of(text, RESUME_LEVELS)
+    assert level("Team Lead, college fest") is None and level("Senior Backend Engineer at Acme") == "senior"
+    assert level("Internship at Acme") == "junior" and level("Data entry work") is None
+
+
+def test_sections_of_a_cv():
+    s = nlp_pipeline.extract_sections("Asha\nAcademic Projects\nChat app\nProfessional Skills\nPython\nWork Experience\nAcme")
+    assert "Chat app" in s["projects"] and "Python" in s["skills"] and "Acme" in s["experience"]
+
+
+def test_fi_and_fl_from_latex_are_two_letters(tmp_path):
+    import pymupdf
+    from pdf_text import main
+    doc = pymupdf.open()
+    doc.new_page().insert_htmlbox((50, 50, 500, 200), "<p>Air\ufb02ow, Snow\ufb02ake and Tensor\ufb02ow in many \ufb01les of code at work</p>")
+    doc.save(tmp_path / "cv.pdf")
+    assert "Airflow, Snowflake and Tensorflow" in " ".join(main(str(tmp_path / "cv.pdf"))["text"].split())

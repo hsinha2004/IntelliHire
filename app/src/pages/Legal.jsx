@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 // Plain-English Terms and Privacy Policy (IT Act 2000 §43A, SPDI Rules 2011, Intermediary Rules 2021, DPDP Act 2023).
-const UPDATED = "22 December 2026";
+const UPDATED = "23 December 2026";
 const OFFICER = "Harsh Sinha";
 const OFFICER_EMAIL = "harshsinha2911@gmail.com";
 
@@ -19,35 +19,37 @@ const privacy = (
       <li><b>Account:</b> your name, email and role. Your password is stored only as a salted hash, never as text. If you use Google sign-in we keep your Google account ID, not your Google password. When you sign up we email you a link; until you use it we keep only your email, name and role, for at most 24 hours.</li>
       <li><b>Resumes:</b> the PDFs you upload, the text read from them, and the skills found in that text.</li>
       <li><b>GitHub, if you link it:</b> your GitHub username and, from your own public repositories, how many use each language or topic. Unlink it on the Skills page to delete this.</li>
-      <li><b>Your activity:</b> jobs you track and their stages and interview dates, applications you send to posted jobs, skills you mark as learned, your email choices, how many AI requests you and your network (IP address) made today, and how many messages a recruiter sent today. These counters are deleted after 2 days.</li>
+      <li><b>Your activity:</b> jobs you track with their stages, notes and interview dates, the resumes and cover letters the AI tailored for them, your practice interview answers with their feedback, applications you send to posted jobs, messages between you and recruiters, which resume is in use, the country you last searched jobs in, skills you mark as learned, and your email choices.</li>
+      <li><b>Daily limits:</b> how many AI requests, job searches, messages, password tries, GitHub links and email changes your account made today, and how many AI requests, uploads and account emails came from your network (IP address). These counts are deleted after 2 days.</li>
       <li><b>Recruiters:</b> the job postings you create, your decisions on applicants, when you made them, and private notes you write on applicants. Notes are deleted with the job.</li>
       <li><b>CVs added by recruiters:</b> a recruiter can add CVs of people who applied to them elsewhere, after confirming those people agreed. We keep these CVs, their text and skills until the recruiter deletes the CV or the job. If your CV was added this way and you want it removed, write to the Grievance Officer below.</li>
       <li><b>Server logs:</b> IP address, time and page requested, kept for security and debugging.</li>
     </ul>
 
     <h2>Why we use it</h2>
-    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, email you when you apply to a job posted here and when the recruiter shortlists, accepts or rejects you (you can turn this off on the account page), pass on messages recruiters write to you, and send the weekly job email if you turned it on. We do not sell your data or show ads. We do not train AI models on it ourselves; see Google Gemini below for what Google may do.</p>
+    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, email you when you apply to a job posted here, when the recruiter shortlists, accepts or rejects you and the day before an interview you noted, email recruiters a regular summary of their jobs (you can turn these off on the account page), pass messages between recruiters and candidates, and send the weekly job email if you turned it on. We do not sell your data or show ads. We do not train AI models on it ourselves; see Google Gemini below for what Google may do.</p>
 
     <h2>Who else receives it</h2>
     <ul>
       <li><b>Google Gemini</b> receives your resume text and the job's text when you ask for an AI review, a tailored resume or a mock interview (with your answers), and only a skill name when you ask for a study plan. IntelliHire uses Gemini's free tier, under which Google may use what it receives to improve its products, and people at Google may read it. If you do not want that, do not use the AI features; matching and everything else work without them.</li>
       <li><b>Google Fonts</b> sends the site's fonts, so Google sees your IP address when a page loads.</li>
-      <li><b>Google</b> receives your sign-in request if you choose "Continue with Google".</li>
+      <li><b>Google sign-in:</b> its button is loaded from Google on the sign-in and sign-up pages, so Google sees your IP address there, and your sign-in request if you choose "Continue with Google".</li>
       <li><b>Job sources</b> (Himalayas and Jobicy) receive only skill keywords and a location to search for jobs, never your name, email or resume.</li>
       <li><b>GitHub</b> receives the username you link, when we read its public repositories.</li>
-      <li><b>Recruiters</b> on IntelliHire see your resume, skills and match score only for jobs you apply to. They can send you a message, which we email to you from IntelliHire without storing it; they don't see your email address. They can also keep private notes on your application, which are not shown to you.</li>
+      <li><b>Recruiters</b> on IntelliHire see your name, resume, skills and match score only for jobs you apply to. Their summary email has numbers only, never your name. They can send you a message, which we keep on the site and also email to you, and you can answer it on the site; they don't see your email address. They can also keep private notes on your application, which are not shown to you.</li>
+      <li><b>Brevo</b> delivers our emails, so it receives your email address and the text of each email we send you, including messages recruiters write to you.</li>
       <li><b>Hosting:</b> the database runs on MongoDB Atlas and the server on Amazon Web Services in Sydney, Australia, so your data is stored outside India.</li>
     </ul>
     <p>We share data with the police or courts only when Indian law requires it.</p>
 
     <h2>How long we keep it</h2>
-    <p>Until you delete your account. Account → Delete account removes your profile, resumes and their files, AI feedback, tracked jobs, applications and, for recruiters, job postings, straight away. Nightly backups that still hold it are deleted within 7 days. Server logs are kept only as long as needed for security and debugging.</p>
+    <p>Until you delete your account. Account → Delete account removes your profile, resumes and their files, AI feedback, tracked jobs, applications and, for recruiters, job postings, and the messages of all of these, straight away. Deleting a job deletes its messages, and deleting a single resume deletes its file, text and AI feedback. Nightly backups that still hold it are deleted within 7 days. Server logs are kept only as long as needed for security and debugging.</p>
 
     <h2>Your rights</h2>
     <ul>
-      <li><b>See and correct:</b> your account page shows your details, and you can change your name and password there. Upload a new resume to replace the old one.</li>
+      <li><b>See and correct:</b> your account page shows your details, and you can change your name, email and password there. A new resume does not replace the old one: we keep up to 20 until you delete them.</li>
       <li><b>Delete:</b> delete single resumes, or your whole account, at any time from the dashboard and account page.</li>
-      <li><b>Withdraw consent:</b> deleting your account withdraws it. Turn off the weekly email and application emails on the account page, or with the link in each email.</li>
+      <li><b>Withdraw consent:</b> deleting your account withdraws it. Turn off the weekly email, the emails about applications and the recruiter summary on the account page, or with the link in each email.</li>
       <li><b>Complain:</b> write to the Grievance Officer below. If you are not satisfied, you may complain to the Data Protection Board of India.</li>
     </ul>
 

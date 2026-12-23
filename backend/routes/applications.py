@@ -1,18 +1,18 @@
 """Candidate job-search tracker: saved jobs move through a pipeline, get match scores against the
-latest resume (kept as a history), and can be tailored with AI. A job applied to on IntelliHire shows the score its
+active resume (kept as a history), and can be tailored with AI. A job applied to on IntelliHire shows the score its
 recruiter sees: the resume that was sent, on the job as it reads now."""
 import hashlib
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
-from core import (ai_quota, applications_collection, current_user, ai_json, jobs_collection, latest_resume, oid,
-                  parse_mongo_id, resumes_collection, scoring_resume, users_collection)
+from core import (active_resume, ai_quota, applications_collection, current_user, ai_json, daily_caps, jobs_collection,
+                  messages_collection, oid, parse_mongo_id, resumes_collection, scoring_resume, users_collection)
 from nlp import nlp_pipeline
 
 router = APIRouter()
@@ -69,15 +69,16 @@ def own_application(app_id: str, user: dict) -> dict:
     return app
 
 
-def score_against(resume: Optional[dict], title: str, description: str) -> Optional[dict]:
-    """Match score of a resume for this job, or None when there is nothing to compare."""
+def score_against(resume: Optional[dict], title: str, description: str, must_have: tuple = (), experience: str = "") -> Optional[dict]:
+    """Match score of a resume for this job, or None when there is nothing to compare. A job posted here can also name
+    the skills it must have and the experience it asks for."""
     if not resume or not description.strip():
         return None
     job_skills = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(f"{title} {description}"))
     m = nlp_pipeline.match_resume_to_job(resume.get("extracted_text", ""), description,
-                                         resume.get("skills", []), job_skills, title)
-    return {"score": m["similarity_score"], "matched_skills": m["matched_skills"],
-            "missing_skills": m["missing_skills"], "parts": m["parts"], "resume_id": str(resume["_id"]), "at": datetime.utcnow()}
+                                         resume.get("skills", []), job_skills, title, must_have, experience)
+    return {"score": m["similarity_score"], "matched_skills": m["matched_skills"], "missing_skills": m["missing_skills"],
+            "must_have": sorted(must_have), "years": m["years"], "parts": m["parts"], "resume_id": str(resume["_id"]), "at": datetime.utcnow()}
 
 
 def apply_score(app: dict, resume: Optional[dict]) -> dict:
@@ -89,12 +90,22 @@ def apply_score(app: dict, resume: Optional[dict]) -> dict:
     return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
-SCORE_VERSION = 4  # bump when scoring or skill rules change, so stored scores of sent applications are made again
+SCORE_VERSION = 5  # bump when scoring or skill rules change, so stored scores of sent applications are made again
+# What portal_fields and score_job read from a job
+JOB_FIELDS = {"title": 1, "company": 1, "description": 1, "location": 1, "experience_required": 1, "must_have_skills": 1, "closed_at": 1}
 
 
 def job_fingerprint(job: dict) -> str:
-    """Changes whenever the job's title or description does, so an edited job is scored afresh."""
-    return hashlib.sha256(f"{SCORE_VERSION}|{job.get('title', '')}|{job.get('description', '')}".encode()).hexdigest()[:16]
+    """Changes whenever something the score depends on does, so an edited job is scored afresh."""
+    text = "|".join([str(SCORE_VERSION), job.get("title", ""), job.get("description", ""), job.get("experience_required") or "",
+                     *sorted(job.get("must_have_skills") or [])])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def score_job(resume: Optional[dict], job: dict) -> dict:
+    """Score for a job posted here; 0 when there is nothing to compare."""
+    return score_against(resume, job.get("title", ""), job.get("description", ""), tuple(job.get("must_have_skills") or ()),
+                         job.get("experience_required") or "") or {"score": 0.0, "matched_skills": [], "missing_skills": []}
 
 
 def stored_score(resume: dict, job: dict) -> dict:
@@ -103,9 +114,8 @@ def stored_score(resume: dict, job: dict) -> dict:
     kept = (resume.get("job_scores") or {}).get(job_id)
     if kept and kept.get("key") == key:
         return kept
-    m = score_against(resume, job.get("title", ""), job.get("description", "")) or {"score": 0.0, "matched_skills": [], "missing_skills": []}
-    kept = {"key": key, "score": m["score"], "matched_skills": m["matched_skills"], "missing_skills": m["missing_skills"],
-            "parts": m.get("parts")}
+    m = score_job(resume, job)
+    kept = {"key": key, **{k: m.get(k) for k in ("score", "matched_skills", "missing_skills", "must_have", "years", "parts")}}
     resumes_collection.update_one({"_id": resume["_id"]}, {"$set": {f"job_scores.{job_id}": kept}})
     return kept
 
@@ -117,16 +127,17 @@ def sent_here(app: dict) -> bool:
 
 def follow_sent(app: dict, resume: dict, job: dict) -> None:
     """Gives a tracked application the score and job text its recruiter sees, when either changed."""
-    kept, resume_id, old = stored_score(resume, job), str(resume["_id"]), app.get("match") or {}
-    if (old.get("key"), old.get("resume_id")) == (kept["key"], resume_id):
-        return
-    now = datetime.utcnow()
-    fields = {**portal_fields(job), "match": {**kept, "resume_id": resume_id, "at": now}}
+    kept, resume_id, old, now = stored_score(resume, job), str(resume["_id"]), app.get("match") or {}, datetime.utcnow()
+    fields = {k: v for k, v in portal_fields(job).items() if app.get(k) != v}
     update = {"$set": fields}
-    if old.get("score") != kept["score"]:
-        point = {"score": kept["score"], "resume_id": resume_id, "at": now}
-        update["$push"] = {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}
-        app["score_history"] = (app.get("score_history") or [])[1 - MAX_SCORE_HISTORY:] + [point]
+    if (old.get("key"), old.get("resume_id")) != (kept["key"], resume_id):
+        fields["match"] = {**kept, "resume_id": resume_id, "at": now}
+        if old.get("score") != kept["score"]:
+            point = {"score": kept["score"], "resume_id": resume_id, "at": now}
+            update["$push"] = {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}
+            app["score_history"] = (app.get("score_history") or [])[1 - MAX_SCORE_HISTORY:] + [point]
+    if not fields:
+        return
     applications_collection.update_one({"_id": app["_id"]}, update)
     app.update(fields)
 
@@ -140,13 +151,13 @@ def stage_change(status: str, now: datetime) -> dict:
     return {"$set": {"status": status, "updated_at": now}, "$push": {"status_history": {"status": status, "at": now}}}
 
 
-def insert_application(user: dict, fields: dict, resume: Optional[dict] = None) -> dict:
-    """Stores a new tracked job, scored against `resume` or else the user's latest."""
+def insert_application(user: dict, fields: dict) -> dict:
+    """Stores a new tracked job, scored against the user's active resume. A job posted here is scored by follow_sent."""
     now = datetime.utcnow()
     doc = {"description": "", "url": None, "location": None, "source": None, "notes": "", **fields,
            "user_id": user["id"], "match": None, "score_history": [], "tailored": [],
            "status_history": [{"status": fields["status"], "at": now}], "created_at": now, "updated_at": now}
-    update = apply_score(doc, resume or scoring_resume(user))
+    update = {} if fields.get("job_id") else apply_score(doc, scoring_resume(user))
     if update:
         doc["match"] = update["$set"]["match"]
         doc["score_history"] = update["$push"]["score_history"]["$each"]
@@ -162,10 +173,12 @@ def track_portal_application(user: dict, job: dict, resume: Optional[dict] = Non
     if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
         return  # the application itself still goes through; only the tracker is full
     try:
-        insert_application(user, {**portal_fields(job), "source": "portal", "job_id": job_id, "status": "applied",
-                                  "decision": "pending"}, resume)
+        app = insert_application(user, {**portal_fields(job), "source": "portal", "job_id": job_id, "status": "applied",
+                                        "decision": "pending"})
     except DuplicateKeyError:
-        pass  # a second click got here first
+        return  # a second click got here first
+    if resume:  # without it, as in the backfill, the next sync_portal_stages adds the score
+        follow_sent(app, resume, job)
 
 
 def backfill_portal_applications(user: dict) -> None:
@@ -176,7 +189,7 @@ def backfill_portal_applications(user: dict) -> None:
     for r in resumes_collection.find({"user_id": user["id"]}, {"applied_jobs": 1}):
         applied |= set(r.get("applied_jobs", []))
     for job in jobs_collection.find({"_id": {"$in": [ObjectId(i) for i in applied if ObjectId.is_valid(i)]}},
-                                    {"title": 1, "company": 1, "description": 1, "location": 1}):
+                                    JOB_FIELDS):
         track_portal_application(user, job)
     users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"tracker_backfilled": True}})
 
@@ -193,23 +206,25 @@ def sync_portal_stages(user: dict, apps: List[dict]) -> None:
         for jid in set(r.get("applied_jobs", [])) & set(ids):
             decisions[jid], sent[jid] = r.get("application_status", {}).get(jid, "pending"), r
     open_jobs = {str(j["_id"]): j for j in jobs_collection.find(
-        {"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}}, {"title": 1, "company": 1, "description": 1, "location": 1})}
+        {"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}}, JOB_FIELDS)}
     now = datetime.utcnow()
     for app in portal:
         jid = app["job_id"]
+        app["job_closed"] = bool(open_jobs.get(jid, {}).get("closed_at"))  # for the page: no new applications, the decision still comes
         if jid in sent and jid in open_jobs:
             follow_sent(app, sent[jid], open_jobs[jid])
         decision = decisions.get(jid) or ("withdrawn" if jid in open_jobs else "closed")
         stage = STAGE_FOR_DECISION.get(decision)  # none for a closed job: it keeps its last stage
         if decision == app.get("decision") and stage in (None, app["status"]):
             continue
-        update = {"$set": {"decision": decision}}
+        update = {"$set": {}}
         if stage and stage != app["status"]:
             update = stage_change(stage, now)
-            update["$set"]["decision"] = decision
             app["status"], app["updated_at"] = stage, now
+        if decision == "closed":  # what the recruiter had decided stays on the row
+            app["last_decision"] = update["$set"]["last_decision"] = app.get("decision")
+        app["decision"] = update["$set"]["decision"] = decision
         applications_collection.update_one({"_id": app["_id"]}, update)
-        app["decision"] = decision
 
 
 def public(app: dict, full: bool = False) -> dict:
@@ -226,13 +241,12 @@ def list_applications(user: dict = Depends(current_user)):
     apps = list(applications_collection.find({"user_id": user["id"]}, {"tailored": 0, "interview": 0}))
     sync_portal_stages(user, apps)
     apps.sort(key=lambda a: a["updated_at"], reverse=True)
-    return [public(a) for a in apps]
+    counts = message_counts({"candidate_id": user["id"]}, "job_id", "recruiter")
+    return [{**public(a), **counts.get(a.get("job_id"), NO_MESSAGES)} for a in apps]
 
 
 @router.post("/applications", status_code=201)
 def create_application(body: ApplicationCreate, user: dict = Depends(current_user)):
-    if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
-        raise HTTPException(status_code=400, detail=f"You can track up to {MAX_APPLICATIONS} jobs. Remove some old ones first.")
     dup = body.url and applications_collection.find_one({"user_id": user["id"], "url": body.url})
     if dup:
         # Applying to a job that was only saved moves it to Applied instead of failing.
@@ -240,6 +254,8 @@ def create_application(body: ApplicationCreate, user: dict = Depends(current_use
             applications_collection.update_one({"_id": dup["_id"]}, stage_change("applied", datetime.utcnow()))
             return public(applications_collection.find_one({"_id": dup["_id"]}, {"tailored": 0, "interview": 0}))
         raise HTTPException(status_code=409, detail="This job is already in your tracker")
+    if applications_collection.count_documents({"user_id": user["id"]}) >= MAX_APPLICATIONS:
+        raise HTTPException(status_code=400, detail=f"You can track up to {MAX_APPLICATIONS} jobs. Remove some old ones first.")
     try:
         return public(insert_application(user, body.model_dump()))
     except DuplicateKeyError:  # a second click saved the same link a moment earlier
@@ -255,6 +271,8 @@ def get_application(app_id: str, user: dict = Depends(current_user)):
 def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if sent_here(app):  # these follow the recruiter's job
+        changes = {k: v for k, v in changes.items() if k not in ("title", "company", "description", "location")}
     if "interview_at" in body.model_fields_set and body.interview_at is None:
         changes["interview_at"] = None
     if body.interview_at and not 2000 <= body.interview_at.year <= 2100:  # a typo; the database cannot hold the most extreme ones
@@ -274,7 +292,7 @@ def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depend
     except DuplicateKeyError:  # the same link was saved since the check above
         raise HTTPException(status_code=409, detail="This job is already in your tracker")
 
-    if not sent_here(app) and any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
+    if any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
         app = applications_collection.find_one({"_id": app["_id"]})
         rescore = apply_score(app, scoring_resume(user))
         if rescore:
@@ -294,10 +312,12 @@ def rescore_all(user: dict) -> List[dict]:
     resume = scoring_resume(user)
     if not resume:
         return []
+    apps = list(applications_collection.find({"user_id": user["id"]}, {"tailored": 0, "interview": 0}))
+    sync_portal_stages(user, apps)  # so a job withdrawn a moment ago counts as the candidate's own again
     # shortcut: scores sequentially in one request; move to a background job if users track hundreds of jobs.
     changes = []
-    for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}}):
-        update = {} if sent_here(app) else apply_score(app, resume)
+    for app in apps:
+        update = {} if app["status"] == "rejected" or sent_here(app) else apply_score(app, resume)
         if update:
             applications_collection.update_one({"_id": app["_id"]}, update)
             changes.append({"id": str(app["_id"]), "title": app["title"], "company": app["company"],
@@ -307,8 +327,8 @@ def rescore_all(user: dict) -> List[dict]:
 
 @router.post("/applications/rescore")
 def rescore_applications(user: dict = Depends(current_user)):
-    """Re-scores every tracked job against the user's latest resume (run after uploading a new one), with how each moved."""
-    if not latest_resume(user["id"]):
+    """Re-scores every tracked job against the user's active resume (run after uploading or choosing one), with how each moved."""
+    if not active_resume(user["id"]):
         raise HTTPException(status_code=400, detail="Upload a resume first")
     changes = rescore_all(user)
     return {"updated": len(changes), "changes": changes}
@@ -342,7 +362,7 @@ def tailor_application(app_id: str, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     if len(app.get("description", "").strip()) < 50:
         raise HTTPException(status_code=400, detail="Add the job description first (at least a few sentences)")
-    resume = latest_resume(user["id"])
+    resume = active_resume(user["id"])
     if not resume or not resume.get("extracted_text"):
         raise HTTPException(status_code=400, detail="Upload a resume first")
 
@@ -418,7 +438,7 @@ def start_interview(app_id: str, user: dict = Depends(current_user)):
     app = own_application(app_id, user)
     if len(app.get("description", "").strip()) < 50:
         raise HTTPException(status_code=400, detail="Add the job description first (at least a few sentences)")
-    resume = latest_resume(user["id"])
+    resume = active_resume(user["id"])
     missing = (app.get("match") or {}).get("missing_skills", [])
     with ai_quota(user):
         plan = ai_json(build_interview_prompt((resume or {}).get("extracted_text", ""), app["title"], app["company"],
@@ -440,6 +460,59 @@ def answer_interview(app_id: str, index: int, body: AnswerBody, user: dict = Dep
         feedback = ai_json(build_answer_prompt(app["title"], app.get("description", ""), questions[index]["question"],
                                                  body.answer), AnswerFeedback, temperature=0.3)
     entry = {"answer": body.answer, "feedback": feedback.model_dump()}
-    applications_collection.update_one({"_id": app["_id"]}, {"$set": {
-        f"interview.questions.{index}.answer": entry["answer"], f"interview.questions.{index}.feedback": entry["feedback"]}})
+    # Only into the interview it was asked in: a new one may have started while the AI was reading.
+    if not applications_collection.update_one({"_id": app["_id"], "interview.created_at": app["interview"]["created_at"]}, {"$set": {
+            f"interview.questions.{index}.answer": entry["answer"], f"interview.questions.{index}.feedback": entry["feedback"]}}).matched_count:
+        raise HTTPException(status_code=409, detail="You started a new practice interview, so this answer was not kept.")
     return entry
+
+
+# ============== MESSAGES ==============
+
+MESSAGE_DAILY_LIMIT = 50  # per person, each way
+MAX_MESSAGES = 200  # shown per conversation, newest
+NO_MESSAGES = {"messages": 0, "unread": 0}
+
+
+class MessageBody(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+def conversation(job_id: str, candidate_id: str, reader: str) -> List[dict]:
+    """What was written about one application, oldest first. Opening it marks what the other side wrote as read."""
+    about = {"job_id": job_id, "candidate_id": candidate_id}
+    found = list(messages_collection.find(about, {"_id": 0, "from": 1, "text": 1, "at": 1}).sort("at", -1).limit(MAX_MESSAGES))
+    messages_collection.update_many({**about, "from": {"$ne": reader}, "read": False}, {"$set": {"read": True}})
+    return found[::-1]
+
+
+def add_message(job_id: str, candidate_id: str, sender: str, text: str) -> dict:
+    message = {"from": sender, "text": text, "at": datetime.utcnow()}
+    messages_collection.insert_one({**message, "job_id": job_id, "candidate_id": candidate_id, "read": False})
+    return message
+
+
+def message_counts(query: dict, by: str, other_side: str) -> dict:
+    """{key: {messages, unread}} of the matching messages, grouped by the field `by`; unread are the other side's."""
+    unread = {"$and": [{"$eq": ["$from", other_side]}, {"$eq": ["$read", False]}]}
+    return {g["_id"]: {"messages": g["messages"], "unread": g["unread"]} for g in messages_collection.aggregate([
+        {"$match": query}, {"$group": {"_id": f"${by}", "messages": {"$sum": 1}, "unread": {"$sum": {"$cond": [unread, 1, 0]}}}}])}
+
+
+@router.get("/applications/{app_id}/messages")
+def read_messages(app_id: str, user: dict = Depends(current_user)):
+    app = own_application(app_id, user)
+    return conversation(app["job_id"], user["id"], "candidate") if app.get("job_id") else []
+
+
+@router.post("/applications/{app_id}/messages", status_code=201)
+def reply_to_recruiter(app_id: str, body: MessageBody, user: dict = Depends(current_user)):
+    """The candidate's answer to a recruiter who wrote to them. It stays on the site: the recruiter sees it on the
+    dashboard and as a count in their summary email."""
+    job_id = own_application(app_id, user).get("job_id")
+    if not job_id or not messages_collection.find_one({"job_id": job_id, "candidate_id": user["id"], "from": "recruiter"}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="You can reply once the recruiter has written to you.")
+    if not resumes_collection.find_one({"user_id": user["id"], "applied_jobs": job_id}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="You withdrew this application, so the recruiter can no longer get your messages.")
+    with daily_caps([(f"msg:{user['id']}", MESSAGE_DAILY_LIMIT, f"Daily message limit reached ({MESSAGE_DAILY_LIMIT}). It resets at midnight UTC.")]):
+        return add_message(job_id, user["id"], "candidate", body.message)

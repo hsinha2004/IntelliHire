@@ -172,7 +172,12 @@ Small, firm radii: 2px for flap cells, 5px for board buttons, 6–8px for contro
 - `.cc-panel` is a white panel with a 10px radius and 20/24px padding.
 - `.cc-field` stacks a label over its control.
 - `.cc-seg` is a segmented filter that uses `aria-pressed`.
+- `.msgs` (`components/Messages.jsx`) is a conversation, the same on the dark board and in the tracker's dialog. The reader's own messages carry the amber edge, the other side's a grey one. The draft stays with the parent, so closing a row keeps it.
+- Skills a recruiter marks as must-have are `.ltag` buttons with `aria-pressed`, filled with ink when on. On the board the tag says "(must-have)".
 - Dialogs (`.cc-modal`) use `role="dialog"` and `aria-modal`. Focus goes in on open and Tab stays inside (`lib/dialog.js`). Escape and an overlay click close the dialog, after asking when typed text would be lost, and focus returns to whatever opened it.
+
+### Emails
+All emails share one layout (`email_html` in `backend/core.py`), written as plain text and turned into HTML. An email reads as a letter: left-aligned on white, no card, no coloured bar, no heading that repeats the subject. An email about jobs has one departure board (`board_row`) with the job, the place and its status in the board's colours; the button next to a board is only outlined. Words other people wrote sit in a grey block (`> ` lines). The text says what happened and what comes next, without praise or exclamation marks.
 
 ## Do's and Don'ts
 

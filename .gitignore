@@ -50,6 +50,7 @@ MANIFEST
 
 # Environment
 .env
+.env.*
 .venv
 env/
 venv/
@@ -67,7 +68,9 @@ venv.bak/
 .agent/
 
 # IntelliHire — runtime artifacts (never commit these)
-backend/uploads/
+uploads/
+dump/
+intellihire-*.tar.gz
 test_results.json
 backend.log
 

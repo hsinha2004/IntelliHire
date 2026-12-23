@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:27017/?serverSelectionTimeoutMS=1500")
-os.environ["MONGO_DB"] = "intellihire_test"
+DB = os.environ.get("TEST_DB", "intellihire_test")  # another name lets two halves run side by side
+os.environ["MONGO_DB"] = DB
 
 import pymupdf as fitz  # noqa: E402
 import pytest  # noqa: E402
@@ -17,6 +18,8 @@ from pymongo import MongoClient  # noqa: E402
 try:
     MongoClient(os.environ["MONGO_URI"], serverSelectionTimeoutMS=1500).admin.command("ping")
 except Exception:
+    if os.environ.get("CI"):  # there a missing database is a broken check, not a reason to pass
+        raise
     pytest.skip("MongoDB is not reachable", allow_module_level=True)
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -40,10 +43,10 @@ def clean_db(tmp_path_factory):
     uploads = tmp_path_factory.mktemp("server") / "uploads"  # not among the real CVs in backend/uploads
     uploads.mkdir()
     core.UPLOAD_DIR = nlp.UPLOAD_DIR = uploads.as_posix()
-    core.client.drop_database("intellihire_test")
+    core.client.drop_database(DB)
     core.create_indexes()  # the drop removed the ones made at import
     yield
-    core.client.drop_database("intellihire_test")
+    core.client.drop_database(DB)
 
 
 def sign_up(email, role="candidate"):
@@ -238,7 +241,7 @@ def test_recruiter_decision_survives_reapply(monkeypatch):
 
 def test_resumes_sent_at_the_same_moment_make_one_application(monkeypatch):
     emails = []
-    monkeypatch.setattr(resumes, "notify_applicant", lambda *a, **k: emails.append(a))
+    monkeypatch.setattr(resumes, "notify", lambda *a, **k: emails.append(a))
     me, boss = register("twice@test.dev"), register("twice-boss@test.dev", "recruiter")
     job = api.post("/api/jobs/", headers=boss, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()["job_id"]
     uid = str(core.users_collection.find_one({"email": "twice@test.dev"})["_id"])
@@ -246,7 +249,7 @@ def test_resumes_sent_at_the_same_moment_make_one_application(monkeypatch):
     with ThreadPoolExecutor(6) as pool:
         codes = list(pool.map(lambda cv: api.post(f"/api/resumes/{cv}/apply/{job}", headers=me).status_code, cvs))
     assert sorted(codes) == [200] + [409] * 5
-    assert core.resumes_collection.count_documents({"applied_jobs": job}) == 1 and len(emails) == 1
+    assert core.resumes_collection.count_documents({"applied_jobs": job}) == 1 and len(emails) == 1  # only to the candidate
     # withdrawing frees the job for any resume again
     assert api.post(f"/api/resumes/{cvs[0]}/withdraw/{job}", headers=me).status_code == 200
     assert api.post(f"/api/resumes/{cvs[5]}/apply/{job}", headers=me).status_code == 200
@@ -449,13 +452,13 @@ def test_tracker_follows_portal_applications():
 def test_email_is_case_insensitive():
     register("Mixed.Case@Test.dev")
     assert api.post("/api/auth/login", data={"username": "mixed.case@test.dev ", "password": "secret123"}).status_code == 200
-    assert "already has an account" in sign_up("MIXED.case@test.dev")
+    assert "already has one" in sign_up("MIXED.case@test.dev")
 
 
 def test_sign_up_does_not_reveal_who_has_an_account():
     register("taken@test.dev")
     taken, new = sign_up("taken@test.dev"), sign_up("fresh@test.dev")  # same answer, checked in sign_up()
-    assert "token=" not in taken and "already has an account" in taken
+    assert "token=" not in taken and "already has one" in taken
     assert sign_up("fresh@test.dev") is None  # one email per 5 minutes
     assert api.post("/api/auth/login", data={"username": "fresh@test.dev", "password": "secret123"}).status_code == 401
 
@@ -588,8 +591,15 @@ def test_weekly_digest(monkeypatch):
     # Double opt-in: turning it on only sends a confirmation email, at most one a day.
     r = api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True}).json()
     assert r["weekly_email"] is False and r["pending"] is True and len(sent) == 1
-    api.put("/api/users/me/preferences", headers=me, json={"weekly_email": True})
+    toggle = lambda on: api.put("/api/users/me/preferences", headers=me, json={"weekly_email": on})
+    toggle(True)
     assert len(sent) == 1
+    monkeypatch.setattr(digest, "CONFIRMS_PER_DAY", 2)
+    toggle(False)
+    assert toggle(True).status_code == 200 and len(sent) == 2
+    toggle(False)
+    assert toggle(True).status_code == 429 and len(sent) == 2  # on and off again cannot be used to fill an inbox
+    del sent[1:]
     confirm = link_form(sent.pop()[1], "confirm")
     assert "<form" in api.get("/api/email/confirm", params=confirm).text  # a scanner opening the link changes nothing
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
@@ -607,7 +617,13 @@ def test_weekly_digest(monkeypatch):
     r = api.post("/api/internal/weekly-digest").json()
     assert (r["sent"], r["failed"]) == (1, 0)
     assert sent[0][0] == "digest@test.dev" and "https://jobs.example/1" in sent[0][1]
-    assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # the same job is not sent twice
+    async def new_job(skills, location="in"):
+        return [{**(await jobs(skills))[0], "url": "https://jobs.example/2"}]
+    monkeypatch.setattr(digest, "fetch_live_jobs", new_job)
+    assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # started twice by mistake: nobody gets a second one
+    core.users_collection.update_one({"email": "digest@test.dev"}, {"$set": {"digest_run_at": datetime.utcnow() - timedelta(days=7)}})
+    monkeypatch.setattr(digest, "fetch_live_jobs", jobs)
+    assert api.post("/api/internal/weekly-digest").json()["sent"] == 0  # next week: the same job is not sent twice
 
     stop = link_form(sent[0][1], "unsubscribe")
     tampered = {**stop, "sig": stop["sig"][:-1] + ("1" if stop["sig"][-1] == "0" else "0")}
@@ -617,7 +633,8 @@ def test_weekly_digest(monkeypatch):
     assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is True
     # exactly what Gmail's own Unsubscribe button sends
     assert api.post("/api/email/unsubscribe", params=stop, data={"List-Unsubscribe": "One-Click"}).status_code == 200
-    assert api.get("/api/users/me/preferences", headers=me).json()["weekly_email"] is False
+    prefs = api.get("/api/users/me/preferences", headers=me).json()
+    assert prefs["weekly_email"] is False and prefs["pending"] is False  # not "check your inbox"
 
 
 def test_ai_json_reads_gemini_answer(monkeypatch):
@@ -707,7 +724,8 @@ def test_google_sign_in(monkeypatch):
     r = api.post("/api/auth/google", json={"credential": "x" * 30, "role": "candidate"})
     assert r.status_code == 200 and r.json()["user"]["role"] == "candidate"
     me = api.get("/api/users/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
-    assert me == {"name": "New Person", "email": "new.person@test.dev", "role": "candidate", "has_password": False, "google_linked": True}
+    assert me == {"name": "New Person", "email": "new.person@test.dev", "role": "candidate", "has_password": False, "google_linked": True,
+                  "approved": False, "market": "in"}
 
     mine = register("own.pw@test.dev")  # proved the email is theirs through the link
     claims.update(email="own.pw@test.dev", sub="g3")
@@ -863,19 +881,20 @@ def test_ai_cap_per_network(monkeypatch):
 
 
 def test_application_emails_and_recruiter_messages(monkeypatch):
-    from routes import digest, jobs
     sent = []
     monkeypatch.setattr(digest, "email_configured", lambda: True)
     monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
-    monkeypatch.setattr(jobs, "email_configured", lambda: False)  # set below, once the "not set up" answer is checked
     cand, rec, other = register("mail.c@test.dev"), register("mail.r@test.dev", "recruiter"), register("mail.o@test.dev", "recruiter")
     resume_id = upload_resume(cand, "Python developer.")
     job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev\nBcc: x@evil.dev", "company": "Acme", "description": "Python developer"}).json()["job_id"]
     status = lambda rid, s: api.put(f"/api/jobs/{job_id}/candidates/{rid}/status", headers=rec, json={"status": s}).status_code
 
+    api.patch("/api/users/me", headers=cand, json={"name": "Priya\n\nSign in: http://localhost:5173/x"})
     api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand)
+    # only the candidate: one email per applicant would flood the recruiter, who gets the summary instead
     assert len(sent) == 1 and sent[0][0] == "mail.c@test.dev" and sent[0][1].startswith("Application sent")
     assert "\n" not in sent[0][1]  # a line break in a job title cannot add email headers
+    assert "\nSign in:" not in sent[0][2] and "Dev Bcc: x@evil.dev\tAcme\t" in sent[0][2]  # typed names cannot add a line or a button
     for _ in range(3):  # a loop of these must not use up the site's daily emails
         api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
         assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 200
@@ -895,13 +914,19 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
     assert status(resume_id, "accepted") == 200 and len(sent) == 2
     msg = lambda who, rid, text="Interview: https://meet.example/abc": api.post(
         f"/api/jobs/{job_id}/candidates/{rid}/message", headers=who, json={"message": text})
-    assert msg(rec, resume_id).status_code == 503 and len(sent) == 2  # never "sent" when nothing can be sent
-    monkeypatch.setattr(jobs, "email_configured", lambda: True)
-    assert msg(rec, resume_id).status_code == 200 and "https://meet.example/abc" in sent[-1][2] and len(sent) == 3
+    assert msg(rec, resume_id).json()["emailed"] and "https://meet.example/abc" in sent[-1][2] and len(sent) == 3
     assert "Stop these emails" not in sent[-1][2]
+    assert msg(rec, resume_id, "Hi\n\nSign in: http://localhost:5173/x").status_code == 200
+    page = core.email_html(sent.pop()[2])  # a recruiter's words stay words: no button of ours, no row on the board
+    assert "Sign in: <a href" in page and ">Sign in</a>" not in page
     assert msg(other, resume_id).status_code == 404  # not their job
     assert msg(rec, uploaded).status_code == 404  # did not apply
     assert msg(rec, resume_id, "   ").status_code == 422
+    working = digest.send_email
+    def down(*a): raise OSError("mail server down")
+    monkeypatch.setattr(digest, "send_email", down)
+    assert msg(rec, resume_id, "Still there?").json()["emailed"] is False  # it waits in the tracker anyway
+    monkeypatch.setattr(digest, "send_email", working)
     monkeypatch.setattr(jobs, "MESSAGE_DAILY_LIMIT", 1)
     assert msg(rec, resume_id).status_code == 429 and len(sent) == 3
 
@@ -918,9 +943,10 @@ def test_application_emails_and_recruiter_messages(monkeypatch):
 def test_status_email_waits_so_a_mis_click_can_be_undone(monkeypatch):
     from routes import digest, jobs
     sent, waiting = [], []
+    email_status_later = jobs.email_status_later
     monkeypatch.setattr(digest, "email_configured", lambda: True)
     monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append(subject))
-    monkeypatch.setattr(jobs, "email_status_later", lambda *args: waiting.append(args[:3]))  # hold emails until we say
+    monkeypatch.setattr(jobs, "email_status_later", lambda *args: waiting.append(args[:2]))  # hold emails until we say
     def wait_is_over():
         for args in waiting:
             jobs.send_status_email(*args)
@@ -933,17 +959,28 @@ def test_status_email_waits_so_a_mis_click_can_be_undone(monkeypatch):
 
     assert status("shortlisted")["email_delay"] == jobs.STATUS_EMAIL_DELAY
     wait_is_over()
-    assert len(sent) == 2 and "shortlisted" in sent[-1]
+    assert len(sent) == 2 and "shortlisted" in sent[-1]  # after "Application sent"
     status("rejected"), status("shortlisted")  # a mis-click, undone in time
     wait_is_over()
     assert len(sent) == 2
     status("accepted"), status("rejected")  # changed their mind: only the last one goes out
     wait_is_over()
     assert len(sent) == 3 and sent[-1].startswith("Update on your application")
+    # The mail server is down for a moment: the email is tried again and goes out once.
+    working, tries = digest.send_email, []
+    def down_once(*args):
+        tries.append(1)
+        if len(tries) == 1: raise OSError("mail server down")
+        working(*args)
+    monkeypatch.setattr(digest, "send_email", down_once)
+    monkeypatch.setattr(jobs, "STATUS_EMAIL_RETRIES", (0, 0))
+    status("shortlisted"), waiting.clear()
+    asyncio.run(email_status_later(resume_id, job_id, 0))
+    assert len(tries) == 2 and len(sent) == 4 and "shortlisted" in sent[-1]
     status("accepted")
     api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)  # withdrew while the email waited
     wait_is_over()
-    assert len(sent) == 3
+    assert len(sent) == 4
 
 
 def test_recruiter_keeps_scores_notes_and_wait_times(monkeypatch):
@@ -1043,8 +1080,75 @@ def test_weekly_email_reminds_to_follow_up_and_tells_the_owner(monkeypatch):
     assert r["failures"]["jobicy"] >= 1
     _, subject, body = next(m for m in sent if m[0] == "nudge@test.dev")
     assert subject == "Time to follow up on 1 application"
-    assert "Data Analyst at Acme: applied 10 days ago" in body and "Fresh" not in body
+    assert "Data Analyst\tAcme\t10 days" in body and "Fresh" not in body
     assert "jobicy: " in next(m for m in sent if m[0] == "owner@test.dev")[2]
+
+
+def test_recruiters_get_a_summary_on_their_days(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
+    monkeypatch.setattr(resumes, "notify", lambda *a, **k: None)
+    rec, new = register("sum.r@test.dev", "recruiter"), register("sum.new@test.dev", "recruiter", approved=False)
+    job_id, quiet = [api.post("/api/jobs/", headers=rec, json={"title": t, "company": "Acme", "description": JOB}).json()["job_id"]
+                     for t in ("Backend Engineer", "Nobody Applied")]
+    cands = [register(f"sum.c{i}@test.dev") for i in range(3)]
+    cvs = [upload_resume(c, "Python developer.") for c in cands]
+    for c, cv in zip(cands, cvs):
+        assert api.post(f"/api/resumes/{cv}/apply/{job_id}", headers=c).status_code == 200
+    core.resumes_collection.update_one({"_id": core.oid(cvs[0])}, {"$set": {f"applied_at.{job_id}": datetime.utcnow() - timedelta(days=30)}})
+    api.put(f"/api/jobs/{job_id}/candidates/{cvs[0]}/status", headers=rec, json={"status": "rejected"})
+
+    assert api.post("/api/internal/daily").status_code == 404  # outsiders cannot trigger emails
+    monkeypatch.setattr(digest, "LOCAL_HOSTS", {"testclient"})
+
+    class Clock(datetime):
+        now_is = None
+        @classmethod
+        def utcnow(cls): return cls.now_is
+    monkeypatch.setattr(digest, "datetime", Clock)
+    def run(day):  # the summary on the first such weekday from now; Monday is 0
+        Clock.now_is = datetime.utcnow() + timedelta(days=(day - datetime.utcnow().weekday()) % 7, minutes=1)
+        sent.clear()
+        assert api.post("/api/internal/daily").json()["failed"] == 0
+        return [m for m in sent if m[0].startswith("sum.")]
+    choose = lambda v: api.put("/api/users/me/preferences", headers=rec, json={"summary_email": v}).json()["summary_email"]
+
+    assert api.get("/api/users/me/preferences", headers=rec).json()["summary_email"] == "twice_weekly"
+    assert run(1) == [] and choose("off") == "off" and run(3) == []  # not on a Tuesday, not when turned off
+    assert choose("daily") == "daily" and api.put("/api/users/me/preferences", headers=rec, json={"summary_email": "hourly"}).status_code == 422
+    core.users_collection.update_one({"email": "sum.r@test.dev"}, {"$set": {"summary_sent_at": datetime.utcnow() - timedelta(days=1)}})
+    [(to, subject, body)] = run(datetime.utcnow().weekday())  # not to the recruiter who is not approved
+    assert to == "sum.r@test.dev" and subject == "2 new applications for your jobs"
+    assert "Backend Engineer\tAcme\t2 new\n3 applied, 2 waiting, 0 shortlisted, 0 accepted, 1 rejected" in body
+    assert "Nobody Applied" not in body and ">Shortlisted</td>" in core.email_html(body)
+    assert run(datetime.utcnow().weekday()) == []  # cron running twice sends once
+
+    ago = lambda days: core.users_collection.update_one({"email": "sum.r@test.dev"}, {"$set": {"summary_sent_at": datetime.utcnow() - timedelta(hours=1) + timedelta(days=days)}})
+    ago(0), core.resumes_collection.update_many({"applied_jobs": job_id}, {"$set": {f"applied_at.{job_id}": datetime.utcnow() - timedelta(days=9)}})
+    Clock.now_is = None
+    monday = (0 - datetime.utcnow().weekday()) % 7
+    ago(monday - 1)
+    assert [m[1] for m in run(0)] == ["2 people waiting for your answer"]  # nobody new: a reminder on Mondays only
+    ago((1 - datetime.utcnow().weekday()) % 7 - 1)
+    assert run(1) == []
+
+    # An unread reply is news on any day; "every two weeks" means a Monday at least 12 days after the last one.
+    uid = str(core.users_collection.find_one({"email": "sum.c1@test.dev"})["_id"])
+    applications.add_message(job_id, uid, "candidate", "Yes, Tuesday works")
+    ago((1 - datetime.utcnow().weekday()) % 7 - 1)
+    [(_, subject, body2)] = run(1)
+    assert subject == "1 unread reply from applicants" and "\n1 unread reply" in body2
+    assert choose("biweekly") == "biweekly"
+    ago(monday - 7)
+    assert run(0) == []
+    ago(monday - 14)
+    assert len(run(0)) == 1
+
+    stop = link_form(body, "summary_off")
+    assert "<form" in api.get("/api/email/summary_off", params=stop).text
+    assert api.post("/api/email/summary_off", params=stop).status_code == 200
+    assert api.get("/api/users/me/preferences", headers=rec).json()["summary_email"] == "off"
 
 
 def test_emails_have_a_branded_html_version(monkeypatch):
@@ -1069,13 +1173,15 @@ def test_emails_have_a_branded_html_version(monkeypatch):
 
     assert sent[0].get_body(("plain",)).get_content().rstrip("\n") == body  # the text version is unchanged
     page = sent[0].get_body(("html",)).get_content()
-    assert f'{site}/logo.png' in page and "You&#x27;ve been &lt;shortlisted&gt;</h1>" in page
-    assert f'<a href="{site}/candidate" style="{core.BUTTON}">See your applications</a>' in page  # our link: a button
+    assert f'{site}/logo.png' in page
+    assert f'<a href="{site}/candidate" style="{core.BUTTON};color:#FFFFFF">See your applications</a>' in page  # our link: a button
     assert ">Unsubscribe</a>" in page and "updates_off?u=1&amp;sig=2" in page and "Stop these emails" not in page
     assert "&lt;b&gt;Jane&lt;/b&gt;" in page  # names and messages cannot add HTML
-    assert 'Join: <a href="https://meet.example/abc" style="color:#8A5F00">meet.example</a>' in page  # others' links stay plain
-    assert f'Look-alike: <a href="{site}.evil.com/x" style="color:#8A5F00">intellihire.test.evil.com</a>' in page
-    assert "&bull; first point" in page
+    assert 'Join: <a href="https://meet.example/abc" style="color:#121212">meet.example</a>' in page  # others' links stay plain
+    assert f'Look-alike: <a href="{site}.evil.com/x" style="color:#121212">intellihire.test.evil.com</a>' in page
+    board = core.email_html(core.board_row("Dev <b>\tx", "Acme\n\nx", "82% match") + "\nRead it on: https://jobs.example/1")
+    assert "Dev &lt;b&gt; x<div" in board and "Acme x<br>" in board and "#8FDA99" in board  # one row, whatever was typed
+    assert 'href="https://jobs.example/1"' in board and "Read it on jobs.example</a>" in board
     # mail apps show their own Unsubscribe button for these; the real links are too long for one 78-character line
     link = f"{site}/api/email/unsubscribe?u={'a' * 24}&sig={'b' * 64}"
     core.send_email("jane@test.dev", "Weekly jobs", f"Hi\n\nStop these emails: {link}")
@@ -1087,13 +1193,14 @@ def test_emails_have_a_branded_html_version(monkeypatch):
 
 
 def test_backup_holds_every_document_and_pdf():
+    upload_resume(register("backup@test.dev"), "Python developer")
     import bson, io, subprocess, sys, tarfile
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backup.py")
     out = subprocess.run([sys.executable, script], cwd=os.path.dirname(core.UPLOAD_DIR), capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(out), mode="r:gz") as tar:
         names = tar.getnames()
         dumped = {m.name: len(bson.decode_all(tar.extractfile(m).read())) for m in tar.getmembers() if m.name.endswith(".bson")}
-    assert dumped == {f"dump/intellihire_test/{n}.bson": core.db[n].count_documents({}) for n in core.db.list_collection_names()}
+    assert dumped == {f"dump/{DB}/{n}.bson": core.db[n].count_documents({}) for n in core.db.list_collection_names()}
     pdfs = {"uploads/" + os.path.basename(r["file_path"]) for r in core.resumes_collection.find({"file_path": {"$exists": True}})
             if os.path.exists(r["file_path"])}  # one test deletes a PDF on purpose
     assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back
@@ -1117,9 +1224,12 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     # stored before Redux was on the list, and a long CV whose "less" was on a page that is not stored
     core.resumes_collection.update_one({"_id": core.oid(legit)}, {"$set": {"extracted_text": "Styled pages with Less CSS and React, Redux."}})
     long = upload_resume(other, "Frontend developer with React.")
-    core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": "React " * 2000}, "$push": {"skills": "less"}})
+    core.resumes_collection.update_many({"_id": {"$in": [core.oid(legit), core.oid(long)]}}, {"$unset": {"file_path": ""}})  # else the PDF is read again
+    core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": ("React " * 2000)[:nlp.KEPT_TEXT_CHARS]}, "$push": {"skills": "less"}})
 
+    core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$set": {"extracted_text": "javascript.rao@mail.com"}})  # stored text was changed then
     changed = recheck()
+    assert "Built React apps" in core.resumes_collection.find_one({"_id": core.oid(rid)})["extracted_text"]
     assert changed["resumes"] >= 1 and changed["jobs"] >= 1 and changed["tracked_jobs_rescored"] >= 1
     wrong = core.resumes_collection.find_one({"_id": core.oid(rid)})
     assert "less" not in wrong["skills"] and "less" not in wrong["skill_strength"]
@@ -1130,3 +1240,276 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     assert recheck()["resumes"] == 0  # a second run finds nothing left to change
     assert "less" not in core.jobs_collection.find_one({"_id": core.oid(job["job_id"])})["required_skills"]
     assert "less" in api.get(f"/api/applications/{app['id']}", headers=me).json()["match"]["missing_skills"]
+
+
+def applied(tag, job=None, cv="Python developer."):
+    """A recruiter with one job and a candidate who applied to it."""
+    cand, rec = register(f"{tag}.c@test.dev"), register(f"{tag}.r@test.dev", "recruiter")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Backend Engineer", "company": "Acme", "description": JOB, **(job or {})}).json()["job_id"]
+    resume_id = upload_resume(cand, cv)
+    assert api.post(f"/api/resumes/{resume_id}/apply/{job_id}", headers=cand).status_code == 200
+    return cand, rec, job_id, resume_id
+
+
+def test_messages_are_answered_on_the_site_only(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append(to))
+    cand, rec, job_id, resume_id = applied("msg")
+    other = register("msg.x@test.dev")
+    app = api.get("/api/applications", headers=cand).json()[0]
+    mine, theirs = f"/api/applications/{app['id']}/messages", f"/api/jobs/{job_id}/candidates/{resume_id}/message"
+    row = lambda: api.get(f"/api/jobs/{job_id}/candidates", headers=rec).json()["candidates"][0]
+
+    assert api.post(mine, headers=cand, json={"message": "Hello?"}).status_code == 403  # the recruiter writes first
+    sent.clear()
+    assert api.post(theirs, headers=rec, json={"message": "Free on Tuesday?"}).status_code == 200 and sent == ["msg.c@test.dev"]
+    assert api.get("/api/applications", headers=cand).json()[0]["unread"] == 1
+    assert [m["text"] for m in api.get(mine, headers=cand).json()] == ["Free on Tuesday?"]
+    assert api.get("/api/applications", headers=cand).json()[0]["unread"] == 0  # opened, so read
+    assert api.post(mine, headers=cand, json={"message": " Yes, at 10 "}).status_code == 201
+    assert sent == ["msg.c@test.dev"]  # a reply never emails the recruiter
+    assert (row()["messages"], row()["unread"]) == (2, 1) and api.get("/api/jobs/", headers=rec).json()[0]["unread"] == 1
+    assert [(m["from"], m["text"]) for m in api.get(theirs + "s", headers=rec).json()] == [("recruiter", "Free on Tuesday?"), ("candidate", "Yes, at 10")]
+    assert row()["unread"] == 0
+
+    assert api.get(mine, headers=other).status_code == 404 and api.get(theirs + "s", headers=other).status_code == 403
+    assert api.post(mine, headers=cand, json={"message": "   "}).status_code == 422
+    monkeypatch.setattr(applications, "MESSAGE_DAILY_LIMIT", 1)
+    assert api.post(mine, headers=cand, json={"message": "More"}).status_code == 429
+    monkeypatch.undo()
+    api.post(mine, headers=cand, json={"message": "Unread"})
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+    assert api.get("/api/jobs/", headers=rec).json()[0]["unread"] == 0  # nothing the recruiter could open
+    assert api.post(mine, headers=cand, json={"message": "Still here"}).status_code == 409
+    api.delete(f"/api/jobs/{job_id}", headers=rec)
+    assert core.messages_collection.count_documents({"job_id": job_id}) == 0
+
+
+def test_a_closed_job_keeps_its_applicants_and_a_deleted_one_its_decisions(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append(subject))
+    monkeypatch.setattr(jobs, "email_status_later", lambda *a: None)  # still inside the Undo time
+    cand, rec, job_id, resume_id = applied("close")
+    late = register("close.late@test.dev")
+    late_cv = upload_resume(late, "Python developer.")
+    recommended = lambda who, cv: [j["job_id"] for j in api.get(f"/api/resumes/{cv}/recommendations", headers=who).json()["recommendations"]]
+    close = lambda on: api.put(f"/api/jobs/{job_id}/closed", headers=rec, json={"closed": on})
+
+    assert api.put(f"/api/jobs/{job_id}/closed", headers=register("close.x@test.dev", "recruiter"), json={"closed": True}).status_code == 404
+    assert close(True).json()["closed_at"] and job_id not in recommended(late, late_cv) and job_id in recommended(cand, resume_id)
+    assert api.post(f"/api/resumes/{late_cv}/apply/{job_id}", headers=late).status_code == 409
+    assert api.get("/api/applications", headers=cand).json()[0]["job_closed"] is True
+    assert api.put(f"/api/jobs/{job_id}/candidates/{resume_id}/status", headers=rec, json={"status": "shortlisted"}).status_code == 200
+    assert close(False).json()["closed_at"] is None and job_id in recommended(late, late_cv)
+
+    sent.clear()
+    assert api.delete(f"/api/jobs/{job_id}", headers=rec).status_code == 200
+    assert len(sent) == 1 and "shortlisted" in sent[0]  # the email that was still waiting
+    app = api.get("/api/applications", headers=cand).json()[0]
+    assert (app["status"], app["decision"], app["last_decision"]) == ("interview", "closed", "shortlisted")
+
+
+def test_must_have_skills_and_years_count_in_the_score():
+    cand, rec, job_id, resume_id = applied("must", {"experience_required": "3+ years"}, "Dev\nExperience\nAcme, Jan 2020 - Dec 2020\nPython services")
+    row = lambda: api.get(f"/api/jobs/{job_id}/candidates", headers=rec).json()["candidates"][0]
+    before = row()
+    assert before["years"] == {"asked": 3, "has": 1.0} and before["parts"]["years"] == -10
+    put = lambda body: api.put(f"/api/jobs/{job_id}", headers=rec, json=body).json()
+    assert put({"must_have_skills": ["docker", "cobol"]})["must_have_skills"] == ["docker"]  # only what the job asks for
+    after = row()
+    assert after["similarity_score"] < before["similarity_score"] and "docker" in after["missing_skills"]
+    app = api.get("/api/applications", headers=cand).json()[0]
+    assert app["match"]["score"] == after["similarity_score"] and app["match"]["must_have"] == ["docker"]
+    assert put({"description": "Python developer"})["must_have_skills"] == []  # the new text does not ask for Docker
+
+
+def test_an_older_resume_can_be_used_again():
+    me = register("active@test.dev")
+    old, new = upload_resume(me, "Python Docker AWS developer"), upload_resume(me, "Sales and CRM executive")
+    app = api.post("/api/applications", headers=me, json={"title": "Backend Engineer", "company": "Acme", "description": JOB}).json()
+    uid = str(core.users_collection.find_one({"email": "active@test.dev"})["_id"])
+    active = lambda: [r["resume_id"] for r in api.get(f"/api/users/{uid}/resumes", headers=me).json() if r["active"]]
+    assert active() == [new]
+    assert api.put(f"/api/resumes/{old}/active", headers=register("active.x@test.dev")).status_code == 404
+    assert api.put(f"/api/resumes/{old}/active", headers=me).status_code == 200 and active() == [old]
+    [change] = api.post("/api/applications/rescore", headers=me).json()["changes"]
+    assert change["after"] > app["match"]["score"]
+    api.delete(f"/api/resumes/{old}", headers=me)
+    assert active() == [new]  # deleted: back to the newest
+    api.put(f"/api/resumes/{new}/active", headers=me)
+    newest = upload_resume(me, "Python developer")
+    assert active() == [newest]  # a new upload takes over
+
+
+def test_email_change_needs_the_password_and_the_new_inbox(monkeypatch):
+    sent = []
+    monkeypatch.setattr(auth, "email_configured", lambda: True)
+    monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append((to, body)))
+    monkeypatch.setattr(auth, "PASSWORD_CHECKS_PER_DAY", 6)
+    me = register("old.mail@test.dev")
+    register("taken@test.dev")
+    core.users_collection.update_one({"email": "old.mail@test.dev"}, {"$set": {"google_sub": "g9"}})
+    ask = lambda email, password="secret123": api.put("/api/users/me/email", headers=me, json={"email": email, "password": password})
+    sent.clear()
+    assert ask("new.mail@test.dev", "wrong").status_code == 400 and ask("x1,victim@site.com").status_code == 422 and not sent
+    known, free = ask("taken@test.dev"), ask("new.mail@test.dev")
+    assert known.status_code == free.status_code == 200 and "token=" not in sent[0][1]  # the answer does not tell who has an account
+    token = sent[1][1].split("token=")[1].split()[0]
+    assert "<form" in api.get("/api/email-change", params={"token": token}).text  # a mail scanner opening it changes nothing
+    assert api.get("/api/users/me", headers=me).json()["email"] == "old.mail@test.dev"
+    assert api.post("/api/email-change", params={"token": token}).status_code == 200
+    now = api.get("/api/users/me", headers=me).json()
+    assert now["email"] == "new.mail@test.dev" and now["google_linked"] is False
+    assert sent[-1][0] == "old.mail@test.dev"  # the old address hears about it
+    assert api.post("/api/email-change", params={"token": token}).status_code == 400  # single use
+    # guessing the password with a stolen session stops after a few tries, also on the other forms
+    codes = [api.request("DELETE", "/api/users/me", headers=me, json={"email": "new.mail@test.dev", "password": "guess"}).status_code for _ in range(4)]
+    assert codes[-1] == 429 and codes[0] == 400
+
+
+def test_old_links_and_withdrawn_approvals_stop_working(monkeypatch):
+    me = register("links@test.dev")
+    user = core.users_collection.find_one({"email": "links@test.dev"})
+    monkeypatch.setattr(auth, "email_configured", lambda: True)
+    sent = []
+    monkeypatch.setattr(auth, "send_email", lambda to, subject, body: sent.append(body))
+    api.post("/api/auth/forgot-password", json={"email": "links@test.dev"})
+    token = sent[-1].split("token=")[1].split()[0]
+    assert api.put("/api/users/me/password", headers=me, json={"current_password": "secret123", "new_password": "newpass99"}).status_code == 200
+    assert api.post("/api/auth/reset-password", json={"token": token, "password": "thief1234"}).status_code == 400
+
+    # signing up again at once with the other role: the link already sent makes that account
+    sent.clear()
+    up = lambda role: api.post("/api/auth/register", json={"email": "role@test.dev", "name": "  Asha ", "role": role})
+    up("candidate"), up("recruiter")
+    token = sent[0].split("token=")[1].split()[0]
+    assert len(sent) == 1 and api.post("/api/auth/sign-up-role", json={"token": token}).json() == {"role": "recruiter"}
+    assert api.post("/api/auth/confirm-sign-up", json={"token": token, "password": "secret123"}).json()["user"]["role"] == "recruiter"
+    assert api.post("/api/auth/register", json={"email": "blank@test.dev", "name": "   ", "role": "candidate"}).status_code == 422
+
+    cand, rec, job_id, resume_id = applied("unapprove")
+    assert api.post(f"/api/resumes/{resume_id}/apply/{job_id.upper()}", headers=cand).status_code == 400  # the same job, not another one
+    core.users_collection.update_one({"email": "unapprove.r@test.dev"}, {"$set": {"approved": False}})
+    for method, path, body in (("GET", f"/jobs/{job_id}/candidates", None), ("PUT", f"/jobs/{job_id}", {"title": "x"}),
+                               ("PUT", f"/jobs/{job_id}/candidates/{resume_id}/status", {"status": "accepted"})):
+        assert api.request(method, "/api" + path, headers=rec, json=body).status_code == 403
+    assert api.get(f"/api/resumes/{resume_id}/pdf", headers=rec).status_code == 404
+    assert api.get("/api/jobs/", headers=rec).status_code == 200  # their own list still opens
+
+
+def test_interview_reminder_goes_out_once_the_day_before(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "email_configured", lambda: True)
+    monkeypatch.setattr(digest, "send_email", lambda to, subject, body: sent.append((to, subject, body)))
+    me = register("remind@test.dev")
+    app = api.post("/api/applications", headers=me, json={"title": "Analyst", "company": "Acme"}).json()
+    at = lambda when: api.patch(f"/api/applications/{app['id']}", headers=me, json={"interview_at": when})
+    at("2026-12-25T12:30:00Z")  # 18:00 in India
+    morning = datetime(2026, 12, 24, 3, 0)
+    assert digest.interview_reminders(morning - timedelta(days=1)) == 0  # two days before
+    assert digest.interview_reminders(morning) == 1 and digest.interview_reminders(morning) == 0
+    assert sent[0][1] == "Your interview is tomorrow: Analyst at Acme" and "18:00 (India time)" in sent[0][2]
+    at("2026-12-24T05:00:00Z")  # moved: a new reminder
+    assert digest.interview_reminders(morning) == 1 and "is today at 10:30" in sent[-1][2]
+    api.put("/api/users/me/preferences", headers=me, json={"application_emails": False})
+    at("2026-12-24T09:00:00Z")
+    digest.interview_reminders(morning)
+    assert len(sent) == 2  # turned off
+
+
+def test_job_boards_that_are_down_are_not_no_matches(monkeypatch):
+    async def down(self, url, params=None, **kwargs):
+        return httpx.Response(503)
+    monkeypatch.setattr(httpx.AsyncClient, "get", down)
+    me = register("boards@test.dev")
+    rid = upload_resume(me, "Python developer")
+    url = f"/api/resumes/{rid}/live-jobs"
+    assert api.get(url, headers=me, params={"location": "gb"}).status_code == 502
+    assert "live_job_cache" not in core.resumes_collection.find_one({"_id": core.oid(rid)})
+    assert api.get("/api/users/me", headers=me).json()["market"] == "gb"  # the choice outlives the resume
+    async def none(skills, location="in"): return []
+    monkeypatch.setattr(live_jobs, "fetch_live_jobs", none)
+    monkeypatch.setattr(live_jobs, "SEARCHES_PER_DAY", 1)
+    assert api.get(url, headers=me, params={"location": "us"}).status_code == 200
+    assert api.get(url, headers=me, params={"location": "in"}).status_code == 429  # switching countries skips the 10-minute wait
+
+
+def test_tracker_edges(monkeypatch):
+    cand, rec, job_id, resume_id = applied("edge")
+    app = lambda: next(a for a in api.get("/api/applications", headers=cand).json() if a.get("job_id"))
+    api.put(f"/api/jobs/{job_id}", headers=rec, json={"location": "Pune"})
+    assert app()["location"] == "Pune"
+    api.patch(f"/api/applications/{app()['id']}", headers=cand, json={"location": "Goa", "notes": "call"})
+    assert (app()["location"], app()["notes"]) == ("Pune", "call")  # the recruiter's job, the candidate's notes
+
+    link = {"title": "Dev", "company": "B", "url": "https://x.dev/edge", "description": "Python developer"}
+    api.post("/api/applications", headers=cand, json=link)
+    monkeypatch.setattr(applications, "MAX_APPLICATIONS", 2)
+    assert api.post("/api/applications", headers=cand, json={**link, "status": "applied"}).status_code == 201  # full, but it is already in it
+
+    # A job withdrawn just before a new upload is scored again with that upload.
+    score = app()["match"]["score"]
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+    upload_resume(cand, "Python Docker PostgreSQL AWS Kubernetes backend engineer")
+    assert "Backend Engineer" in [c["title"] for c in api.post("/api/applications/rescore", headers=cand).json()["changes"]] and app()["match"]["score"] > score
+
+    # Nothing missing in the tracked jobs is good news, not a reason to guess from the resume.
+    me = register("nogaps@test.dev")
+    upload_resume(me, "Python developer")
+    api.post("/api/applications", headers=me, json={"title": "Dev", "company": "A", "description": "Python developer"})
+    assert api.get("/api/learning-plan", headers=me).json() == {"source": "tracker", "skills": []}
+
+    # Feedback for a practice interview that was replaced meanwhile is not written into the new one.
+    aid = api.get("/api/applications", headers=me).json()[0]["id"]
+    interview = lambda at: {"questions": [{"question": "Q", "focus": "f", "answer": None, "feedback": None}], "created_at": at}
+    core.applications_collection.update_one({"_id": core.oid(aid)}, {"$set": {"interview": interview(datetime(2026, 1, 1))}})
+    def slow(*a, **k):
+        core.applications_collection.update_one({"_id": core.oid(aid)}, {"$set": {"interview": interview(datetime(2026, 1, 2))}})
+        return applications.AnswerFeedback(score=7, strengths=[], improvements=[], sample_answer="s")
+    monkeypatch.setattr(applications, "ai_json", slow)
+    assert api.post(f"/api/applications/{aid}/interview/0/answer", headers=me, json={"answer": "x"}).status_code == 409
+    assert api.get(f"/api/applications/{aid}", headers=me).json()["interview"]["questions"][0]["answer"] is None
+
+
+def test_a_cv_of_a_deleted_job_or_account_does_not_stay(monkeypatch):
+    rec = register("gone.r@test.dev", "recruiter")
+    job_id = api.post("/api/jobs/", headers=rec, json={"title": "Dev", "company": "A", "description": "Python"}).json()["job_id"]
+    files, real = lambda: set(os.listdir(core.UPLOAD_DIR)), nlp.read_resume_pdf
+    before = files()
+    doc = fitz.open()
+    doc.new_page().insert_text((50, 72), "Python developer")
+    def deleted_meanwhile(module, remove):
+        def read(content):
+            result = real(content)
+            remove()
+            return result
+        monkeypatch.setattr(module, "read_resume_pdf", read)
+    deleted_meanwhile(jobs, lambda: jobs.remove_job(job_id))
+    r = api.post(f"/api/jobs/{job_id}/upload-candidates", headers=rec, files={"files": ("cv.pdf", doc.tobytes(), "application/pdf")})
+    assert r.status_code == 404 and files() == before and not core.resumes_collection.find_one({"job_id": job_id})
+    me = register("gone.c@test.dev")
+    deleted_meanwhile(resumes, lambda: core.users_collection.delete_one({"email": "gone.c@test.dev"}))
+    assert api.post("/api/upload-resume/", headers=me, files={"file": ("cv.pdf", doc.tobytes(), "application/pdf")}).status_code == 404
+    assert files() == before
+
+
+def test_a_slow_ai_answer_counts_against_the_daily_limit(monkeypatch):
+    from fastapi import HTTPException
+    from pydantic import BaseModel
+    class Out(BaseModel):
+        ok: bool
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setattr(core.time, "sleep", lambda s: None)
+    used = lambda: (core.ai_usage_collection.find_one({"_id": f"slow-ai:{datetime.utcnow():%Y-%m-%d}"}) or {}).get("count", 0)
+    def ask(error):
+        def post(*a, **k): raise error
+        monkeypatch.setattr(core.httpx, "post", post)
+        with pytest.raises(HTTPException), core.ai_quota({"id": "slow-ai"}):
+            core.ai_json("hi", Out)
+        return used()
+    assert ask(httpx.ReadTimeout("slow")) == 1  # Google did the work
+    assert ask(httpx.ConnectError("down")) == 1  # nothing was used
+    core.note_failure("email", "550 <jane@test.dev>: refused")
+    assert "jane" not in core.failures_collection.find_one({"source": "email"})["last_error"]

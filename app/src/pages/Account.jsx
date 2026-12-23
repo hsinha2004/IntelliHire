@@ -10,6 +10,7 @@ export default function Account() {
   const [me, setMe] = useState(null);
   const [name, setName] = useState("");
   const [pw, setPw] = useState({ current: "", next: "" });
+  const [mail, setMail] = useState({ email: "", password: "", sent: null }); // sent: the server's answer
   const [confirmEmail, setConfirmEmail] = useState("");
   const [deletePw, setDeletePw] = useState("");
   const [busy, setBusy] = useState(null); // which form is saving
@@ -53,6 +54,14 @@ export default function Account() {
     }, me.has_password ? "Password changed. Other devices are signed out." : "Password set. You can now sign in with it too.");
   };
 
+  const changeEmail = (e) => {
+    e.preventDefault();
+    run("email", async () => {
+      const res = await accountAPI.changeEmail(mail.email, mail.password);
+      setMail({ email: "", password: "", sent: res.data.message });
+    });
+  };
+
   const signOutEverywhere = () => run("everywhere", async () => {
     await accountAPI.signOutEverywhere(); // this session ends too
     localStorage.removeItem("token");
@@ -85,8 +94,29 @@ export default function Account() {
                 <input id="acct-name" className="form-input" value={name} maxLength={100} required onChange={(e) => setName(e.target.value)} />
                 <button className="btn btn-secondary" disabled={busy === "name" || !name.trim() || name.trim() === me.name}>Save</button>
               </div>
-              <p className="cc-muted acct-note">Email: {me.email}. It's how you sign in, so it can't be changed here.</p>
             </form>
+          </section>
+
+          <section className="cc-panel" aria-labelledby="mail-h">
+            <h2 id="mail-h">Change email</h2>
+            <p className="acct-note" style={{ margin: "0 0 14px" }}>You sign in with {me.email}.</p>
+            {!me.has_password ? <p className="cc-muted acct-note">Set a password first: Google sign-in belongs to your old address.</p>
+              : mail.sent ? <p className="acct-note" role="status">{mail.sent}</p> : (
+              <form onSubmit={changeEmail} className="acct-stack">
+                <div>
+                  <label htmlFor="acct-mail" className="form-label">New email</label>
+                  <input id="acct-mail" type="email" autoComplete="email" className="form-input" required maxLength={254}
+                    value={mail.email} onChange={(e) => setMail({ ...mail, email: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="acct-mail-pw" className="form-label">Your password</label>
+                  <input id="acct-mail-pw" type="password" autoComplete="current-password" className="form-input" required maxLength={128}
+                    value={mail.password} onChange={(e) => setMail({ ...mail, password: e.target.value })} />
+                </div>
+                <div><button className="btn btn-secondary" disabled={busy === "email"}>{busy === "email" ? "Sending…" : "Send confirmation link"}</button></div>
+                {me.google_linked && <p className="cc-muted acct-note">After the change you sign in with your password. Google sign-in stops until you link it again.</p>}
+              </form>
+            )}
           </section>
 
           <section className="cc-panel" aria-labelledby="pw-h">
@@ -95,7 +125,7 @@ export default function Account() {
               {me.has_password && (
                 <div>
                   <label htmlFor="acct-cur" className="form-label">Current password</label>
-                  <input id="acct-cur" type="password" autoComplete="current-password" className="form-input" required
+                  <input id="acct-cur" type="password" autoComplete="current-password" className="form-input" required maxLength={128}
                     value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
                 </div>
               )}
@@ -118,12 +148,10 @@ export default function Account() {
             <button type="button" className="btn btn-secondary btn-sm" onClick={signOutEverywhere} disabled={busy === "everywhere"}>Sign out everywhere</button>
           </section>
 
-          {me.role === "candidate" && (
-            <section className="cc-panel" aria-labelledby="email-h">
-              <h2 id="email-h">Emails</h2>
-              <WeeklyEmailToggle onNotice={setNotice} />
-            </section>
-          )}
+          <section className="cc-panel" aria-labelledby="email-h">
+            <h2 id="email-h">Emails</h2>
+            <WeeklyEmailToggle role={me.role} onNotice={setNotice} />
+          </section>
 
           <section className="cc-panel acct-danger" aria-labelledby="del-h">
             <h2 id="del-h">Delete account</h2>

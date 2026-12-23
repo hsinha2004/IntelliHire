@@ -9,7 +9,7 @@ const SECTION_VIEWS = [["issues", "Issues"], ["ai_rewrite", "Rewrite"], ["bullet
 
 /** `result` is kept by the dashboard, so the feedback is still there, or still on its way, after a look at another tab. */
 const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
-  const { loading, error, data, jobId: analysedJobId = "" } = result?.resumeId === resumeId ? result : {}; // jobId: the job it is for
+  const { loading, error, data, jobId: analysedJobId = "", jobName } = result?.resumeId === resumeId ? result : {}; // the job it is for
   const [selectedJobId, setSelectedJobId] = useState(analysedJobId);
   const [views, setViews] = useState({}); // section index -> which of SECTION_VIEWS is open
   const [copiedSection, setCopiedSection] = useState(null);
@@ -18,15 +18,17 @@ const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
   const uniqueJobs = jobs.filter((job, i, all) => i === all.findIndex((t) => t.title === job.title && t.company === job.company));
 
   const runAnalysis = async () => {
-    const about = { resumeId, jobId: selectedJobId };
+    const job = uniqueJobs.find((j) => j.job_id === selectedJobId);
+    const about = { resumeId, jobId: selectedJobId, jobName: job && `${job.title} at ${job.company}`, run: Date.now() };
+    // an answer that comes after another resume's review was started is dropped
+    const finish = (outcome) => onResult((now) => (now?.run === about.run ? { ...about, ...outcome } : now));
     onResult({ ...about, loading: true });
     setViews({});
     try {
-      const job = uniqueJobs.find((j) => j.job_id === selectedJobId);
       const response = await resumeAPI.getFeedback(resumeId, { job_id: selectedJobId || null, job_description: job?.description || null });
-      onResult({ ...about, data: response.data });
+      finish({ data: response.data });
     } catch (err) {
-      onResult({ ...about, error: errorMessage(err, "Couldn't analyse your resume right now. Try again in a moment.") });
+      finish({ error: errorMessage(err, "Couldn't analyse your resume right now. Try again in a moment.") });
     }
   };
 
@@ -85,7 +87,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
               <span className="rf-tag">{scoreLabel}</span>
             </div>
             <div className="rf-summary">
-              <h2 className="rf-label">{forJob ? "Match score" : "Overall score"}</h2>
+              <h2 className="rf-label">{forJob ? `Match score for ${jobName || "the job you picked"}` : "Overall score, for no job in particular"}</h2>
               <p>{data.overall_summary}</p>
               <div className="cc-chips">
                 <span className="ltag have"><Sparkles size={13} aria-hidden="true" />Strongest: {data.strongest_section}</span>
@@ -150,7 +152,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
 
           {data.top_missing_keywords?.length > 0 && (
             <section className="cc-panel">
-              <h3>Keywords this job uses that your resume doesn't</h3>
+              <h3>{forJob ? "Keywords this job uses that your resume doesn't" : "Keywords your resume could add"}</h3>
               <p className="cc-sub">Add the ones you really have to your Skills or Experience sections.</p>
               <div className="cc-chips">{data.top_missing_keywords.map((kw, i) => <span key={i} className="ltag need">{kw}</span>)}</div>
             </section>

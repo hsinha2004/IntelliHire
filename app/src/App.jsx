@@ -1,4 +1,4 @@
-import React, { lazy, Suspense } from "react";
+import React, { lazy, Suspense, useEffect } from "react";
 import {
   BrowserRouter as Router,
   Routes,
@@ -32,9 +32,17 @@ const storedUser = () => {
 
 const ProtectedRoute = ({ children, allowedRole }) => {
   const user = storedUser();
-  if (!user) return <Navigate to="/login" replace />;
-  if (allowedRole && user.role !== allowedRole) return <Navigate to="/" replace />;
+  const { hash } = useLocation();
+  if (!user) return <Navigate to={`/login${hash}`} replace />; // an email's link to #tracker still works after signing in
+  if (allowedRole && user.role !== allowedRole) return <Navigate to={user.role === "recruiter" ? "/recruiter" : "/candidate"} replace />;
   return children;
+};
+
+const HOME_TITLE = document.title;
+const TITLES = {
+  "/login": "Sign in", "/register": "Create account", "/forgot-password": "Reset password", "/reset-password": "New password",
+  "/confirm-sign-up": "Choose a password", "/terms": "Terms of Service", "/privacy": "Privacy Policy", "/account": "Account",
+  "/candidate": "Dashboard", "/recruiter": "Recruiter dashboard",
 };
 
 // Anything that breaks while drawing a page shows this instead of an empty white screen.
@@ -58,9 +66,14 @@ class ErrorScreen extends React.Component {
 // Animated routes wrapper
 function AnimatedRoutes() {
   const location = useLocation();
+  useEffect(() => {
+    const title = TITLES[location.pathname];
+    document.title = title ? `${title} - IntelliHire` : HOME_TITLE;
+  }, [location.pathname]);
 
   return (
-    <AnimatePresence mode="wait">
+    // the new page starts at its top, between the two fades so the old one does not jump
+    <AnimatePresence mode="wait" onExitComplete={() => window.scrollTo({ top: 0, behavior: "instant" })}>
       <motion.div
         key={location.pathname}
         initial={{ opacity: 0 }}
@@ -68,6 +81,8 @@ function AnimatedRoutes() {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
       >
+        {/* inside the page's own wrapper, so going to another page also leaves the error behind */}
+        <ErrorScreen>
         <Suspense fallback={null}>
         <Routes location={location}>
           {/* Public Routes */}
@@ -104,6 +119,7 @@ function AnimatedRoutes() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
+        </ErrorScreen>
       </motion.div>
     </AnimatePresence>
   );
@@ -117,7 +133,7 @@ function App() {
         <div className="app">
           <Navbar />
           <main className="main-content">
-            <ErrorScreen><AnimatedRoutes /></ErrorScreen>
+            <AnimatedRoutes />
           </main>
         </div>
         </ThemeProvider>
