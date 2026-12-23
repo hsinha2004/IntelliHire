@@ -30,6 +30,7 @@ const RecruiterDashboard = () => {
   const jobs = jobList || [];
   const [loadFailed, setLoadFailed] = useState(false);
   const [candidates, setCandidates] = useState([]);
+  const [points, setPoints] = useState({}); // the most that skills and fit can add to a score
   const [selectedId, setSelectedId] = useState(null);
   const selectedJob = jobs.find((j) => j.job_id === selectedId); // from the list, so an edit shows here too
   const [approved, setApproved] = useState(null); // null until known
@@ -94,6 +95,7 @@ const RecruiterDashboard = () => {
       const response = await jobsAPI.getCandidates(jobId);
       if (openJobId.current !== jobId) return;
       setCandidates(response.data.candidates);
+      setPoints(response.data.points);
       setSelected([]);
     } catch (error) {
       if (openJobId.current !== jobId) return;
@@ -278,12 +280,12 @@ const RecruiterDashboard = () => {
   const scoreWhy = (p, score) => {
     // a job that names no technical skill we know is scored on the text alone
     const bits = p.skills == null ? [`Resume fits the description ${p.fit} of 100 (the job names no skill we know)`]
-      : [`Skills ${p.skills} of 60`, `Resume fits the description ${p.fit} of 40`];
+      : [`Skills ${p.skills} of ${points.skills}`, `Resume fits the description ${p.fit} of ${points.fit}`];
     if (p.title) bits.push(`Job title word in summary +${p.title}`);
     if (p.level) bits.push(`Same seniority +${p.level}`);
     if (p.years) bits.push(`Fewer years than asked −${Math.abs(p.years)}`);
     const sum = (p.skills || 0) + p.fit + p.title + p.level + (p.years || 0);
-    const note = p.skills === 0 ? " (cut to 30% because no skills match)" : sum > score + 1 ? " (capped: no 100 while skills are missing)" : "";
+    const note = sum <= score + 1 ? "" : p.skills === 0 ? " (cut to 30% because no skills match)" : " (capped: no 100 while skills are missing)";
     return `Score ${score} = ${bits.join(" · ")}${note}`;
   };
   const STATUS_EMAIL = ["shortlisted", "accepted", "rejected"]; // the statuses the server emails about

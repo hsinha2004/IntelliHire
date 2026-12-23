@@ -207,6 +207,13 @@ def test_token_round_trip_and_tamper():
     assert core.read_token("") is None
 
 
+def test_having_none_of_the_skills_cuts_the_score_only_when_the_job_names_several():
+    score = lambda *job: nlp_pipeline.match_resume_to_job("Asha drafts petitions and appears in court.", "Advocate for court matters.", ["teaching"], list(job))
+    one, several = score("litigation"), score("litigation", "legal research", "legal drafting")
+    assert one["skill_match_ratio"] == several["skill_match_ratio"] == 0
+    assert abs(several["similarity_score"] - 0.3 * one["similarity_score"]) < 0.02
+
+
 def test_score_parts_add_up_to_the_score():
     # one of three skills: under every cap, and not the no-skills penalty
     r = nlp_pipeline.match_resume_to_job(RESUME, JOB, ["python"], ["python", "rust", "go"], "Backend Engineer")
@@ -302,7 +309,7 @@ def test_technical_skills_decide_and_a_framework_shows_its_language():
     ad = "We need a mathematics teacher with good communication to teach algebra to pupils."
     skills = nlp_pipeline.extract_skills(ad)
     score = lambda cv: m(cv, ad, nlp_pipeline.extract_skills(cv.lower()), skills, "Mathematics Teacher")["similarity_score"]
-    assert skills == ["communication"] and score(teacher) > score(cook) + 20
+    assert set(skills) == {"communication", "teaching"} and score(teacher) > score(cook) + 20
     r = m("Call centre agent, communication.", "Java developer with communication", ["communication"], ["java", "communication"])
     assert r["skill_match_ratio"] == 0 and r["similarity_score"] < 20 and r["matched_skills"] == ["communication"]
     assert m(ad, ad, [], [])["similarity_score"] > 95  # no skill we know: the texts alone decide
@@ -311,6 +318,49 @@ def test_technical_skills_decide_and_a_framework_shows_its_language():
     assert both(("docker",)) < both(()) < both(("python",))
     assert nlp_pipeline.get_skill_recommendations(["accounting", "gst"])[0] == "excel"  # not Python for an accountant
     assert nlp_pipeline.get_skill_recommendations(["communication"]) == [] and "python" in nlp_pipeline.get_skill_recommendations([])
+
+
+def test_new_fields_are_known_and_company_talk_is_not():
+    found = lambda text: set(nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text)))
+    for text, skills in (
+        ("Staff nurse: patient care, vital signs and infection control in the ICU", {"nursing", "patient care", "vital signs", "infection control"}),
+        ("School teacher, lesson plans and classroom management", {"teaching", "lesson planning", "classroom management"}),
+        ("General ledger, journal entries, bank reconciliation, month-end close", {"general ledger", "journal entries", "reconciliation", "month end close"}),
+        ("MS Office, VLOOKUP and pivot tables", {"ms office", "excel"}), ("UI/UX designer: user research, wireframing", {"ui design", "ux design", "wireframing"}),
+        ("PLC programming and SCADA", {"plc", "scada"}), ("Chef, Puppet and Ansible", {"chef", "puppet", "ansible"}),
+        ("Sous chef: menu planning, food safety", {"cooking", "menu planning", "food safety"}), ("Laravel, Spring Boot, Maven, Jenkins", {"laravel", "spring", "maven"}),
+        ("RAG and LLM pipelines; Airflow, dbt, Snowflake", {"rag", "llm", "dbt", "snowflake"}), ("Civil litigation, legal research", {"litigation", "legal research"}),
+        ("GD&T, soldering and JSON web tokens", {"gd&t", "soldering", "jwt"}), ("Customer support executive, Zendesk", {"customer service", "zendesk"}),
+        ("B.Tech in Mechanical Engineering. Statistics, SQL", {"mechanical engineering", "statistics"}),
+    ):
+        assert skills <= found(text), (text, skills - found(text))
+    # real job ads: the company, the perks, the legal notice, the team next door
+    for text, no in (
+        ("Our head chef cooks lunch for the office", "chef"), ("a $1 billion valuation", "valuation"), ("Barclays PLC", "plc"),
+        ("a sea-front office in Goa", "front office"), ("free tutoring, counseling and financial planning", "tutoring"),
+        ("free tutoring, counseling and financial planning", "financial planning"), ("a degree in nursing or a related field", "nursing"),
+        ("read our GDPR notice", "gdpr"), ("Built a Hotel Management System in Java", "hotel management"), ("a leader in logistics", "logistics"),
+        ("make the most of your workday", "workday"), ("a marketing maven", "maven"), ("you work with product management", "product management"),
+        ("ICH-GCP guidelines", "gcp"), ("CAD 80,000 a year", "cad"), ("Objective: C++ developer", "objective-c"), ("Ajax Systems makes alarms", "ajax"),
+        ("Bachelor's degree in computer science, statistics, or a related field", "statistics"), ("JSON web tokens", "json"),
+        ("security information and event management", "event management"), ("end patient care one hour early", "patient care"),
+    ):
+        assert no not in found(text), (text, no)
+
+
+def test_weights_are_learned_from_choices_within_one_job():
+    import numpy as np
+    from scripts.learn_weights import in_order, learn, tried_on_others
+    rng = np.random.default_rng(0)
+    X, job = rng.uniform(0, 50, (400, 2)), np.repeat(np.arange(40), 10)
+    strict = np.repeat(rng.uniform(-10, 10, 40), 10)  # some recruiters say yes far more easily than others
+    y = (X @ [0.2, 1.0] + strict + rng.normal(0, 3, 400) > 30).astype(int)
+    w = learn(X, y, job, [1, 1])
+    assert 0.1 < w[0] / w[1] < 0.5  # from equal weights most of the way to the 0.2 above
+    assert (learn(X, 1 - y, job, [1, 1]) >= 0).all()  # a better match never lowers a score
+    assert in_order(X, y, job, w) > in_order(X, y, job, np.ones(2)) + 0.05
+    learned, now = tried_on_others(X, y, job, np.ones(2))
+    assert learned > now
 
 
 def test_years_of_experience():

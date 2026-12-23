@@ -7,7 +7,7 @@ A web app that reads a resume, finds its skills, ranks jobs against it, shows th
 ### For candidates
 - **Resume upload**: digital or scanned PDFs. The first 5 pages are read; scanned pages go through EasyOCR (first 2). Older uploads stay, and any of them can be made the one scores use.
 - **Skills**: found by matching the resume text against the skill list in `backend/skills_config.json`, with a strength score for each.
-- **Job matches**: jobs posted on IntelliHire, ranked by a score made of skills matched (60), how close the whole resume reads to the job description with Sentence-Transformers (40), and small bonuses for a job-title word and the same seniority. Soft skills count only when the job names no technical one, a recruiter's must-have skills count double, and fewer years of experience than the job asks for costs up to 15 points.
+- **Job matches**: jobs posted on IntelliHire, ranked by a score made of how close the whole resume reads to the job description with Sentence-Transformers (60), skills matched (40), and small bonuses for a job-title word and the same seniority. Soft skills count only when the job names no technical one, a recruiter's must-have skills count double, and fewer years of experience than the job asks for costs up to 15 points.
 - **Jobs from other sites**: Himalayas, Jobicy and (with keys) Adzuna, searched with the resume's top skills and ranked the same way.
 - **Skill gaps and learning plan**: the skills your tracked jobs ask for most, each with a short study plan from Gemini. "Mark as learned" counts the skill in your scores, except for jobs already applied to here: their recruiter sees the resume you sent.
 - **AI resume feedback** (Gemini): section-by-section critique and rewrites, optionally for one job.
@@ -48,6 +48,7 @@ intellihire/
 │   ├── nlp.py               # Skill extraction and matching pipeline
 │   ├── pdf_text.py          # Reads one PDF in its own process, with a memory limit
 │   ├── routes/              # auth, resumes, jobs, live_jobs, applications, learning, digest
+│   ├── scripts/             # Run by hand on the server: recheck_skill, learn_weights
 │   ├── backup.py            # Streams a DB + uploads backup as tar.gz
 │   ├── test_matching.py     # Scoring and auth tests
 │   ├── test_api.py          # Tracker, tailoring and password reset tests (needs MongoDB)
@@ -60,6 +61,7 @@ intellihire/
 │   │   ├── pages/           # Dashboard views (Recruiter, Candidate)
 │   │   └── components/      # Shared parts: tracker, learning plan, board, notices
 │   └── package.json
+├── training/ranking.py      # Measures the score on labelled pairs, fine-tunes the sentence model (not on the server)
 ├── docker-compose.yml       # Backend + nginx frontend (+ optional local MongoDB)
 ├── ops/                     # deploy.sh, backup.sh, weekly-email.sh, duckdns.sh, approve-recruiter.sh for the server
 ├── .github/workflows/       # CI on every push, backup uptime check
@@ -134,11 +136,14 @@ Or run the whole stack with Docker: `docker compose --profile local-db up --buil
 
 ## NLP Pipeline & Logic
 
-The system utilizes an enterprise-grade NLP matching pipeline:
-1. **Extraction Pipeline**: Reads the text a person can see (`PyMuPDF`, in `pdf_text.py`). If `< 50 chars` are found, the pages are rendered as images and read with Neural OCR (`EasyOCR`).
-2. **Text Normalization**: Comprehensive alias resolution mapped across various software/business terminology.
-3. **Skill Matching**: Exact skills count in full; skills in the same group (`SEMANTIC_SKILL_GROUPS`, such as Git and GitHub) and prerequisites (`SKILL_DEPENDENCIES`) in part. The groups are a reviewed list in `skills_config.json`.
-4. **Scoring Formula**: Final similarity scores calculate a blend of full-text semantic similarity, specific skill match ratios, Title Match bonuses, and Seniority Alignment heuristics.
+1. **Reading**: takes the text a person can see (`PyMuPDF`, in `pdf_text.py`). A page with fewer than 50 characters is read as an image (`EasyOCR`).
+2. **Skills**: a reviewed list in `skills_config.json`, not a model, decides which skills a text names. It holds other spellings ("k8s"), forms that make an everyday word a skill ("golang", not "go"), and what does not count: "no experience in Java", the employer in "intern at Salesforce", or the fields of study in "a degree in statistics or a related field".
+3. **Skill matching**: the skill itself counts in full; one of the same group (`SEMANTIC_SKILL_GROUPS`, such as Git and GitHub) or a prerequisite (`SKILL_DEPENDENCIES`) in part.
+4. **Score**: skills matched and closeness in meaning, then small adjustments for job title, seniority and years. How much each counts is in `WEIGHTS` in `nlp.py`; the recruiter sees the points of every part.
+
+**After changing a skill rule**, raise `SCORE_VERSION` and `CACHE_VERSION`, deploy, and run `sudo docker exec intellihire-backend-1 python -m scripts.recheck_skill < /dev/null` on the server, so stored resumes are read again.
+
+**Learning from recruiters**: `sudo docker exec intellihire-backend-1 python -m scripts.learn_weights < /dev/null` works out from shortlisted and rejected applicants how much each part of the score should count. It needs 200 decisions on 20 jobs by 5 recruiters, made after the privacy page announced this, and says so until then. It only prints a proposal; a person decides whether to use it.
 
 ## License
 

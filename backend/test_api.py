@@ -1206,6 +1206,30 @@ def test_backup_holds_every_document_and_pdf():
     assert pdfs and pdfs <= set(names)  # every CV on the disk can be put back
 
 
+def test_only_decisions_the_privacy_page_covers_are_learned_from(monkeypatch):
+    from scripts import learn_weights
+    rec = register("rlearn@test.dev", "recruiter")
+    job = api.post("/api/jobs/", headers=rec, json={"title": "Python Developer", "company": "A", "description": JOB}).json()["job_id"]
+    ids = {}
+    for name in ("yes", "no", "early", "waiting"):
+        me = register(f"learn-{name}@test.dev")
+        ids[name] = upload_resume(me, f"{name} applicant. Python and Docker developer")
+        assert api.post(f"/api/resumes/{ids[name]}/apply/{job}", headers=me).status_code == 200
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(jobs, "send_status_email", lambda *a: True)
+        for name, status in (("yes", "shortlisted"), ("no", "rejected"), ("early", "rejected")):
+            assert api.put(f"/api/jobs/{job}/candidates/{ids[name]}/status", headers=rec, json={"status": status}).status_code == 200
+    after = learn_weights.LEARN_FROM + timedelta(days=1)
+    for name in ("yes", "no", "waiting"):
+        core.resumes_collection.update_one({"_id": core.oid(ids[name])}, {"$set": {f"status_at.{job}": after}})
+    core.resumes_collection.update_one({"_id": core.oid(ids["early"])}, {"$set": {f"status_at.{job}": learn_weights.LEARN_FROM - timedelta(days=1)}})
+    core.resumes_collection.insert_one({"user_id": "recruiter_upload", "job_id": job, "extracted_text": "Python", "skills": ["python"],
+                                        "application_status": {job: "accepted"}, "status_at": {job: after}})  # that person has no account
+    rows = [r for r in learn_weights.decisions() if r[2] == job]
+    assert sorted(r[1] for r in rows) == [0, 1] and all(len(r[0]) == 5 for r in rows)
+    assert "2 of 200 decisions" in learn_weights.main()
+
+
 def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     from scripts.recheck_skill import recheck
     me, other = register("recheck@test.dev"), register("recheck2@test.dev")

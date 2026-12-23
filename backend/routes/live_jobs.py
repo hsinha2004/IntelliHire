@@ -40,7 +40,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
 SEARCHES_PER_DAY = 60  # switching the country back and forth skips that wait
-CACHE_VERSION = 9  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 10  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency, period="") -> str:
     """"EUR 50000 - 60000 a year" in the board's own currency: boards list euros and rupees too, not only dollars."""
@@ -56,7 +56,10 @@ def place_list(places) -> str:
     places = places or []
     return ", ".join(places[:3]) + (f" +{len(places) - 3} more" if len(places) > 3 else "") or "Worldwide"
 
-POOR_SEARCH_WORDS = {"c", "oop", "data structures", "algorithms"}  # skills, but no board lists jobs under them
+# Skills, but no board lists jobs under them, or lists all kinds of jobs.
+POOR_SEARCH_WORDS = {"c", "oop", "data structures", "algorithms", "json", "xml", "ajax", "jwt", "oauth", "dns", "tcp/ip", "sdlc", "tdd",
+                     "unit testing", "design patterns", "system design", "ms office", "powerpoint", "microsoft 365", "prototyping",
+                     "google workspace", "google sheets", "typing", "record keeping", "root cause analysis"}
 
 def search_skills(resume: dict) -> List[str]:
     """The resume's 3 strongest technical skills. Each is searched on its own: boards want every word of a query."""

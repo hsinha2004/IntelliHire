@@ -53,7 +53,8 @@ SEMANTIC_SKILL_GROUPS = [set(g) for g in config.get("SEMANTIC_SKILL_GROUPS", [])
 IMPLIED_LANGUAGES = config.get("IMPLIED_LANGUAGES", {})  # who writes Django writes Python
 # longest first, so "node.js" is read before "js"; "multi-node" and "node cluster" are about servers
 ALIASES = [(re.compile(rf'(?<![a-zA-Z0-9{"-" if alias == "node" else ""}])' + r"[\s-]+".join(map(re.escape, alias.split()))
-                       + (r'(?![a-zA-Z0-9-]| (?:cluster|pool|group))' if alias == "node" else r'(?![a-zA-Z0-9])'), re.IGNORECASE), target)
+                       + (r'(?![a-zA-Z0-9-]| (?:cluster|pool|group))' if alias == "node" else r'(?![a-zA-Z0-9])'), re.IGNORECASE), target,
+            re.search(r"[a-z0-9]+", alias)[0])  # its first word: a text without it cannot use this spelling
            for alias, target in sorted(ALIAS_MAP.items(), key=lambda x: len(x[0]), reverse=True)]
 
 # ============== NLP PIPELINE ==============
@@ -65,7 +66,9 @@ def beside(skill: str, *words: str) -> List[str]:
 
 # Skills whose name is also an everyday word ("go to market", "R&D", "spend less time") or a company ("Adobe India
 # Hackathon") count only when written unambiguously. After changing these, run scripts/recheck_skill.py on the server.
-UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"]
+# Plain spellings and job names of a skill are in SKILL_FORMS in skills_config.json; the ones here need a word beside them.
+UNAMBIGUOUS_FORMS = {**config["SKILL_FORMS"],
+                     "go": ["golang", "go lang", "go language", "go programming"]
                            + beside("go", "python", "java", "rust", "c++", "c#", "javascript", "typescript", "ruby", "kotlin", "scala",
                                     "php", "nodejs", "sql", "grpc", "docker", "kubernetes", "postgresql"),
                      "r": ["r programming", "r language", "rstudio", "r studio"]
@@ -132,7 +135,104 @@ UNAMBIGUOUS_FORMS = {"go": ["golang", "go lang", "go language", "go programming"
                      "microservices": ["microservices", "microservice", "micro services"],
                      "websockets": ["websockets", "websocket", "web sockets"], "material ui": ["material ui", "mui"],
                      "generative ai": ["generative ai", "gen ai", "genai"], "oop": ["oop", "oops", "object oriented"],
-                     "data structures": ["data structures", "data structure", "dsa"], "algorithms": ["algorithms", "dsa"]}
+                     "data structures": ["data structures", "data structure", "dsa"], "algorithms": ["algorithms", "dsa"],
+                     # Found in 2,000 real job ads as something else: "our head chef", "your workday", "Barclays PLC", "$1 billion valuation"
+                     "chef": ["chef cookbooks", "chef infra"] + beside("chef", "puppet", "ansible", "terraform", "jenkins", "saltstack"),
+                     "puppet": ["puppet enterprise"] + beside("puppet", "chef", "ansible", "terraform", "jenkins", "saltstack"),
+                     "helm": ["helm charts", "helm chart"]
+                             + beside("helm", "kubernetes", "terraform", "argocd", "argo cd", "docker", "istio", "ansible", "kustomize"),
+                     "maven": ["apache maven"] + beside("maven", "gradle", "jenkins", "ant", "java", "spring", "git", "junit", "selenium",
+                                                        "hibernate", "svn", "jira", "nexus"),
+                     "unity": ["unity3d", "unity 3d", "unity engine", "unity developer", "unity game"]
+                              + beside("unity", "unreal", "unreal engine", "c#", "blender", "game development"),
+                     "julia": ["julia programming", "julia language"] + beside("julia", "python", "r", "matlab", "fortran"),
+                     "elixir": ["elixir developer", "elixir programming"]
+                               + beside("elixir", "erlang", "phoenix", "ruby", "go", "scala", "python", "rust"),
+                     "objective-c": beside("objective c", "swift", "ios", "xcode", "uikit", "cocoa", "java", "kotlin"),  # "Objective: C++ developer"
+                     "blender": ["blender 3d"] + beside("blender", "maya", "3ds max", "cinema 4d", "zbrush", "unity", "unreal engine",
+                                                        "after effects", "autocad", "houdini", "3d modeling", "sketchup"),
+                     "maya": ["autodesk maya"] + beside("maya", "blender", "3ds max", "cinema 4d", "zbrush", "houdini"),
+                     "creo": ["ptc creo", "creo parametric"] + beside("creo", "solidworks", "catia", "autocad", "ansys", "nx"),
+                     "sas": ["base sas", "sas programming", "sas programmer", "sas enterprise", "sas macros", "sas studio", "sas viya"]
+                            + beside("sas", "r", "python", "spss", "stata", "sql", "matlab", "excel", "tableau"),
+                     # DBT is also a therapy, DAX a share index
+                     "dbt": ["dbt core", "dbt cloud", "dbt models", "data build tool"]
+                            + beside("dbt", "snowflake", "sql", "airflow", "bigquery", "redshift", "databricks", "looker", "fivetran", "spark", "python"),
+                     "dax": [f"dax {w}" for w in ("queries", "measures", "functions", "formulas", "expressions")]
+                            + beside("dax", "power bi", "power query", "excel", "sql", "ssas"),
+                     "rag": ["retrieval augmented generation"]
+                            + [f"rag {w}" for w in ("pipeline", "pipelines", "system", "systems", "based", "application", "applications", "chatbot",
+                                                    "architecture", "architectures")]
+                            + beside("rag", "llm", "llms", "langchain", "genai", "generative ai", "ai agents", "vector databases",
+                                     "prompt engineering", "embeddings", "fine tuning"),
+                     # in 1 of 14 ads, mostly about the company's product
+                     "ai agents": ["agentic workflows", "agentic systems", "multi agent systems", "ai agent development"]
+                                  + [f"{w} ai agents" for w in ("build", "building", "built", "design", "designing", "develop", "developing", "deploying")]
+                                  + beside("ai agents", "llm", "llms", "rag", "langchain", "mcp"),
+                     "iot": ["iot based", "iot project", "iot projects", "iot development", "iot engineer", "iot applications"]
+                            + beside("iot", "arduino", "raspberry pi", "embedded systems", "mqtt", "esp32", "nodemcu", "sensors", "robotics", "python"),
+                     "workday": [f"workday {w}" for w in ("hcm", "hris", "financials", "payroll", "recruiting", "reporting", "studio", "integrations")]
+                                + beside("workday", "sap", "netsuite", "successfactors", "peoplesoft", "oracle hcm", "adp", "hris"),
+                     "plc": ["plc programming", "plc programmer", "plc logic", "plcs", "plc based", "plc panel", "plc control", "siemens plc",
+                             "allen bradley", "ladder logic"]
+                            + beside("plc", "scada", "hmi", "vfd", "drives", "automation", "robotics", "dcs"),
+                     "cfd": ["cfd analysis", "cfd simulation", "cfd simulations", "cfd modeling", "cfd software", "cfd tools"]  # also a kind of trade
+                            + beside("cfd", "ansys", "fluent", "openfoam", "fea", "finite element analysis", "simulation", "thermal", "aerodynamics", "solidworks"),
+                     "mcp": ["mcp server", "mcp servers", "model context protocol"] + beside("mcp", "llm", "rag", "langchain", "langgraph", "ai agents"),
+                     "prisma": ["prisma orm"] + beside("prisma", "postgresql", "mysql", "mongodb", "nodejs", "nextjs", "express", "expressjs", "typescript", "graphql", "sequelize"),
+                     "cad": [f"cad {w}" for w in ("design", "drawings", "drafting", "software", "modeling", "modelling", "cam", "tools")]
+                            + ["2d cad", "3d cad", "computer aided design"],  # "CAD 80,000" is Canadian dollars
+                     "typing": ["typing speed", "touch typing", "fast typing", "english typing", "hindi typing", "typing skills", "typing test", "wpm"],
+                     "translation": ["translator"] + [f"{p} translation" for p in ("language", "document", "legal", "medical", "technical")]
+                                    + ["translation services", "translation projects"]
+                                    + beside("translation", "localization", "interpretation", "proofreading", "transcription"),
+                     "valuation": ["business valuation", "company valuation", "equity valuation", "valuation models", "valuation modeling",
+                                   "valuation analysis", "valuation techniques", "dcf", "discounted cash flow"],
+                     "underwriting": ["underwriter", "underwriting experience", "underwriting guidelines", "underwriting process", "underwriting decisions"]
+                                     + [f"{p} underwriting" for p in ("credit", "loan", "insurance", "mortgage", "risk", "in")],
+                     # a staff benefit ("help with anxiety, financial planning and legal issues"), a tool that checks applicants, an industry
+                     "financial planning": ["financial planning and analysis", "financial planning analysis", "fp a", "in financial planning",
+                                            "financial planning and reporting", "financial planning and budgeting"],
+                     "fraud detection": ["fraud analysis", "fraud analyst", "fraud investigation", "fraud investigations"]
+                                        + [f"fraud detection {w}" for w in ("models", "systems", "analytics", "rules", "algorithms", "experience")],
+                     "e-commerce": [f"e-commerce {w}" for w in ("operations", "management", "manager", "executive", "listings", "catalog", "marketplaces",
+                                                                "specialist", "development", "website", "websites")] + ["amazon seller central"],
+                     # a department in most company descriptions
+                     "procurement": [f"procurement {w}" for w in ("specialist", "manager", "executive", "officer", "engineer", "planning", "process",
+                                                                  "processes", "operations", "management", "strategy", "experience")]
+                                    + ["strategic sourcing", "purchase executive", "purchase officer", "purchase manager"]
+                                    + beside("procurement", "sourcing", "purchasing", "vendor management", "supplier management", "inventory management"),
+                     "technical support": [f"technical support {w}" for w in ("engineer", "specialist", "representative", "executive", "experience",
+                                                                              "associate", "analyst")] + ["in technical support", "tech support"],
+                     "quality control": [f"{a} {w}" for a in ("quality control", "qc") for w in ("inspector", "inspection", "inspections", "engineer",
+                                         "officer", "analyst", "executive", "chemist", "technician", "manager", "checks", "tests", "testing", "procedures")]
+                                        + beside("quality control", "quality assurance", "quality inspection", "six sigma", "gmp", "iso 9001",
+                                                 "production", "manufacturing"),
+                     # "turn wireframes into code" is a developer's job, "an interest in photography" nobody's
+                     "wireframing": ["wireframing", "create wireframes", "creating wireframes", "wireframes and prototypes"],
+                     "photography": ["photographer"] + [f"{p} photography" for p in ("product", "event", "wedding", "portrait", "fashion", "food")]
+                                    + beside("photography", "videography", "photo editing", "video editing", "lightroom", "photoshop", "cinematography"),
+                     "animation": ["2d animation", "3d animation", "2d and 3d animation", "character animation", "animator"]
+                                  + beside("animation", "motion graphics", "after effects", "illustration", "blender", "vfx"),
+                     # "a degree in nursing or a related field", "pregnancy or nursing", "teaching others"
+                     "nursing": ["registered nurse", "staff nurse", "icu nurse", "head nurse", "nurse at", "as a nurse", "b.sc nursing", "bsc nursing",
+                                 "gnm"] + [f"nursing {w}" for w in ("care", "officer", "experience", "procedures", "duties", "assistant", "staff")],
+                     "teaching": ["teaching experience", "teaching assistant", "classroom teaching", "online teaching", "school teacher",
+                                  "primary teacher", "teacher at", "as a teacher", "b.ed", "pgt", "tgt"]
+                                 + [f"teaching {w}" for w in ("methods", "methodologies", "techniques", "skills")]
+                                 + [form for t in ("mathematics", "maths", "math", "science", "english", "hindi", "physics", "chemistry", "biology",
+                                                   "computer science") for form in (f"teaching {t}", f"taught {t}", f"{t} teacher")],
+                     "pharmacy": ["pharmacist", "pharmacy technician", "pharmacy assistant", "pharmacy operations", "hospital pharmacy",
+                                  "retail pharmacy", "community pharmacy", "b.pharm", "d.pharm", "m.pharm", "dispensing medicines", "dispensing medication"],
+                     "cooking": ["line cook", "commis chef", "sous chef", "chef de partie", "head chef", "executive chef", "indian cuisine",
+                                 "continental cuisine", "chinese cuisine", "cooking skills", "cooking techniques"],
+                     "baking": ["pastry", "baker", "bakery", "cake making", "cake decorating", "bread making"],
+                     "front office": ["front desk", "receptionist"]
+                                     + [f"front office {w}" for w in ("executive", "operations", "manager", "associate", "assistant")],
+                     "e-learning": ["articulate storyline", "articulate 360", "scorm"]
+                                   + [f"e-learning {w}" for w in ("development", "content", "modules", "module", "courses", "developer")],
+                     "molecular biology": ["molecular biology techniques"]
+                                          + beside("molecular biology", "pcr", "cell culture", "western blot", "microbiology")}
 # Not the skill when this word comes right before (first list) or after (second list) it.
 NOT_BESIDE = {"leadership": ("our senior executive thought business sales revenue department company firm c-level".split(),
                              "team teams role roles position positions".split()),  # "our leadership team", "leadership roles"
@@ -142,15 +242,33 @@ NOT_BESIDE = {"leadership": ("our senior executive thought business sales revenu
               "react": ([], ["quickly", "fast", "calmly", "swiftly", "promptly", "to change", "to changes", "to changing", "to feedback",
                              "to incidents", "to customer", "to customers", "to market", "to emergencies", "to unexpected"]),
               "flask": ("bottom conical volumetric vacuum erlenmeyer thermos shake culture".split(), []),
-              "dart": (["blue"], [])}
+              "dart": (["blue"], []), "ajax": ([], ["systems"]),
+              "first aid": ([], ["kit", "kits"]), "housekeeping": (["good"], []), "plumbing": (["the", "same", "data", "internal"], []),
+              "clinical research": ([], ["guidelines", "tool"]), "event management": (["critical", "information and"], []), "data entry": (["duplicate", "manual"], []),
+              "market research": ([], ["data", "firm", "firms", "company", "companies", "agency"]),
+              "script writing": (["shell", "bash", "python", "test", "sql", "automation"], []),
+              # the team next door, not the skill
+              "ux design": ([], ["designers", "team", "teams"]), "ui design": ([], ["designers", "team", "teams", "ux design designers", "ux design team"]),
+              "design systems": ([], "that to which for and with using architecture architectures level integration".split()),
+              "data engineering": (["with"], ["team", "teams"]), "data science": (["with"], ["team", "teams"]),
+              "product management": ("with engineering marketing sales design and across between our".split(),
+                                     "team teams and engineering design marketing sales technical".split()),
+              "product design": ("with engineering marketing sales and".split(), ["team", "teams", "data"]),
+              "product marketing": ("with sales marketing and".split(), ["team", "teams", "product", "and"]),
+              "performance marketing": (["with"], ["platform", "platforms"]), "3d printing": (["our", "unlimited", "face of"], ["company"]),
+              "patient care": (["end"], ["schedule"]), "applicant tracking systems": (["our", "secure"], []),
+              "wealth management": ([], ["firm", "firms", "company"]), "freight forwarding": ([], ["company", "industry"])}
+# "Built a Hotel Management System in Java" is a student's project, and "our inventory management software" a product.
+A_PROGRAM = "system systems software platform platforms app application applications website portal tool tools".split()
 # Products named after their maker: a bare "Tableau" is the tool, but "intern at Salesforce" or "SAP Labs India" is the employer.
-EMPLOYERS = {"salesforce", "tableau", "hubspot", "sap"}
+EMPLOYERS = {"salesforce", "tableau", "hubspot", "sap", "shopify", "splunk", "datadog", "servicenow", "vmware", "zendesk", "okta", "uipath",
+             "semrush", "databricks", "snowflake"}
 EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
 EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technologies|hackathon)(?![a-z0-9]))'
 
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 
-@lru_cache(maxsize=None)  # numpy cuts Python's own pattern cache to 50, so every search compiled all 270 again
+@lru_cache(maxsize=None)  # numpy cuts Python's own pattern cache to 50, so every search compiled all of them again
 def skill_pattern(skill: str) -> re.Pattern:
     """Whole-skill match. Not \\b: it needs a letter after the final '+' of "c++", so c++, c# and .net never matched.
     Space, '-' and '/' are interchangeable, so "scikit learn", "problem-solving" and "ci cd" all count."""
@@ -162,10 +280,16 @@ def skill_pattern(skill: str) -> re.Pattern:
     if skill == "c":
         end = r'(?![a-z0-9+#]|\.[a-z])'  # not the start of c++, c# or c.net
     before, after = NOT_BESIDE.get(skill, ([], []))
+    if skill.endswith(" management"):
+        after = after + A_PROGRAM
     start = "".join(rf'(?<!(?<![a-z0-9]){re.escape(w)} )' for w in before) + start
     if after:
         end += rf'(?! (?:{"|".join(after)})(?![a-z0-9]))'
     return re.compile(f"{start}(?:{body}){end}")
+
+
+# The first word of each way to write a skill. A text without any of them cannot name the skill, so its slower pattern is not tried.
+FIRST_WORDS = {skill: {re.search(r"[a-z0-9]+", form)[0] for form in UNAMBIGUOUS_FORMS.get(skill, [skill])} for skill in ALL_SKILLS}
 
 # What a text says it does not have or need: "no experience in Java", "Kubernetes is not required"
 # It starts only at a word and lists at most 10: tried from every letter, one 20,000-letter word froze the server for 5 s.
@@ -173,6 +297,12 @@ SKILL_WORDS = r"(?<!\S)[^\s.]\S*(?: (?:or|and|nor) [^\s.]\S*){0,9}"
 NEGATED = re.compile(rf"\b(?:no|without|lack of|not) (?:(?:any|prior|previous|hands-on|much) )*(?:(?:experience|knowledge|exposure) (?:in|with|of|on|to)"
                      rf"|(?:familiar|worked|experienced) (?:with|in|on)) {SKILL_WORDS}"
                      rf"|{SKILL_WORDS} (?:(?:experience|knowledge) )?(?:is|are) not (?:required|needed|necessary|mandatory)")
+
+# "Degree in computer science, statistics or a related field" names fields of study, any of which will do, not skills the job needs.
+FIELDS_OF_STUDY = re.compile(r"\b(?:(?:bachelor|master)(?: ?s)?(?:/| degree\b| in\b| of\b| or\b)|degree in\b|diploma in\b|ph\.?d\b|(?:[bm]\.?sc?|[bm]\.?tech|b\.e)\.? in\b)"
+                             r"(?:(?!\b(?:experience|skills|knowledge|proficien\w+)\b).){0,160}?"
+                             r"\b(?:related|similar|equivalent|relevant|comparable|adjacent|quantitative|technical|other)\s+(?:\w+\s+){0,2}?"
+                             r"(?:fields?|disciplines?|areas?|subjects?|degrees?|stem)\b")
 
 JUNIOR = r"\b(junior|jr|entry[\s-]level|freshers?|interns?|internship|trainee|associate)\b"
 LEVELS = {  # in a job title; the first that is found counts
@@ -256,6 +386,14 @@ DEGREE = re.compile(r"\W*(?:.*\b(?:university|college|institute)\b.*)?\b(?:b\.? 
                     r"bca|mca|bba|mba|ph\.?d|bachelor|bachelors|masters?(?:'s)? (?:of|in)|diploma in)\b")
 
 
+# How much of the score (1.0 = 100 points) each part can add. Skills against fit was learned from labelled pairs (training/ranking.py).
+# The rest is set by hand: that data has no job titles, and too few pairs with a level or missing years to learn from. Recruiters'
+# decisions can teach all five later (scripts/learn_weights.py). The candidates page of a job shows these, so change them only here.
+WEIGHTS = {"skills": 0.4, "fit": 0.6, "title": 0.08, "level": 0.05, "years": 0.05}  # years: taken off for each one missing
+MOST_YEARS = 3  # that count as missing
+ENOUGH_SKILLS = 3  # named by a job, for "has none of them" to mean the wrong field; one or two may just be worded differently
+
+
 class NLPPipeline:
     def __init__(self):
         # Load a pre-trained BERT model optimized for semantic text similarity
@@ -264,12 +402,15 @@ class NLPPipeline:
         self._ocr_reader = None
 
     @staticmethod
+    def chunks(text: str) -> List[str]:
+        """Pieces of ~200 words: MiniLM silently drops everything past 256 tokens. training/ranking.py cuts texts the same way."""
+        words = text.split()
+        return [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
+
+    @staticmethod
     @lru_cache(maxsize=1024)
     def _embed_text_cached(text: str):
-        """Mean of ~200-word chunk embeddings: MiniLM silently drops everything past 256 tokens."""
-        words = text.split()
-        chunks = [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
-        return nlp_pipeline.model.encode(chunks, convert_to_tensor=True).mean(dim=0)
+        return nlp_pipeline.model.encode(nlp_pipeline.chunks(text), convert_to_tensor=True).mean(dim=0)
 
     def calculate_semantic_skill_match(self, required_skills: set, candidate_skills: set, must_have: tuple = ()) -> Dict[str, Any]:
         """For each required skill, check (a must-have counts double):
@@ -326,8 +467,10 @@ class NLPPipeline:
 
     def normalize_aliases(self, text: str) -> str:
         """Apply ALIAS_MAP substitutions using case-insensitive regex word boundaries"""
-        for pattern, target in ALIASES:
-            text = pattern.sub(target, text)
+        words = set(re.findall(r"[a-z0-9]+", text.lower()))
+        for pattern, target, first_word in ALIASES:
+            if first_word in words:
+                text = pattern.sub(target, text)
         return text
 
     def _get_ocr_reader(self):
@@ -414,14 +557,9 @@ class NLPPipeline:
 
     def extract_skills(self, text: str) -> List[str]:
         """Extract skills from text using keyword matching"""
-        text_lower = NEGATED.sub(" ", self.normalize_aliases(text).lower())
-        found_skills = set()
-
-        for skill in ALL_SKILLS:
-            if skill_pattern(skill).search(text_lower):
-                found_skills.add(skill)
-
-        return list(found_skills)
+        text_lower = FIELDS_OF_STUDY.sub(" ", NEGATED.sub(" ", self.normalize_aliases(text).lower()))
+        words = set(re.findall(r"[a-z0-9]+", text_lower))
+        return [skill for skill in ALL_SKILLS if FIRST_WORDS[skill] & words and skill_pattern(skill).search(text_lower)]
 
     def resume_skills(self, text: str) -> List[str]:
         """Skills of a CV. Its first line is kept apart from the next, so "Karthik C" above "Python developer" is a name."""
@@ -477,18 +615,19 @@ class NLPPipeline:
         """Match resume to job description by skills and by meaning.
 
         Scoring breakdown:
-          - 60 %  Skill match ratio (exact → same group → dependency fallback), technical skills only: "good communication"
+          - 40 %  Skill match ratio (exact → same group → dependency fallback), technical skills only: "good communication"
                   is in every ad. A job that names none we know is compared by meaning alone.
-          - 40 %  Full-text semantic similarity (BERT cosine of resume vs JD)
+          - 60 %  Full-text semantic similarity (BERT cosine of resume vs JD)
           - +8 %  Job title keyword found in resume header / summary
           - +5 %  Seniority level alignment (junior / mid / senior)
           - −5 %  For each year of experience missing, when both sides state theirs; at most −15 %
-          - ×0.3  Penalty multiplier when skill_match_ratio is exactly 0
+          - ×0.3  Penalty multiplier when the job names 3 or more technical skills and the resume matches none
+        How much each part counts is in WEIGHTS.
         """
-        # 1. Text Similarity (40% weight)
+        # 1. Text Similarity
         text_similarity = self.calculate_similarity(resume_text, job_description)
 
-        # 2. Semantic Skill Match Ratio (60% weight)
+        # 2. Semantic Skill Match Ratio
         resume_skills_lower = set(s.lower() for s in resume_skills)
         job_skills_lower = set(s.lower() for s in job_skills)
 
@@ -497,7 +636,8 @@ class NLPPipeline:
         listed = self.calculate_semantic_skill_match(job_skills_lower, resume_skills_lower)  # soft skills too, to show
         matched_skills, missing_skills = listed["matched_skills"], listed["missing_skills"]
 
-        parts = {"skills": skill_match_ratio * 0.6, "fit": text_similarity * 0.4} if technical else {"fit": text_similarity}
+        parts = ({"skills": skill_match_ratio * WEIGHTS["skills"], "fit": text_similarity * WEIGHTS["fit"]} if technical
+                 else {"fit": text_similarity})
         combined_score = sum(parts.values())
 
         # 3. Job Title Match Bonus (+0.08)
@@ -508,25 +648,25 @@ class NLPPipeline:
             # whole words, without filler: "and" or "intern" (inside "international") is not a title match
             job_title_words = [w for w in re.findall(r'\b\w+\b', job_title.lower()) if len(w) > 2 and w not in TITLE_FILLER]
             if any(re.search(rf"\b{re.escape(word)}\b", header_summary) for word in job_title_words):
-                title_match_bonus = 0.08
+                title_match_bonus = WEIGHTS["title"]
                 combined_score += title_match_bonus
 
         # 4. Seniority Alignment Bonus (+0.05)
         job_seniority = level_of(job_title, LEVELS) or level_of(job_description, DESCRIPTION_LEVELS)
         seniority_bonus = 0.0
         if job_seniority and level_of(resume_text, RESUME_LEVELS) == job_seniority:
-            seniority_bonus = 0.05
+            seniority_bonus = WEIGHTS["level"]
             combined_score += seniority_bonus
 
         # 5. Years of experience, only when the job asks for some and the resume shows how many there are
         asked = years_asked(experience, job_description)
         worked = years_worked(sections["experience"], resume_text, datetime.utcnow()) if asked else None
         short = max(0.0, asked - worked) if worked is not None else 0.0
-        years_penalty = min(0.15, 0.05 * short) if short > 0.5 else 0.0
+        years_penalty = WEIGHTS["years"] * min(MOST_YEARS, short) if short > 0.5 else 0.0
         combined_score -= years_penalty
 
         # 6. Irrelevant Match Penalty
-        if technical and skill_match_ratio == 0.0:
+        if len(technical) >= ENOUGH_SKILLS and skill_match_ratio == 0.0:
             combined_score *= 0.3
 
         # Clamp between 0.0 and 1.0; never a perfect score while the job still lists skills to learn

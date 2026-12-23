@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from core import (applications_collection, approved_recruiter, current_recruiter, daily_caps, jobs_collection,
                   messages_collection, oid, own_job, parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection,
                   users_collection)
-from nlp import KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
+from nlp import KEPT_TEXT_CHARS, WEIGHTS, nlp_pipeline, read_resume_pdf
 from routes.applications import (MESSAGE_DAILY_LIMIT, MessageBody, NO_MESSAGES, add_message, conversation, message_counts,
                                  stored_score, sync_portal_stages, track_portal_application)
 from routes.digest import job_row, notify, one_line
@@ -248,6 +248,7 @@ def get_matching_candidates(job_id: str, user: dict = Depends(approved_recruiter
         "job_id": job_id,
         "job_title": job.get("title"),
         "must_have_skills": job.get("must_have_skills", []),
+        "points": {part: round(WEIGHTS[part] * 100) for part in ("skills", "fit")},  # the most each can add, for the score's explanation
         "candidates": matches
     }
 

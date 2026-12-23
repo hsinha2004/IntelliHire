@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 // Plain-English Terms and Privacy Policy (IT Act 2000 §43A, SPDI Rules 2011, Intermediary Rules 2021, DPDP Act 2023).
-const UPDATED = "23 December 2026";
+const UPDATED = "24 December 2026";
 const OFFICER = "Harsh Sinha";
 const OFFICER_EMAIL = "harshsinha2911@gmail.com";
 
@@ -27,7 +27,8 @@ const privacy = (
     </ul>
 
     <h2>Why we use it</h2>
-    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, email you when you apply to a job posted here, when the recruiter shortlists, accepts or rejects you and the day before an interview you noted, email recruiters a regular summary of their jobs (you can turn these off on the account page), pass messages between recruiters and candidates, and send the weekly job email if you turned it on. We do not sell your data or show ads. We do not train AI models on it ourselves; see Google Gemini below for what Google may do.</p>
+    <p>Only to run the service: to sign you in, match your resume to jobs, show skill gaps and learning plans, give AI feedback, track your applications, email you when you apply to a job posted here, when the recruiter shortlists, accepts or rejects you and the day before an interview you noted, email recruiters a regular summary of their jobs (you can turn these off on the account page), pass messages between recruiters and candidates, and send the weekly job email if you turned it on. We do not sell your data or show ads. We do not train AI models on your resume or anything you write; see Google Gemini below for what Google may do.</p>
+    <p>We may learn one thing from use: how much each part of the match score should count. For that we compare the points of applicants' scores (skills, fit, title, level and years) with the recruiter's decision to shortlist, accept or reject. This uses only applications decided from 25 December 2026, and no names, resume text or notes. The result is one set of numbers for everybody, and it never decides about a person.</p>
 
     <h2>Who else receives it</h2>
     <ul>
