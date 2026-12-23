@@ -12,7 +12,7 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # Production stage
-FROM public.ecr.aws/docker/library/nginx:alpine
+FROM public.ecr.aws/docker/library/nginx:alpine-slim
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 

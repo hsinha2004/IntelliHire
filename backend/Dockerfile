@@ -1,19 +1,14 @@
 # Official images from the AWS public mirror: Docker Hub refuses anonymous pulls at times, which broke CI.
 FROM public.ecr.aws/docker/library/python:3.12-slim
 
-# Install system dependencies for EasyOCR and PyMuPDF
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libgl1 \
-    libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
-# Copy requirements and install dependencies
+# Every package comes ready-built with the libraries it needs, so no compiler or system package is installed (they took 700 MB).
 COPY requirements.txt .
-# requirements.txt pins the CPU-only torch build (+cpu): the default CUDA wheels are several GB and don't fit a small instance
-RUN pip install --no-cache-dir -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+# requirements.txt pins the CPU-only torch build (+cpu): the default CUDA wheels are several GB and don't fit a small instance.
+# torch also ships its own test programs and C++ headers, about 190 MB that nothing here uses.
+RUN pip install --no-cache-dir -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu \
+    && cd /usr/local/lib/python3.12/site-packages/torch && rm -r test include bin/test_* bin/*Test bin/protoc*
 
 # The app parses strangers' PDFs, so it runs as a plain user, not root. uid 1000 owns the uploads volume on the server.
 RUN useradd --create-home --uid 1000 app && mkdir -p uploads && chown app:app uploads
