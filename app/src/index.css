@@ -103,7 +103,7 @@ a {
   transition: color var(--transition-fast);
 }
 
-a:hover {
+a:hover:where(:not(.btn)) { /* a link that looks like a button keeps its own text colour */
   color: var(--primary-dark);
 }
 

@@ -51,7 +51,8 @@ export default function GoogleButton({ role, onError }) {
   return (
     <>
       <p className="auth-or" aria-hidden="true"><span>or</span></p>
-      <div ref={box} style={{ minHeight: 44, display: "flex", justifyContent: "center" }} />
+      {/* light: in dark mode the browser would paint a white box behind Google's frame */}
+      <div ref={box} style={{ minHeight: 44, display: "flex", justifyContent: "center", colorScheme: "light" }} />
       <p style={{ fontSize: 13, textAlign: "center", margin: "8px 0 0", color: "var(--cc-muted)" }}>
         By continuing with Google you agree to the <Link to="/terms" className="form-link">Terms</Link> and <Link to="/privacy" className="form-link">Privacy Policy</Link>, and confirm you are 18 or older.
       </p>
