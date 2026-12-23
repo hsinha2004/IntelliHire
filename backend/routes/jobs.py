@@ -11,7 +11,7 @@ from core import (applications_collection, approved_recruiter, current_recruiter
                   users_collection)
 from nlp import KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
 from routes.applications import (MESSAGE_DAILY_LIMIT, MessageBody, NO_MESSAGES, add_message, conversation, message_counts,
-                                 stored_score, sync_portal_stages)
+                                 stored_score, sync_portal_stages, track_portal_application)
 from routes.digest import job_row, notify, one_line
 
 router = APIRouter()
@@ -348,6 +348,7 @@ def message_candidate(job_id: str, resume_id: str, body: MessageBody, user: dict
     job, candidate = own_job(job_id, user), applicant(job_id, resume_id)
     with daily_caps([(f"msg:{user['id']}", MESSAGE_DAILY_LIMIT,
                       f"Daily message limit reached ({MESSAGE_DAILY_LIMIT}). It resets at midnight UTC.")]):
+        track_portal_application({"id": candidate}, job)  # they may have removed the row, and it is where they read and answer
         message = add_message(job_id, candidate, "recruiter", body.message)
     quoted = "\n".join(f"> {line}" for line in body.message.splitlines())  # never read as our own words
     emailed = notify(candidate, f"Message from {job['company']} about {job['title']}",

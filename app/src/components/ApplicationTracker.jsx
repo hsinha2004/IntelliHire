@@ -580,7 +580,7 @@ export default function ApplicationTracker({ onNotice, onWithdrawn }) {
                     {!app.job_id && <div className="phone-acts" style={{ marginTop: 6 }}>{stagePicker}</div>}
                   </td>}
                   <td className="acts wide">
-                    {closed ? null : app.job_id ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
+                    {closed || app.decision === "withdrawn" ? null : app.job_id ? <span className="dim trk-state">Set by recruiter</span> : stagePicker}
                   </td>
                 </tr>
                 );

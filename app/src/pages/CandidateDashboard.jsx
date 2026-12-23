@@ -386,7 +386,7 @@ const CandidateDashboard = () => {
 
   // one row of the job-matches board, used on Overview and Job matches
   const matchRow = (job, key, withDetail) => {
-    const score = Math.round(job.similarity_score || job.match_score || 0);
+    const score = Math.round(job.similarity_score || 0);
     const status = appliedStatus(job.job_id);
     const open = openRow === key;
     const closed = job.closed && <span className="sub amber">Closed: no new applications</span>;
@@ -732,7 +732,7 @@ const CandidateDashboard = () => {
                       {!isFetchingLiveJobs && liveJobs.map((job, idx) => {
                         const key = `lv${idx}`;
                         const open = openRow === key;
-                        const score = Math.round(job.similarity_score || job.match_score || 0);
+                        const score = Math.round(job.similarity_score || 0);
                         return (
                           <React.Fragment key={key}>
                             <tr className={open ? "row-open" : undefined}>

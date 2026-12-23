@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import { Plus, X, Edit, Trash2, Award, Upload, FileText, ThumbsUp, Mail, Download, Lock, Unlock, Undo2 } from "lucide-react";
+import { X, Trash2, Award, Upload, FileText, ThumbsUp, Mail, Download, Undo2 } from "lucide-react";
 import { Notice } from "../components/Notice";
+import JobPostings, { EMPTY_JOB } from "../components/JobPostings";
 import Messages from "../components/Messages";
 import { DashShell, Flap, scoreTone } from "../components/Concourse";
 import { accountAPI, jobsAPI, resumeAPI, errorMessage, MAX_PDF_BYTES } from "../services/api";
@@ -10,7 +10,6 @@ import { skillName } from "../lib/skills";
 import { yearsText } from "../lib/years";
 import { download } from "../lib/download";
 import { asUtc } from "../lib/dates";
-import { keepTabInside } from "../lib/dialog";
 
 const WAIT_DAYS = 7; // a pending applicant waiting longer is flagged
 const daysSince = (d) => (d ? Math.floor((Date.now() - asUtc(d)) / 86400000) : null);
@@ -35,32 +34,12 @@ const RecruiterDashboard = () => {
   const selectedJob = jobs.find((j) => j.job_id === selectedId); // from the list, so an edit shows here too
   const [approved, setApproved] = useState(null); // null until known
   const [activeTab, setActiveTab] = useState("jobs");
-  const [showCreateJob, setShowCreateJob] = useState(false);
-  const [showEditJob, setShowEditJob] = useState(false);
-  const [editingJobId, setEditingJobId] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
-  const [editJobForm, setEditJobForm] = useState({
-    title: "",
-    company: "",
-    description: "",
-    location: "",
-    job_type: "full-time",
-    experience_required: "",
-  });
-  const savedJobForm = useRef(null); // the job as it was when its edit form opened
   const [isLoading, setIsLoading] = useState(false); // the applicants
-  const [saving, setSaving] = useState(false); // a job
+  const [saving, setSaving] = useState(false); // the must-have skills
   const [uploading, setUploading] = useState(false);
   const [listFailed, setListFailed] = useState(false);
   const openJobId = useRef(null); // the job on screen now, so a slow answer about another one is not shown under it
-  // return focus to whatever opened a job dialog once it closes
-  const modalOpener = useRef(null);
-  const modalOpen = showCreateJob || showEditJob;
-  // read during render: the dialog's autoFocus moves focus before any effect runs
-  if (modalOpen && !modalOpener.current) modalOpener.current = document.activeElement;
-  useEffect(() => {
-    if (!modalOpen && modalOpener.current) { modalOpener.current.focus?.(); modalOpener.current = null; }
-  }, [modalOpen]);
   const [openRow, setOpenRow] = useState(null);
   const [cvConsent, setCvConsent] = useState(false);
   // By resume id, so sending or saving one never clears what is typed for somebody else.
@@ -75,16 +54,8 @@ const RecruiterDashboard = () => {
   const [onlyMust, setOnlyMust] = useState(false);
   const [blind, setBlind] = useState(() => localStorage.getItem("blindScreening") === "1");
   useEffect(() => { localStorage.setItem("blindScreening", blind ? "1" : "0"); }, [blind]);
+  const [newJob, setNewJob] = useState(EMPTY_JOB); // typed for "Post a job": kept until it is posted, also on the other tab
   const navigate = useNavigate();
-
-  const [jobForm, setJobForm] = useState({
-    title: "",
-    company: "",
-    description: "",
-    location: "",
-    job_type: "full-time",
-    experience_required: "",
-  });
 
   useEffect(() => {
     const userData = localStorage.getItem("user");
@@ -235,19 +206,6 @@ const RecruiterDashboard = () => {
       : { type: "success", text: `Message sent to ${sent.length} candidate${sent.length === 1 ? "" : "s"}, each on their own.` });
   };
 
-  const setClosed = async (job, closed) => {
-    setSaving(true);
-    try {
-      await jobsAPI.setClosed(job.job_id, closed);
-      await fetchJobs();
-      setNotice({ type: "success", text: closed ? `${job.title} is closed. Nobody new can apply; its applicants, notes and messages stay.` : `${job.title} is open again.` });
-    } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't change this job. Try again.") });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const toggleMust = async (skill) => {
     const must = selectedJob.must_have_skills;
     setSaving(true);
@@ -257,78 +215,6 @@ const RecruiterDashboard = () => {
       fetchCandidates(selectedJob.job_id); // every score follows it
     } catch (error) {
       setNotice({ type: "error", text: errorMessage(error, "Couldn't save that. Try again.") });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCreateJob = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await jobsAPI.create(jobForm);
-      setShowCreateJob(false);
-      setJobForm({
-        title: "",
-        company: "",
-        description: "",
-        location: "",
-        job_type: "full-time",
-        experience_required: "",
-      });
-      fetchJobs();
-    } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't post this job. Fill in the title, company and description, then try again.") });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleEditJobClick = (job) => {
-    setEditingJobId(job.job_id);
-    savedJobForm.current = {
-      title: job.title || "",
-      company: job.company || "",
-      description: job.description || "",
-      location: job.location || "",
-      job_type: job.job_type || "full-time",
-      experience_required: job.experience_required || "",
-    };
-    setEditJobForm(savedJobForm.current);
-    setShowEditJob(true);
-  };
-  // "Post a job" needs no such question: its form keeps what was typed until it is posted.
-  const closeEditJob = () => {
-    if (Object.keys(editJobForm).some((k) => editJobForm[k] !== savedJobForm.current[k])
-      && !window.confirm("Close without saving your changes to this job?")) return;
-    setShowEditJob(false);
-  };
-
-  const submitEditJob = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await jobsAPI.update(editingJobId, editJobForm);
-      setShowEditJob(false);
-      setEditingJobId(null);
-      fetchJobs();
-    } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't save your changes. Fill in the title, company and description, then try again.") });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteJob = async (job) => {
-    if (!window.confirm(`Delete ${job.title} for good? Its applicant list, notes, messages and the CVs you added go with it.${
-      job.closed_at ? "" : " To only stop new applications, close the job instead."}`)) return;
-    setSaving(true);
-    try {
-      await jobsAPI.delete(job.job_id);
-      if (selectedId === job.job_id) { setSelectedId(null); setCandidates([]); openJobId.current = null; }
-      fetchJobs();
-    } catch (error) {
-      setNotice({ type: "error", text: errorMessage(error, "Couldn't delete this job. Try again.") });
     } finally {
       setSaving(false);
     }
@@ -403,9 +289,6 @@ const RecruiterDashboard = () => {
   const STATUS_EMAIL = ["shortlisted", "accepted", "rejected"]; // the statuses the server emails about
   const STATUS_LABEL = { pending: "Pending", shortlisted: "Shortlisted", accepted: "Accepted", rejected: "Rejected" };
   const STATUS_TONE = { pending: "dim", shortlisted: "amber", accepted: "green", rejected: "red" };
-  const totalApplicants = jobs.reduce((acc, j) => acc + (j.candidates_count || 0), 0);
-  const isToday = (d) => d && asUtc(d).toDateString() === new Date().toDateString();
-  const fmtDay = (d) => (d ? asUtc(d).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—");
   // the last characters of the id: the first ones are a timestamp, the same for CVs added together
   const anon = (c) => `Candidate ${c.resume_id.slice(-5).toUpperCase()}`;
   const displayName = (c) => (blind ? anon(c) : c.name || anon(c));
@@ -431,61 +314,6 @@ const RecruiterDashboard = () => {
     changeStatus(Object.fromEntries(change.map((c) => [c.resume_id, status])));
   };
 
-  // the create and edit forms are the same fields
-  const jobModal = ({ title, form, setForm, onSubmit, onClose, prefix, submitLabel, busyLabel, Icon }) => (
-    <motion.div className="cc-modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
-      onClick={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => (e.key === "Escape" ? onClose() : keepTabInside(e, e.currentTarget))}>
-      <motion.div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby={`${prefix}-title`}
-        initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
-        <div className="cc-modal-head">
-          <h2 id={`${prefix}-title`}>{title}</h2>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="Close" onClick={onClose} autoFocus><X size={18} /></button>
-        </div>
-        <form onSubmit={onSubmit}>
-          <div className="cc-form-row">
-            <div className="form-group">
-              <label className="form-label" htmlFor={`${prefix}-title-in`}>Job title</label>
-              <input id={`${prefix}-title-in`} type="text" className="form-input" placeholder="e.g. Data Analyst Intern" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={200} pattern=".*\S.*" title="The job title" />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor={`${prefix}-company`}>Company</label>
-              <input id={`${prefix}-company`} type="text" className="form-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} required maxLength={200} pattern=".*\S.*" title="The company's name" />
-            </div>
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${prefix}-description`}>Description</label>
-            <textarea id={`${prefix}-description`} className="form-textarea" placeholder="The role, what they'll do, and the skills it needs. Required skills are read from this." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required maxLength={20000} />
-          </div>
-          <div className="cc-form-row">
-            <div className="form-group">
-              <label className="form-label" htmlFor={`${prefix}-location`}>Location</label>
-              <input id={`${prefix}-location`} type="text" className="form-input" placeholder="e.g. Bengaluru or Remote" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} maxLength={200} />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor={`${prefix}-type`}>Job type</label>
-              <select id={`${prefix}-type`} className="form-select" value={form.job_type} onChange={(e) => setForm({ ...form, job_type: e.target.value })}>
-                <option value="full-time">Full-time</option>
-                <option value="part-time">Part-time</option>
-                <option value="contract">Contract</option>
-                <option value="internship">Internship</option>
-              </select>
-            </div>
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${prefix}-exp`}>Experience required</label>
-            <input id={`${prefix}-exp`} type="text" className="form-input" placeholder="e.g. 0-1 years" value={form.experience_required} onChange={(e) => setForm({ ...form, experience_required: e.target.value })} maxLength={200} />
-          </div>
-          <div className="cc-modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? busyLabel : <><Icon size={16} aria-hidden="true" />{submitLabel}</>}
-            </button>
-          </div>
-        </form>
-      </motion.div>
-    </motion.div>
-  );
-
   const tabs = [
     { id: "jobs", label: "Job postings" },
     { id: "candidates", label: "Candidates" },
@@ -494,69 +322,9 @@ const RecruiterDashboard = () => {
   return (
     <DashShell tabs={tabs} active={activeTab} onChange={setActiveTab} userName={user?.name}>
       {activeTab === "jobs" && (
-        <>
-          <div className="cc-title">
-            <div>
-              <h1>Job postings</h1>
-              <p>{jobList === null ? "— open · — applicants." : `${jobs.filter((j) => !j.closed_at).length} open · ${totalApplicants} applicant${totalApplicants === 1 ? "" : "s"}.`} Open a posting to see its applicants ranked.</p>
-            </div>
-            <div className="cc-actions">
-              <button type="button" className="btn btn-primary" disabled={approved === false} onClick={() => setShowCreateJob(true)}><Plus size={16} aria-hidden="true" />Post a job</button>
-            </div>
-          </div>
-
-          {approved === false && (
-            <section className="cc-panel" role="status" style={{ marginBottom: 20 }}>
-              <h2>Your account is waiting for approval</h2>
-              <p className="cc-muted cc-flush">We check every recruiter by hand, so nobody can sign up just to collect CVs. Until then you can't post jobs or see applicants. Look in again later.</p>
-            </section>
-          )}
-
-          <div className="board-frame">
-            <div className="board-scroll">
-              <table className="board">
-                <caption>Postings</caption>
-                <thead>
-                  <tr>
-                    <th scope="col" className="opt">Posted</th><th scope="col">Role</th><th scope="col" className="opt">City</th>
-                    <th scope="col" className="opt">Type</th><th scope="col">Applicants</th><th scope="col" className="acts"><span className="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {jobs.length === 0 && <tr className="empty"><td colSpan={6}>{loadFailed ? "Couldn't load your postings. Refresh to try again." : jobList === null ? "Loading your postings…" : approved === false ? "No postings yet." : "No postings yet. Press Post a job to add your first role."}</td></tr>}
-                  {jobs.map((job) => (
-                    <tr key={job.job_id} className={selectedJob?.job_id === job.job_id ? "row-open" : undefined}>
-                      <td className={`opt ${isToday(job.created_at) ? "amber" : "dim"}`}>
-                        {isToday(job.created_at) ? <><span className="lamp" aria-hidden="true" />New</> : fmtDay(job.created_at)}
-                      </td>
-                      <td className="wrap">
-                        <button type="button" className="rowlink" onClick={() => openJob(job)} aria-label={`${job.title} at ${job.company}: open ranked applicants`}>
-                          <span className="main">{job.title}</span><span className="sub">{job.company}{job.experience_required ? ` · ${job.experience_required}` : ""}</span>
-                          {job.closed_at && <span className="sub amber">Closed on {fmtDay(job.closed_at)}: no new applications</span>}
-                          {job.live === false && <span className="sub amber">Hidden from candidates until your account is approved</span>}
-                          {job.unread > 0 && <span className="sub amber">{job.unread} new {job.unread === 1 ? "reply" : "replies"}</span>}
-                        </button>
-                      </td>
-                      <td className="opt wrap dim" style={{ maxWidth: 200 }}>{job.location || "—"}</td>
-                      <td className="opt dim">{job.job_type}</td>
-                      <td className="num"><Flap value={job.candidates_count || 0} /></td>
-                      <td className="acts">
-                        <button type="button" className="bbtn" onClick={() => handleEditJobClick(job)} aria-label={`Edit ${job.title}`}><Edit size={14} aria-hidden="true" /><span className="lbl">Edit</span></button>
-                        <button type="button" className="bbtn" disabled={saving} onClick={() => setClosed(job, !job.closed_at)} aria-label={`${job.closed_at ? "Reopen" : "Close"} ${job.title}`}>{job.closed_at ? <Unlock size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}<span className="lbl">{job.closed_at ? "Reopen" : "Close"}</span></button>
-                        <button type="button" className="bbtn warn" disabled={saving} onClick={() => handleDeleteJob(job)} aria-label={`Delete ${job.title}`}><Trash2 size={14} aria-hidden="true" /><span className="lbl">Delete</span></button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <AnimatePresence>
-            {showCreateJob && jobModal({ title: "Post a job", form: jobForm, setForm: setJobForm, onSubmit: handleCreateJob, onClose: () => setShowCreateJob(false), prefix: "create-job", submitLabel: "Post job", busyLabel: "Posting…", Icon: Plus })}
-            {showEditJob && jobModal({ title: "Edit posting", form: editJobForm, setForm: setEditJobForm, onSubmit: submitEditJob, onClose: closeEditJob, prefix: "edit-job", submitLabel: "Save changes", busyLabel: "Saving…", Icon: Edit })}
-          </AnimatePresence>
-        </>
+        <JobPostings jobList={jobList} loadFailed={loadFailed} approved={approved} openId={selectedId} onOpen={openJob} reload={fetchJobs}
+          newJob={newJob} setNewJob={setNewJob} onNotice={setNotice}
+          onDeleted={(id) => { if (selectedId === id) { setSelectedId(null); setCandidates([]); openJobId.current = null; } }} />
       )}
 
       {activeTab === "candidates" && (

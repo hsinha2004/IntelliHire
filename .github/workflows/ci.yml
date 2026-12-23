@@ -19,8 +19,8 @@ jobs:
       MONGO_URI: mongodb://localhost:27017/?serverSelectionTimeoutMS=3000
       SECRET_KEY: ci-only-secret
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -35,8 +35,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -50,7 +50,7 @@ jobs:
     env:
       SECRET_KEY: ci-only-secret
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker compose build
       - name: The site answers through nginx, also after the backend got a new address
         run: |
@@ -65,7 +65,8 @@ jobs:
       - if: failure()
         run: docker compose logs --tail 60
 
-  # The candidate's core loop in a real browser against the real API: upload, skills, tracker, a new resume.
+  # The core loops in a real browser against the real API. Candidate: upload, skills, tracker, a new resume.
+  # Recruiter: post a job, reject, undo, write to the applicant.
   e2e:
     runs-on: ubuntu-latest
     services:
@@ -77,20 +78,20 @@ jobs:
       MONGO_DB: intellihire_e2e
       SECRET_KEY: ci-only-secret
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
-      - name: Start the API with a test account (sign-up itself needs an emailed link)
+      - name: Start the API with two test accounts (sign-up itself needs an emailed link)
         working-directory: backend
         run: |
-          python -c "from core import users_collection, hash_password; users_collection.insert_one({'email': 'e2e@test.dev', 'name': 'E2E Tester', 'role': 'candidate', 'password_hash': hash_password('secret123')})"
+          python -c "from core import users_collection, hash_password; users_collection.insert_many([{'email': f'e2e{tag}@test.dev', 'name': f'E2E {role}', 'role': role, 'approved': True, 'password_hash': hash_password('secret123')} for tag, role in (('', 'candidate'), ('.rec', 'recruiter'))])"
           nohup uvicorn main:app --port 8001 > ../api.log 2>&1 &
           timeout 300 sh -c 'until curl -sf http://localhost:8001/api/ > /dev/null; do sleep 3; done'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm

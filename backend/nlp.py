@@ -168,7 +168,8 @@ def skill_pattern(skill: str) -> re.Pattern:
     return re.compile(f"{start}(?:{body}){end}")
 
 # What a text says it does not have or need: "no experience in Java", "Kubernetes is not required"
-SKILL_WORDS = r"[^\s.]\S*(?: (?:or|and|nor) [^\s.]\S*)*"
+# It starts only at a word and lists at most 10: tried from every letter, one 20,000-letter word froze the server for 5 s.
+SKILL_WORDS = r"(?<!\S)[^\s.]\S*(?: (?:or|and|nor) [^\s.]\S*){0,9}"
 NEGATED = re.compile(rf"\b(?:no|without|lack of|not) (?:(?:any|prior|previous|hands-on|much) )*(?:(?:experience|knowledge|exposure) (?:in|with|of|on|to)"
                      rf"|(?:familiar|worked|experienced) (?:with|in|on)) {SKILL_WORDS}"
                      rf"|{SKILL_WORDS} (?:(?:experience|knowledge) )?(?:is|are) not (?:required|needed|necessary|mandatory)")
@@ -235,6 +236,24 @@ def years_worked(experience: str, whole_text: str, now: datetime) -> Optional[fl
         worked += max(0, end - max(start, reached))
         reached = max(reached, end)
     return max(stated + ([round(worked / 12, 1)] if spans else []), default=None)
+
+SECTION_KEYWORDS = {  # the first that fits: "Academic Projects" are projects, "Professional Skills" are skills
+    "projects": {"projects", "portfolio"},  # not "github": every contact line has it
+    "skills": {"skills", "technologies", "technical", "competencies"},
+    "summary": {"summary", "objective", "profile", "about"},
+    "experience": {"experience", "work", "employment", "career", "professional"},
+    "education": {"education", "educational", "academic", "academics", "degree", "university", "college", "qualification", "qualifications"},
+}
+# The other keywords are also in names and job titles ("HCL Technologies", "Technical Lead", "Pune University"), and the
+# dates below those are work. So they make a heading only in a line that has nothing but heading words.
+CLEAR_HEADINGS = {"projects", "skills", "competencies", "summary", "objective", "experience", "employment"}
+HEADING_WORDS = set().union(*SECTION_KEYWORDS.values()) | set(
+    "a and of in the my me i key core other additional relevant personal history background details record information "
+    "statement overview tools tool languages frameworks platforms databases stack programming expertise "
+    "proficiency proficiencies knowledge strengths areas area training trainings certification certifications courses "
+    "coursework achievements honors honours awards interests executive brief used known total years year".split())
+DEGREE = re.compile(r"\W*(?:.*\b(?:university|college|institute)\b.*)?\b(?:b\.? ?tech|m\.? ?tech|b\.e|m\.e|b\.? ?sc|m\.? ?sc|b\.? ?com|m\.? ?com|"
+                    r"bca|mca|bba|mba|ph\.?d|bachelor|bachelors|masters?(?:'s)? (?:of|in)|diploma in)\b")
 
 
 class NLPPipeline:
@@ -359,7 +378,7 @@ class NLPPipeline:
 
     def preprocess_text(self, text: str) -> str:
         """Clean and preprocess text"""
-        text = re.sub(r'\S+@\S+', ' ', text.lower())  # "py.singh@mail.com" is not Python
+        text = re.sub(r'(?<!\S)[^\s@]+@\S+', ' ', text.lower())  # "py.singh@mail.com" is not Python
         text = re.sub(r'[^a-zA-Z0-9\s+#./-]', ' ', text)  # keep + # . / - for c++, c#, .net, ci/cd, scikit-learn
         text = re.sub(r'\s+', ' ', text)
         return text.strip()
@@ -376,24 +395,19 @@ class NLPPipeline:
             "other": ""
         }
 
-        lines = text.split('\n')
         current_section = "header"
-
-        section_keywords = {  # the first that fits: "Academic Projects" are projects, "Professional Skills" are skills
-            "projects": ["projects", "portfolio"],  # not "github": every contact line has it
-            "skills": ["skills", "technologies", "technical", "competencies"],
-            "summary": ["summary", "objective", "profile", "about"],
-            "experience": ["experience", "work", "employment", "career", "professional"],
-            "education": ["education", "academic", "degree", "university", "college"],
-        }
-
-        for line in lines:
+        for line in text.split('\n'):
             line_lower = line.lower().strip()
-            for section, keywords in section_keywords.items():
-                # whole words: "Frameworks:" must not start the Experience section
-                if len(line_lower) < 50 and any(re.search(rf"\b{keyword}\b", line_lower) for keyword in keywords):
-                    current_section = section
-                    break
+            title, _, rest = line_lower.partition(":")
+            words = set(re.findall(r"[a-z]+", title))  # whole words: "Frameworks:" must not start the Experience section
+            clear = words if words <= HEADING_WORDS else words & CLEAR_HEADINGS
+            section = next((s for s, keywords in SECTION_KEYWORDS.items() if clear & keywords), None) if len(line_lower) < 50 else None
+            if current_section == "experience" and len(line_lower) < 100 and DEGREE.match(line_lower):
+                section = "education"  # a CV without that heading: studying is not work
+            elif section == "skills" and rest.strip() and current_section in ("experience", "projects"):
+                sections["skills"] += line + "\n"  # "Technologies: Java" inside a job: only this line, the next job follows
+                continue
+            current_section = section or current_section
             sections[current_section] += line + "\n"
 
         return sections
@@ -520,7 +534,6 @@ class NLPPipeline:
 
         return {
             "similarity_score": round(combined_score * 100, 2),
-            "text_similarity": round(text_similarity * 100, 2),
             "skill_match_ratio": round(skill_match_ratio * 100, 2),
             # points each part added, so a ranking can be explained (before the no-skills penalty and the cap)
             "parts": {name: round(points * 100) for name, points in

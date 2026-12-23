@@ -22,7 +22,6 @@ from routes.digest import job_row, notify
 router = APIRouter()
 
 class ResumeFeedbackRequest(BaseModel):
-    job_id: Optional[str] = None
     job_description: Optional[str] = Field(None, max_length=20000)
 
 class SectionFeedback(BaseModel):
@@ -293,10 +292,6 @@ def get_resume_feedback(resume_id: str, body: ResumeFeedbackRequest, user: dict 
         raise HTTPException(status_code=422, detail="Resume has no extracted text")
 
     job_description = body.job_description
-    if not job_description and body.job_id and ObjectId.is_valid(body.job_id):
-        job = jobs_collection.find_one({"_id": ObjectId(body.job_id)})
-        if job:
-            job_description = job.get("description")
 
     # v3: steadier scoring prompt; older cached reviews were scored on a harsher, jumpier scale
     prompt_hash = hashlib.sha256(f"v3|resume:{resume_text}|job:{job_description}".encode('utf-8')).hexdigest()

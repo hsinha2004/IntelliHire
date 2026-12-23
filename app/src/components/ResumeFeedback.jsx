@@ -25,7 +25,7 @@ const ResumeFeedback = ({ resumeId, jobs = [], result, onResult }) => {
     onResult({ ...about, loading: true });
     setViews({});
     try {
-      const response = await resumeAPI.getFeedback(resumeId, { job_id: selectedJobId || null, job_description: job?.description || null });
+      const response = await resumeAPI.getFeedback(resumeId, { job_description: job?.description || null });
       finish({ data: response.data });
     } catch (err) {
       finish({ error: errorMessage(err, "Couldn't analyse your resume right now. Try again in a moment.") });

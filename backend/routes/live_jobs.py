@@ -40,7 +40,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
 SEARCHES_PER_DAY = 60  # switching the country back and forth skips that wait
-CACHE_VERSION = 8  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 9  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency, period="") -> str:
     """"EUR 50000 - 60000 a year" in the board's own currency: boards list euros and rupees too, not only dollars."""
@@ -131,10 +131,10 @@ def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
     """Scores each job exactly as the tracker will once it is saved; drops jobs that barely match."""
     for job in jobs:
         m = score_against(resume, job.get("title", ""), job.get("description", ""))
-        job["match_score"] = job["similarity_score"] = m["score"] if m else 0.0  # the UI reads either name
+        job["similarity_score"] = m["score"] if m else 0.0
         job["matched_skills"], job["missing_skills"] = (m["matched_skills"], m["missing_skills"]) if m else ([], [])
 
-    return sorted((j for j in jobs if j["match_score"] >= MIN_SCORE), key=lambda x: x["match_score"], reverse=True)
+    return sorted((j for j in jobs if j["similarity_score"] >= MIN_SCORE), key=lambda x: x["similarity_score"], reverse=True)
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
@@ -150,7 +150,6 @@ async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb
             jobs = cache.get("jobs", [])
             return {
                 "resume_id": resume_id,
-                "total_found": len(jobs),
                 "jobs": jobs[:limit],
                 "sources_used": list(set(j.get("source") for j in jobs)),
                 "cached": True
@@ -168,7 +167,6 @@ async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb
 
     return {
         "resume_id": resume_id,
-        "total_found": len(ranked_jobs),
         "jobs": ranked_jobs[:limit],
         "sources_used": list(set(j.get("source") for j in ranked_jobs)),
         "cached": False

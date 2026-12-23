@@ -28,7 +28,8 @@ def recheck() -> dict:
                 new = nlp_pipeline.calculate_skill_strength(text, sorted(skills - old))
                 update["skill_strength"] = {**{k: v for k, v in r["skill_strength"].items() if k in skills}, **new}
                 update["skill_gaps"] = nlp_pipeline.get_skill_recommendations(sorted(skills))
-            resumes_collection.update_one({"_id": r["_id"]}, {"$set": update})
+            # and the scores made from the old skills: one could have been stored since the deploy
+            resumes_collection.update_one({"_id": r["_id"]}, {"$set": update, "$unset": {"job_scores": ""}})
             resumes += 1
     jobs = 0
     for j in list(jobs_collection.find({}, {"title": 1, "description": 1, "required_skills": 1})):

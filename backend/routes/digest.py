@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from core import (APP_URL, active_resume, applications_collection, board_row, current_user, daily_caps, email_configured,
                   failures_collection, jobs_collection, messages_collection, oid, resumes_collection, send_email, sign,
                   users_collection, with_learned)
+from routes.applications import sync_portal_stages
 from routes.live_jobs import fetch_live_jobs, rank_live_jobs, search_skills
 
 router = APIRouter()
@@ -189,7 +190,7 @@ def digest_body(user: dict, jobs: list, user_id: str, waiting: list = ()) -> str
     if jobs:
         parts += ["These open jobs match your resume best. We haven't sent you them before."]
         parts += [board_row(j["title"], f"{j['company'] or 'Company not named'}, {j['location'] or 'Remote'}",
-                            f"{round(j['match_score'])}% match", f"You have {', '.join(j['matched_skills'][:5])}" if j["matched_skills"] else "")
+                            f"{round(j['similarity_score'])}% match", f"You have {', '.join(j['matched_skills'][:5])}" if j["matched_skills"] else "")
                   + f"\nRead it on: {j['url']}" for j in jobs]
     if waiting:
         parts += ["These applications have had no news for a week or more. A short, polite message to the company is fine now."]
@@ -217,7 +218,7 @@ async def digest_for(user: dict) -> bool:
         found = []
     jobs = [j for j in found if j["url"] and j["url"] not in seen]
     ranked = await asyncio.to_thread(rank_live_jobs, jobs, with_learned(resume, user))
-    top = [j for j in ranked if j["match_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
+    top = [j for j in ranked if j["similarity_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
     if not top and not waiting:
         return False
     subject = f"{len(top)} new job match{'es' if len(top) > 1 else ''} for you" if top else \
@@ -279,7 +280,11 @@ def interview_reminders(now: datetime) -> int:
     sent = 0
     # shortcut: reads every tracked job once a day; index interview_at past a few hundred thousand of them.
     for app in list(applications_collection.find({"interview_at": {"$gt": now, "$lte": now + REMIND_BEFORE}, "status": {"$ne": "rejected"}},
-                                                 {"user_id": 1, "title": 1, "company": 1, "location": 1, "interview_at": 1})):
+                                                 {"tailored": 0, "interview": 0})):
+        # The recruiter's decision reaches the tracker only when it is opened, and nobody rejected should hear about an interview.
+        sync_portal_stages({"id": app["user_id"]}, [app])
+        if app["status"] == "rejected" or app.get("decision") == "withdrawn":
+            continue
         # Claimed by the time itself, so two runs send one email and a moved interview gets a new one.
         if not applications_collection.update_one({"_id": app["_id"], "interview_reminded": {"$ne": app["interview_at"]}},
                                                   {"$set": {"interview_reminded": app["interview_at"]}}).modified_count:

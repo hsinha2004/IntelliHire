@@ -1227,12 +1227,13 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     core.resumes_collection.update_many({"_id": {"$in": [core.oid(legit), core.oid(long)]}}, {"$unset": {"file_path": ""}})  # else the PDF is read again
     core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": ("React " * 2000)[:nlp.KEPT_TEXT_CHARS]}, "$push": {"skills": "less"}})
 
-    core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$set": {"extracted_text": "javascript.rao@mail.com"}})  # stored text was changed then
+    core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$set": {"extracted_text": "javascript.rao@mail.com",  # stored text was changed then
+                                                                         "job_scores": {job["job_id"]: {"score": 99}}}})  # scored since the deploy
     changed = recheck()
     assert "Built React apps" in core.resumes_collection.find_one({"_id": core.oid(rid)})["extracted_text"]
     assert changed["resumes"] >= 1 and changed["jobs"] >= 1 and changed["tracked_jobs_rescored"] >= 1
     wrong = core.resumes_collection.find_one({"_id": core.oid(rid)})
-    assert "less" not in wrong["skills"] and "less" not in wrong["skill_strength"]
+    assert "less" not in wrong["skills"] and "less" not in wrong["skill_strength"] and "job_scores" not in wrong
     assert "less" in core.resumes_collection.find_one({"_id": core.oid(legit)})["skills"]  # really written: kept
     now = core.resumes_collection.find_one({"_id": core.oid(legit)})
     assert "redux" in now["skills"] and now["skill_strength"]["redux"] >= 35
@@ -1272,6 +1273,14 @@ def test_messages_are_answered_on_the_site_only(monkeypatch):
     assert (row()["messages"], row()["unread"]) == (2, 1) and api.get("/api/jobs/", headers=rec).json()[0]["unread"] == 1
     assert [(m["from"], m["text"]) for m in api.get(theirs + "s", headers=rec).json()] == [("recruiter", "Free on Tuesday?"), ("candidate", "Yes, at 10")]
     assert row()["unread"] == 0
+
+    # Removed from the tracker while the application is still open: the next message brings the row back.
+    api.delete(f"/api/applications/{app['id']}", headers=cand)
+    assert api.get("/api/applications", headers=cand).json() == []
+    api.post(theirs, headers=rec, json={"message": "See you then"})
+    app = api.get("/api/applications", headers=cand).json()[0]
+    mine = f"/api/applications/{app['id']}/messages"
+    assert (app["unread"], app["decision"]) == (1, "pending") and app["match"] and len(api.get(mine, headers=cand).json()) == 3
 
     assert api.get(mine, headers=other).status_code == 404 and api.get(theirs + "s", headers=other).status_code == 403
     assert api.post(mine, headers=cand, json={"message": "   "}).status_code == 422
@@ -1417,6 +1426,16 @@ def test_interview_reminder_goes_out_once_the_day_before(monkeypatch):
     at("2026-12-24T09:00:00Z")
     digest.interview_reminders(morning)
     assert len(sent) == 2  # turned off
+
+    # Rejected, or withdrawn, and not back in the tracker since: no reminder.
+    for name, stop in (("remind.no", lambda cand, rec, job, cv: api.put(f"/api/jobs/{job}/candidates/{cv}/status", headers=rec, json={"status": "rejected"})),
+                       ("remind.out", lambda cand, rec, job, cv: api.post(f"/api/resumes/{cv}/withdraw/{job}", headers=cand))):
+        cand, *rest = applied(name)
+        app = api.get("/api/applications", headers=cand).json()[0]
+        api.patch(f"/api/applications/{app['id']}", headers=cand, json={"interview_at": "2026-12-24T09:00:00Z"})
+        assert stop(cand, *rest).status_code == 200
+        sent.clear()
+        assert digest.interview_reminders(morning) == 0 and sent == [], name
 
 
 def test_job_boards_that_are_down_are_not_no_matches(monkeypatch):

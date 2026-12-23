@@ -339,6 +339,23 @@ def test_years_of_experience():
 def test_sections_of_a_cv():
     s = nlp_pipeline.extract_sections("Asha\nAcademic Projects\nChat app\nProfessional Skills\nPython\nWork Experience\nAcme")
     assert "Chat app" in s["projects"] and "Python" in s["skills"] and "Acme" in s["experience"]
+    # company names and job titles are not headings: the dates below them are work
+    work = lambda *lines: nlp_pipeline.extract_sections("Asha\nWork Experience\n" + "\n".join(lines) + "\nJan 2018 - Dec 2023")["experience"]
+    for line in ("HCL Technologies", "Technical Lead", "Lab Engineer, Pune University", "Profile Software", "Technologies: Java, Spring",
+                 "Education Consultant", "Trained MBA interns"):
+        assert "2018" in work(line), line
+    for line in ("Education", "Education: Delhi", "Educational Qualification", "Tools & Technologies", "Technical Proficiency", "B.Tech, IIT Delhi",
+                 "Delhi University - B.Com (Hons)", "Bachelor of Technology in Computer Science, Anna University, Chennai"):
+        assert "2018" not in work(line), line
+
+
+def test_one_endless_word_does_not_stall_the_server():
+    import time
+    from nlp import NEGATED
+    start = time.perf_counter()
+    for text in ("a" * 50_000, "a and " * 8_000):
+        NEGATED.sub(" ", nlp_pipeline.preprocess_text(text))
+    assert time.perf_counter() - start < 1  # it was over 30 seconds, with every other request waiting
 
 
 def test_fi_and_fl_from_latex_are_two_letters(tmp_path):

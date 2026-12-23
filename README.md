@@ -96,7 +96,7 @@ uvicorn main:app --reload --port 8001
 
 Run the tests from the same folder with `python -m pytest`. `test_api.py` needs MongoDB on `localhost:27017` (for example `docker run -d -p 27017:27017 mongo:7`) and is skipped without it.
 
-The browser smoke test (`app/e2e/`) needs the API running on port 8001 with a candidate account `e2e@test.dev` / `secret123`; then run `npm run e2e` from `app/` (first time: `npx playwright install chromium`). CI's `e2e` job does all of this.
+The browser smoke tests (`app/e2e/`) need the API running on port 8001 with a candidate account `e2e@test.dev` and an approved recruiter account `e2e.rec@test.dev`, both with the password `secret123` (the `e2e` job in `.github/workflows/ci.yml` shows how to make them); then run `npm run e2e` from `app/` (first time: `npx playwright install chromium`). CI's `e2e` job does all of this.
 
 ### 3. Start the Frontend
 

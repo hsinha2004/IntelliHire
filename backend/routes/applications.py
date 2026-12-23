@@ -90,7 +90,7 @@ def apply_score(app: dict, resume: Optional[dict]) -> dict:
     return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
-SCORE_VERSION = 5  # bump when scoring or skill rules change, so stored scores of sent applications are made again
+SCORE_VERSION = 6  # bump when scoring or skill rules change, so stored scores of sent applications are made again
 # What portal_fields and score_job read from a job
 JOB_FIELDS = {"title": 1, "company": 1, "description": 1, "location": 1, "experience_required": 1, "must_have_skills": 1, "closed_at": 1}
 
