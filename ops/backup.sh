@@ -1,19 +1,30 @@
 #!/bin/sh
 # Nightly backup of the database and uploaded PDFs, keeping the newest 7.
 # Installed in root's crontab (log: see README):  30 2 * * * /home/ubuntu/IntelliHire/ops/backup.sh
-# A failed run is counted like any failed outside call, so the owner's weekly email (OWNER_EMAIL) tells about it.
+# A failed run emails OWNER_EMAIL right away, and is counted for the weekly summary too.
 set -eu
 umask 077  # backups hold every CV and password hash: readable by their owner only
 cd "$(dirname "$0")/.."
 DIR="${BACKUP_DIR:-/home/ubuntu/backups}"
-mkdir -p "$DIR"
 FILE="$DIR/intellihire-$(date +%F).tar.gz"
 finish() {
   status=$?
   rm -f "$FILE.part"  # a failed run (a full disk, say) must not leave its half-written file behind
-  [ "$status" = 0 ] || docker compose exec -T backend python -c "from core import note_failure; note_failure('backup', 'the nightly backup failed, see backup.log')" </dev/null || true
+  [ "$status" = 0 ] && return
+  TELL="
+import os
+from core import note_failure, send_email
+note_failure('backup', 'the nightly backup failed, see backup.log')
+if os.getenv('OWNER_EMAIL'):
+    send_email(os.environ['OWNER_EMAIL'], 'IntelliHire backup failed', '''The backup of $(date '+%d %B %Y, %H:%M %Z') failed, so today's data may have no copy.
+
+The reason is in the last lines of $DIR/backup.log on the server. To try again, run: sudo $PWD/ops/backup.sh''')
+"
+  # A stopped backend is itself a reason for a failed backup, so then a container of its own sends the email.
+  docker compose exec -T backend python -c "$TELL" </dev/null || docker compose run --rm --no-deps -T backend python -c "$TELL" </dev/null || true
 }
 trap finish EXIT
+mkdir -p "$DIR"
 docker compose exec -T backend python backup.py > "$FILE.part"
 mv "$FILE.part" "$FILE"
 ls -1t "$DIR"/intellihire-*.tar.gz | tail -n +8 | xargs -r rm --
