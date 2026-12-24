@@ -136,6 +136,10 @@ def test_scoring_history_and_tailoring(monkeypatch):
     api.patch(f"/api/applications/{app['id']}", headers=me, json={"notes": "n", "description": JOB})
     assert len(api.get(f"/api/applications/{app['id']}", headers=me).json()["score_history"]) == 2
 
+    # without a description there is nothing to score: not the old score either
+    assert api.patch(f"/api/applications/{app['id']}", headers=me, json={"description": ""}).json()["match"] is None
+    assert api.patch(f"/api/applications/{app['id']}", headers=me, json={"description": JOB}).json()["match"]["score"] == history[1]["score"]
+
     # An interview date can be set and cleared again
     r = api.patch(f"/api/applications/{app['id']}", headers=me, json={"interview_at": "2027-01-05T10:30:00Z"})
     assert r.json()["interview_at"].startswith("2027-01-05T10:30")
@@ -655,12 +659,15 @@ def test_ai_json_reads_gemini_answer(monkeypatch):
     monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply(answer))
     assert core.ai_json("hi", Out).ok is True
     half_emoji = {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "why": "\\ud83d"}'}]}}]}
-    for unusable in ({"candidates": [{"finishReason": "SAFETY"}]}, half_emoji):  # blocked: no content; text that cannot be saved
+    wrong_type = {"candidates": [{"content": {"parts": [{"text": '{"ok": "Jane Roe, Pune"}'}]}}]}
+    for unusable in ({"candidates": [{"finishReason": "SAFETY"}]}, half_emoji, wrong_type):  # blocked: no content; text that cannot be saved
         monkeypatch.setattr(core.httpx, "post", lambda *a, **k: Reply(unusable))
         with pytest.raises(HTTPException) as e:
             core.ai_json("hi", Out)
         assert e.value.status_code == 502
-    assert core.failures_collection.find_one({"source": "gemini"})["count"] >= 1  # counted for the owner's weekly summary
+    failed = core.failures_collection.find_one({"source": "gemini"})
+    assert failed["count"] >= 1 and "bool" in failed["last_error"]  # counted for the owner's weekly summary
+    assert "Jane" not in failed["last_error"]  # what the answer said about somebody stays out of it
 
     # 503 "overloaded" is retried up to 3 times; a fourth 503 gives up. The answer format is sent as a schema.
     monkeypatch.setattr(core.time, "sleep", lambda s: None)
@@ -1158,7 +1165,7 @@ def test_emails_have_a_branded_html_version(monkeypatch):
         def __init__(self, *a, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): pass
-        def starttls(self): pass
+        def starttls(self, context): assert context.check_hostname and context.verify_mode == core.ssl.CERT_REQUIRED
         def login(self, *a): pass
         def send_message(self, msg): sent.append(msg)
     monkeypatch.setattr(core.smtplib, "SMTP", FakeSMTP)
@@ -1210,9 +1217,9 @@ def test_only_decisions_the_privacy_page_covers_are_learned_from(monkeypatch):
     from scripts import learn_weights
     rec = register("rlearn@test.dev", "recruiter")
     job = api.post("/api/jobs/", headers=rec, json={"title": "Python Developer", "company": "A", "description": JOB}).json()["job_id"]
-    ids = {}
+    ids, people = {}, {}
     for name in ("yes", "no", "early", "waiting"):
-        me = register(f"learn-{name}@test.dev")
+        me = people[name] = register(f"learn-{name}@test.dev")
         ids[name] = upload_resume(me, f"{name} applicant. Python and Docker developer")
         assert api.post(f"/api/resumes/{ids[name]}/apply/{job}", headers=me).status_code == 200
     with pytest.MonkeyPatch.context() as mp:
@@ -1228,6 +1235,15 @@ def test_only_decisions_the_privacy_page_covers_are_learned_from(monkeypatch):
     rows = [r for r in learn_weights.decisions() if r[2] == job]
     assert sorted(r[1] for r in rows) == [0, 1] and all(len(r[0]) == 5 for r in rows)
     assert "2 of 200 decisions" in learn_weights.main()
+    # withdrawing and applying again keeps the day of the decision, and a decision on a withdrawn CV is not counted next to the new one
+    def again(name, new_cv=None):
+        assert api.post(f"/api/resumes/{ids[name]}/withdraw/{job}", headers=people[name]).status_code == 200
+        ids[name] = upload_resume(people[name], new_cv) if new_cv else ids[name]
+        assert api.post(f"/api/resumes/{ids[name]}/apply/{job}", headers=people[name]).json()["status"] == "rejected"
+    again("early")
+    again("no", "no applicant, second CV. Python and Docker developer")
+    rows = [r for r in learn_weights.decisions() if r[2] == job]
+    assert sorted(r[1] for r in rows) == [0, 1]
 
 
 def test_recheck_gives_stored_data_the_skills_todays_rules_find():
@@ -1237,10 +1253,12 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     rid = upload_resume(me, "Frontend developer. I spend less time on CSS bugs. Built React apps.")
     legit = upload_resume(other, "Frontend developer. Styled pages with Less CSS and React.")
     job = api.post("/api/jobs/", headers=rec, json={"title": "Frontend Developer", "company": "A",
-                                                     "description": "Build React pages with CSS. Less time in meetings."}).json()
+                                                     "description": "Build React pages with CSS and Microsoft Excel. Less time in meetings."}).json()
     # what the old rule stored: "less" read from an everyday word
     core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$push": {"skills": "less"}, "$set": {"skill_strength.less": 35.0}})
-    core.jobs_collection.update_one({"_id": core.oid(job["job_id"])}, {"$push": {"required_skills": "less"}})
+    core.jobs_collection.update_one({"_id": core.oid(job["job_id"])}, {"$push": {"required_skills": "less"},
+                                                                                   "$set": {"must_have_skills": ["css", "ms excel"]}})
+    core.users_collection.update_one({"email": "recheck@test.dev"}, {"$set": {"learned_skills": ["ms excel"]}})  # once a skill apart from Excel
     app = api.post("/api/applications", headers=me, json={"title": "UI Developer", "company": "B",
                                                          "description": "Style React pages with Less CSS and Sass."}).json()
     assert "less" in app["match"]["matched_skills"]  # scored while the resume wrongly had it
@@ -1249,7 +1267,8 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     core.resumes_collection.update_one({"_id": core.oid(legit)}, {"$set": {"extracted_text": "Styled pages with Less CSS and React, Redux."}})
     long = upload_resume(other, "Frontend developer with React.")
     core.resumes_collection.update_many({"_id": {"$in": [core.oid(legit), core.oid(long)]}}, {"$unset": {"file_path": ""}})  # else the PDF is read again
-    core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": ("React " * 2000)[:nlp.KEPT_TEXT_CHARS]}, "$push": {"skills": "less"}})
+    core.resumes_collection.update_one({"_id": core.oid(long)}, {"$set": {"extracted_text": ("React " * 2000)[:nlp.KEPT_TEXT_CHARS]},
+                                                                      "$push": {"skills": {"$each": ["less", "ms excel"]}}})
 
     core.resumes_collection.update_one({"_id": core.oid(rid)}, {"$set": {"extracted_text": "javascript.rao@mail.com",  # stored text was changed then
                                                                          "job_scores": {job["job_id"]: {"score": 99}}}})  # scored since the deploy
@@ -1261,9 +1280,11 @@ def test_recheck_gives_stored_data_the_skills_todays_rules_find():
     assert "less" in core.resumes_collection.find_one({"_id": core.oid(legit)})["skills"]  # really written: kept
     now = core.resumes_collection.find_one({"_id": core.oid(legit)})
     assert "redux" in now["skills"] and now["skill_strength"]["redux"] >= 35
-    assert "less" in core.resumes_collection.find_one({"_id": core.oid(long)})["skills"]
+    assert {"less", "excel"} <= (kept := set(core.resumes_collection.find_one({"_id": core.oid(long)})["skills"])) and "ms excel" not in kept
     assert recheck()["resumes"] == 0  # a second run finds nothing left to change
-    assert "less" not in core.jobs_collection.find_one({"_id": core.oid(job["job_id"])})["required_skills"]
+    posted = core.jobs_collection.find_one({"_id": core.oid(job["job_id"])})
+    assert "less" not in posted["required_skills"] and posted["must_have_skills"] == ["css", "excel"]
+    assert core.users_collection.find_one({"email": "recheck@test.dev"})["learned_skills"] == ["excel"]
     assert "less" in api.get(f"/api/applications/{app['id']}", headers=me).json()["match"]["missing_skills"]
 
 
@@ -1355,6 +1376,11 @@ def test_must_have_skills_and_years_count_in_the_score():
     assert after["similarity_score"] < before["similarity_score"] and "docker" in after["missing_skills"]
     app = api.get("/api/applications", headers=cand).json()[0]
     assert app["match"]["score"] == after["similarity_score"] and app["match"]["must_have"] == ["docker"]
+    # taken back, and scored again with a new resume: the job still asks for them
+    api.post(f"/api/resumes/{resume_id}/withdraw/{job_id}", headers=cand)
+    api.post("/api/applications/rescore", headers=cand)
+    again = api.get("/api/applications", headers=cand).json()[0]
+    assert again["decision"] == "withdrawn" and again["match"]["must_have"] == ["docker"] and again["match"]["score"] == app["match"]["score"]
     assert put({"description": "Python developer"})["must_have_skills"] == []  # the new text does not ask for Docker
 
 
@@ -1387,6 +1413,7 @@ def test_email_change_needs_the_password_and_the_new_inbox(monkeypatch):
     ask = lambda email, password="secret123": api.put("/api/users/me/email", headers=me, json={"email": email, "password": password})
     sent.clear()
     assert ask("new.mail@test.dev", "wrong").status_code == 400 and ask("x1,victim@site.com").status_code == 422 and not sent
+    assert ask("x1:victim@site.com").status_code == ask("=?utf-8?q?victim?=@site.com").status_code == 422 and not sent  # these reach victim@ too
     known, free = ask("in-use@test.dev"), ask("new.mail@test.dev")
     assert known.status_code == free.status_code == 200 and "token=" not in sent[0][1]  # the answer does not tell who has an account
     token = sent[1][1].split("token=")[1].split()[0]
@@ -1400,6 +1427,11 @@ def test_email_change_needs_the_password_and_the_new_inbox(monkeypatch):
     # guessing the password with a stolen session stops after a few tries, also on the other forms
     codes = [api.request("DELETE", "/api/users/me", headers=me, json={"email": "new.mail@test.dev", "password": "guess"}).status_code for _ in range(4)]
     assert codes[-1] == 429 and codes[0] == 400
+    # a request over the daily limit sends nothing, so the link sent before must go on working
+    monkeypatch.setattr(auth, "EMAIL_CHANGES_PER_DAY", 1)
+    me = register("capped.mail@test.dev")
+    assert ask("capped.new@test.dev").status_code == 200 and ask("capped.new@test.dev").status_code == 429
+    assert api.get("/api/email-change", params={"token": sent[-1][1].split("token=")[1].split()[0]}).status_code == 200
 
 
 def test_old_links_and_withdrawn_approvals_stop_working(monkeypatch):
@@ -1535,6 +1567,13 @@ def test_a_cv_of_a_deleted_job_or_account_does_not_stay(monkeypatch):
     me = register("gone.c@test.dev")
     deleted_meanwhile(resumes, lambda: core.users_collection.delete_one({"email": "gone.c@test.dev"}))
     assert api.post("/api/upload-resume/", headers=me, files={"file": ("cv.pdf", doc.tobytes(), "application/pdf")}).status_code == 404
+    assert files() == before
+    # and one that could not be saved: without a row nothing would ever delete its file
+    monkeypatch.setattr(resumes, "read_resume_pdf", real)
+    def down(doc): raise ConnectionError("database down")
+    monkeypatch.setattr(core.resumes_collection, "insert_one", down)
+    with pytest.raises(ConnectionError):
+        api.post("/api/upload-resume/", headers=register("gone.d@test.dev"), files={"file": ("cv.pdf", doc.tobytes(), "application/pdf")})
     assert files() == before
 
 

@@ -40,7 +40,7 @@ COUNTRIES = {"in": ("India", "india", "INR"), "us": ("United States", "usa", "US
 MIN_SCORE = 20.0  # below this a job shares almost nothing with the resume
 REFRESH_COOLDOWN = 600  # seconds before "Search again" asks the job boards again
 SEARCHES_PER_DAY = 60  # switching the country back and forth skips that wait
-CACHE_VERSION = 10  # bump when the search or the scoring changes, so saved results from the old ones are not shown
+CACHE_VERSION = 11  # bump when the search or the scoring changes, so saved results from the old ones are not shown
 
 def salary_range(lo, hi, currency, period="") -> str:
     """"EUR 50000 - 60000 a year" in the board's own currency: boards list euros and rupees too, not only dollars."""
@@ -141,7 +141,7 @@ def rank_live_jobs(jobs: List[dict], resume: dict) -> List[dict]:
 
 
 @router.get("/resumes/{resume_id}/live-jobs")
-async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, refresh: bool = False, user: dict = Depends(current_user)):
+def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au", "ca"] = "in", limit: int = 20, refresh: bool = False, user: dict = Depends(current_user)):
     resume = own_resume(resume_id, user)
     if user.get("market") != location:  # kept on the account, so a new upload and the weekly email use it too
         users_collection.update_one({"_id": oid(user["id"])}, {"$set": {"market": location}})
@@ -159,9 +159,8 @@ async def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb
             }
 
     with daily_caps([(f"live:{user['id']}", SEARCHES_PER_DAY, "You have searched the job boards many times today. Try again tomorrow.")]):
-        raw_jobs = await fetch_live_jobs(search_skills(resume), location)
-    # Ranking runs the embedding model: keep it off the event loop.
-    ranked_jobs = await asyncio.to_thread(rank_live_jobs, raw_jobs, with_learned(resume, user))
+        raw_jobs = asyncio.run(fetch_live_jobs(search_skills(resume), location))
+    ranked_jobs = rank_live_jobs(raw_jobs, with_learned(resume, user))
 
     resumes_collection.update_one(
         {"_id": resume["_id"]},

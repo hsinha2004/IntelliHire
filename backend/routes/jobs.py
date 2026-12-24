@@ -6,7 +6,7 @@ from typing import Annotated, List, Literal, Optional
 from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
-from core import (applications_collection, approved_recruiter, current_recruiter, daily_caps, jobs_collection,
+from core import (add_resume, applications_collection, approved_recruiter, current_recruiter, daily_caps, jobs_collection,
                   messages_collection, oid, own_job, parse_mongo_id, read_pdf_upload, remove_resumes, resumes_collection,
                   users_collection)
 from nlp import KEPT_TEXT_CHARS, WEIGHTS, nlp_pipeline, read_resume_pdf
@@ -179,7 +179,7 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
             continue
 
         file_path, raw_text, skills = read_resume_pdf(content)
-        res = resumes_collection.insert_one({
+        resume_id = add_resume({
             "user_id": "recruiter_upload",
             "job_id": job_id,
             "filename": file.filename,
@@ -191,7 +191,7 @@ def upload_recruiter_candidates(job_id: str, files: List[UploadFile] = File(...)
         if not jobs_collection.find_one({"_id": oid(job_id)}, {"_id": 1}):  # deleted while this CV was being read
             remove_resumes({"job_id": job_id, "user_id": "recruiter_upload"})
             raise HTTPException(status_code=404, detail="This job was deleted, so its CVs were not kept.")
-        uploaded.append(str(res.inserted_id))
+        uploaded.append(str(resume_id))
 
     return {"message": f"Successfully uploaded {len(uploaded)} candidates", "inserted_ids": uploaded}
 

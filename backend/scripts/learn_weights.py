@@ -73,7 +73,9 @@ def decisions():
     # CVs a recruiter uploaded are left out: those people have no account, so they never saw the privacy page.
     for r in resumes_collection.find({"application_status": {"$exists": True}, "user_id": {"$ne": "recruiter_upload"}}, {"live_job_cache": 0}):
         for job_id, status in r["application_status"].items():
-            if job_id not in jobs or status == "pending" or (r.get("status_at", {}).get(job_id) or datetime.min) < LEARN_FROM:
+            if job_id not in jobs or job_id not in r.get("applied_jobs", []) or status == "pending":  # a withdrawn one may have moved to another CV
+                continue
+            if (r.get("status_at", {}).get(job_id) or datetime.min) < LEARN_FROM:
                 continue
             parts = stored_score(r, jobs[job_id]).get("parts") or {}
             if "skills" in parts:  # not a job scored on its text alone
@@ -98,6 +100,8 @@ def main() -> str:
     if learned - before < MIN_GAIN:
         return result + " Keep the weights."
     w = learn(X, y, job, now) * [WEIGHTS[p] for p in PARTS]
+    if not w[0] + w[1]:
+        return result + " But neither skills nor text would count, so keep the weights."
     w /= w[0] + w[1]  # skills and fit stay 100 points together
     return result + "\nWEIGHTS = " + repr({p: round(float(v), 3) for p, v in zip(PARTS, w)}) + (
         "\nRecruiters saw the score when they decided, so part of this only repeats it. Check the ranking on real jobs before using it.")

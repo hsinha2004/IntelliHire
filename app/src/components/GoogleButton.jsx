@@ -39,7 +39,7 @@ export default function GoogleButton({ role, onError }) {
             const res = await authAPI.google(credential, roleRef.current);
             localStorage.setItem("token", res.data.access_token);
             localStorage.setItem("user", JSON.stringify(res.data.user));
-            navigate(res.data.user.role === "recruiter" ? "/recruiter" : "/candidate");
+            navigate(res.data.user.role === "recruiter" ? "/recruiter" : `/candidate${window.location.hash}`);
           } catch (err) {
             onError(errorMessage(err, "Google sign-in failed. Try again."));
           }

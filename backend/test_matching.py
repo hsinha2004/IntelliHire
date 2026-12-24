@@ -55,12 +55,14 @@ def test_everyday_words_need_a_tool_beside_them():
 
 def test_related_skills_count_but_different_ones_do_not():
     match = nlp_pipeline.calculate_semantic_skill_match
-    for wanted, has in (("github", "git"), ("ms excel", "excel"), ("asp.net", ".net"), ("deep learning", "machine learning")):
+    for wanted, has in (("github", "git"), ("google sheets", "excel"), ("asp.net", ".net"), ("deep learning", "machine learning")):
         r = match({wanted}, {has})
         assert r["matched_skills"] == [wanted] and r["skill_match_ratio"] == 1.0  # 0.85 of a skill, over the 80% rule
     for wanted, has in (("mechanical engineering", "civil engineering"), ("sap sd", "sap fi"), ("automation testing", "manual testing"),
                         ("b2b", "b2c")):
         assert match({wanted}, {has}) == {"skill_match_ratio": 0.0, "matched_skills": [], "missing_skills": [wanted]}
+    # one way only: who has MongoDB has NoSQL, not the other way round
+    assert match({"nosql"}, {"mongodb"})["skill_match_ratio"] == 1.0 and match({"mongodb"}, {"nosql"})["matched_skills"] == []
     assert match({"react native"}, {"react"}) == {"skill_match_ratio": 0.625, "matched_skills": [], "missing_skills": ["react native"]}
 
 
@@ -72,6 +74,7 @@ def test_job_level_comes_from_the_title():
     assert level(senior, "Python Developer", report) == 0  # the manager is someone else
     assert level(senior, "Python Developer", "We want a senior engineer.") == 5
     assert level(fresher, "Python Developer", "Freshers can apply.") == 5
+    assert level(fresher, "Product Manager Intern", report) == 5 and level(senior, "Lead Generation Executive", report) == 0
 
 
 def test_text_nobody_can_see_is_not_read(tmp_path):
@@ -184,6 +187,7 @@ def test_title_bonus_needs_a_real_title_word():
     assert score("Zookeeper and Carer") == score("Zookeeper")  # "and" is filler
     assert score("Intern Zookeeper") == score("Zookeeper")  # "intern" is not inside "international"
     assert score("Python Zookeeper") > score("Zookeeper")
+    assert nlp_pipeline.match_resume_to_job("Asha\nHR executive", jd, [], ["python"], "HR Manager")["parts"]["title"] == 8
 
 
 def test_missing_skills_rule_out_a_perfect_score():
@@ -290,15 +294,24 @@ def test_common_spellings_lists_and_negations():
     found = lambda text: set(nlp_pipeline.resume_skills(text))
     assert {"html", "css", "javascript", "power bi", "gcp", "aws", "nlp", "ci/cd"} <= found(
         "CV\nHTML5, CSS3, ES6, PowerBI, Google Cloud Platform, Amazon Web Services, Natural Language Processing, CICD")
-    assert {"staad pro", "data pipeline", "ms excel", "tally", "gst"} <= found("CV\nSTAAD.Pro, data pipelines, Microsoft Excel, Tally and GST")
+    assert {"staad pro", "data pipeline", "excel", "tally", "gst"} <= found("CV\nSTAAD.Pro, data pipelines, Microsoft Excel, Tally and GST")
     assert {"go", "rust"} <= found("CV\nGo, Python, Rust") and "r" in found("CV\nPython, R, SQL")
     assert "go" not in found("CV\nThe go-to person for Python") and "r" not in found("CV\nR&D team, SQL reports")
     # names, addresses and everyday words are not skills
     for text, no in (("Karthik C\nPython developer", "c"), ("Ruby Kumari\nHR executive", "ruby"), ("Asha\nCourier at Blue Dart", "dart"),
                      ("P Singh\npy.singh@mail.com", "python"), ("Asha\nSwift response to customers", "swift"),
-                     ("Asha\nRan a multi-node cluster", "nodejs"), ("Asha\nWashed the conical flask", "flask")):
+                     ("Asha\nRan a multi-node cluster", "nodejs"), ("Asha\nLymph node dissection", "nodejs"), ("Asha\nTF-IDF search", "tensorflow"),
+                     ("Asha\nUsed version control systems", "control systems"), ("Asha\nSkills\nPython\nHobbies\nCooking, Photography", "cooking"), ("Asha\nWashed the conical flask", "flask")):
         assert no not in found(text), text
     assert {"ruby", "swift", "flask", "nodejs", "react"} <= found("CV\nRuby on Rails, Swift for iOS, Flask, Node, used React to build pages")
+    # an item of the Skills section is a skill, also when the word is ambiguous elsewhere
+    assert {"go", "oracle", "recruitment", "e-commerce", "c"} <= found("Asha\nSKILLS\nLanguages: Go | C\nOracle (basic), Recruitment, eCommerce")
+    assert not {"oracle", "recruitment"} & found("Asha\nEXPERIENCE\nOracle, the recruitment partner")
+    # every other spelling must lead to a skill; these three mean one only in a longer name or in the Skills section
+    from nlp import ALIAS_MAP
+    assert {a for a in ALIAS_MAP if not found(f"CV\nWorked with {a} daily")} == {"ecommerce", "elearning", "counselling"}
+    assert {"d3.js", "three.js"} <= found("CV\nCharts in D3.js and Three.js") and "javascript" not in found("CV\nD3.js")
+    assert {"aws", "cloudformation"} <= found("CV\nAWS CloudFormation")
     assert found("CV\nNo experience in Java or Kotlin. Strong Python.") == {"python"}
     assert "kubernetes" not in found("Dev\nKubernetes is not required. Docker is.")
 
@@ -331,6 +344,8 @@ def test_new_fields_are_known_and_company_talk_is_not():
         ("Sous chef: menu planning, food safety", {"cooking", "menu planning", "food safety"}), ("Laravel, Spring Boot, Maven, Jenkins", {"laravel", "spring", "maven"}),
         ("RAG and LLM pipelines; Airflow, dbt, Snowflake", {"rag", "llm", "dbt", "snowflake"}), ("Civil litigation, legal research", {"litigation", "legal research"}),
         ("GD&T, soldering and JSON web tokens", {"gd&t", "soldering", "jwt"}), ("Customer support executive, Zendesk", {"customer service", "zendesk"}),
+        ("IT support and help desk; internet of things; anti-money laundering", {"technical support", "iot", "aml"}),
+        ("Programmable logic controllers, computational fluid dynamics", {"plc", "cfd"}),
         ("B.Tech in Mechanical Engineering. Statistics, SQL", {"mechanical engineering", "statistics"}),
     ):
         assert skills <= found(text), (text, skills - found(text))
@@ -375,6 +390,7 @@ def test_years_of_experience():
     has = lambda experience, text="": years_worked(experience, text, now)
     assert has("Acme, Jan 2020 - Dec 2021\nBeta, 06/2021 to 06/2022") == 2.5  # the overlap counts once
     assert has("Acme 2022 - Present") == 5.0 and has("Acme, Jan 2025 – Jun 2025") == 0.5
+    assert has("Novartis 2018 - 2021\nSeptember 2021 - Dec 2021") == 3.3  # Novartis is not November
     assert has("", "Backend developer with 4 years of hands-on Python experience") == 4 and has("Built APIs") is None
     cv = "Asha\nEducation\nB.Tech, 2016 - 2020\nExperience\nAcme, Jan 2024 - Dec 2024\nPython services"
     r = nlp_pipeline.match_resume_to_job(cv, "Python developer", ["python"], ["python"], "Developer", experience="3+ years")
@@ -397,6 +413,14 @@ def test_sections_of_a_cv():
     for line in ("Education", "Education: Delhi", "Educational Qualification", "Tools & Technologies", "Technical Proficiency", "B.Tech, IIT Delhi",
                  "Delhi University - B.Com (Hons)", "Bachelor of Technology in Computer Science, Anna University, Chennai"):
         assert "2018" not in work(line), line
+
+
+def test_the_model_reads_every_word():
+    """It silently drops what is past its limit, and at 200 words a piece that was a fifth of a CV."""
+    text = " ".join(f"Kubernetes/PostgreSQL v{i}" for i in range(105))
+    pieces = nlp_pipeline.chunks(text)
+    assert " ".join(pieces) == text and nlp_pipeline.chunks("") == [""]
+    assert [len(p.split()) for p in pieces] == [70, 70, 70]  # not 100, 100 and a last one of 10 that counts as much
 
 
 def test_one_endless_word_does_not_stall_the_server():

@@ -117,8 +117,8 @@ def notify(user_id: str, subject: str, text: str, automatic: bool = True, button
     try:
         send_email(user["email"], subject, body)
         return True
-    except Exception as e:
-        print(f"Application email failed: {e}")
+    except Exception:  # send_email logged why, without the address
+        print("Application email failed")
         return False
 
 
@@ -149,8 +149,8 @@ def set_preferences(body: Preferences, user: dict = Depends(current_user)):
                     send_email(user["email"], "Confirm your weekly IntelliHire job email",
                                f"{greeting(user)}\n\nYou asked for a weekly email with new jobs that match your resume. It goes out on Mondays.\n\n"
                                f"Yes, send it: {email_link('confirm', user['id'])}\n\nIf you didn't ask for this, ignore this email. Nothing will be sent.")
-                except Exception as e:
-                    print(f"Confirmation email failed: {e}")
+                except Exception:
+                    print("Confirmation email failed")
                     raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
             users_collection.update_one(me, {"$set": {"weekly_confirm_sent_at": datetime.utcnow()}})
     return get_preferences(users_collection.find_one(me))
@@ -199,7 +199,7 @@ def digest_body(user: dict, jobs: list, user_id: str, waiting: list = ()) -> str
     return "\n\n".join(parts)
 
 
-async def digest_for(user: dict) -> bool:
+def digest_for(user: dict) -> bool:
     """Emails one user their new top matches; False when there is nothing new worth sending."""
     uid = str(user["_id"])
     resume = active_resume(uid)
@@ -211,19 +211,19 @@ async def digest_for(user: dict) -> bool:
     seen |= {a["url"] for a in applications_collection.find({"user_id": uid, "url": {"$ne": None}}, {"url": 1})}
     waiting = waiting_applications(uid, datetime.utcnow())
     try:
-        found = await fetch_live_jobs(search_skills(resume), location)
+        found = asyncio.run(fetch_live_jobs(search_skills(resume), location))
     except HTTPException:  # no job board answers: the reminder to follow up can still go
         if not waiting:
             raise
         found = []
     jobs = [j for j in found if j["url"] and j["url"] not in seen]
-    ranked = await asyncio.to_thread(rank_live_jobs, jobs, with_learned(resume, user))
+    ranked = rank_live_jobs(jobs, with_learned(resume, user))
     top = [j for j in ranked if j["similarity_score"] >= MIN_SCORE][:JOBS_PER_EMAIL]
     if not top and not waiting:
         return False
     subject = f"{len(top)} new job match{'es' if len(top) > 1 else ''} for you" if top else \
         f"Time to follow up on {len(waiting)} application{'s' if len(waiting) > 1 else ''}"
-    await asyncio.to_thread(send_email, user["email"], subject, digest_body(user, top, uid, waiting))
+    send_email(user["email"], subject, digest_body(user, top, uid, waiting))
     users_collection.update_one({"_id": user["_id"]}, {
         "$push": {"digest_sent_urls": {"$each": [j["url"] for j in top], "$slice": -REMEMBER_SENT}},
         "$set": {"digest_sent_at": datetime.utcnow()},
@@ -316,12 +316,12 @@ def daily_emails(request: Request):
             sent += summary_for(user, now)
         except Exception as e:  # one bad address must not stop everyone else's email
             failed += 1
-            print(f"Recruiter summary failed for {user['_id']}: {e}")
+            print(f"Recruiter summary failed for {user['_id']}: {type(e).__name__}")
     return {"sent": sent, "failed": failed, "interview_reminders": reminders}
 
 
 @router.post("/internal/weekly-digest")
-async def weekly_digest(request: Request):
+def weekly_digest(request: Request):
     if request.client is None or request.client.host not in LOCAL_HOSTS:
         raise HTTPException(status_code=404)
     if not email_configured():
@@ -336,18 +336,18 @@ async def weekly_digest(request: Request):
         if not user:
             continue
         try:
-            sent += await digest_for(user)
+            sent += digest_for(user)
         except Exception as e:  # one bad address or feed must not stop everyone else's email
             failed += 1
-            print(f"Weekly digest failed for {user['_id']}: {e}")
+            print(f"Weekly digest failed for {user['_id']}: {type(e).__name__}")
             users_collection.update_one({"_id": user["_id"]}, {"$unset": {"digest_run_at": ""}})  # so running it again reaches them
     failures = failures_this_week()
     owner = os.getenv("OWNER_EMAIL")
     if owner:
         try:
-            await asyncio.to_thread(send_email, owner, "IntelliHire weekly health", owner_summary(sent, failed, failures))
-        except Exception as e:
-            print(f"Owner summary failed: {e}")
+            send_email(owner, "IntelliHire weekly health", owner_summary(sent, failed, failures))
+        except Exception:
+            print("Owner summary failed")
     return {"sent": sent, "failed": failed, "failures": failures}
 
 

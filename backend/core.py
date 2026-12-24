@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import smtplib
+import ssl
 import threading
 import time
 from datetime import datetime
@@ -184,6 +185,14 @@ def own_job(job_id: str, user: dict) -> dict:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
+def add_resume(doc: dict) -> ObjectId:
+    """Saves a resume whose PDF is on the disk already. If that fails the PDF goes too: without a row nothing would ever delete it."""
+    try:
+        return resumes_collection.insert_one(doc).inserted_id
+    except Exception:
+        os.remove(doc["file_path"])
+        raise
+
 def remove_resumes(query: dict):
     """Delete resumes plus their PDF files and cached AI feedback."""
     for r in resumes_collection.find(query, {"file_path": 1}):
@@ -295,7 +304,8 @@ def ai_json(prompt: str, model: Type[ModelT], temperature: float = 0.2) -> Model
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         return model.model_validate_json(text.strip())  # also refuses half an emoji, which could not be saved
     except (json.JSONDecodeError, ValidationError, TypeError, KeyError, IndexError) as e:  # KeyError: answer blocked or empty
-        note_failure("gemini", f"malformed answer: {e}")
+        # a ValidationError quotes the answer, which can hold parts of a resume
+        note_failure("gemini", f"malformed answer: {[(x['type'], x['loc']) for x in e.errors()] if isinstance(e, ValidationError) else repr(e)}")
         raise Counted(status_code=502, detail="The AI returned an unusable answer, please try again")
     except httpx.ReadTimeout as e:
         note_failure("gemini", f"no answer in time: {e}")
@@ -418,7 +428,7 @@ def send_email(to: str, subject: str, body: str):
         msg.policy = msg.policy.clone(max_line_length=998)  # the usual 78 would encode the long link and break it
     try:
         with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or 587), timeout=15) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())  # without it any certificate is accepted
             if os.getenv("SMTP_USER"):
                 smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
             smtp.send_message(msg)

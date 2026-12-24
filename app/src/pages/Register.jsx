@@ -151,9 +151,9 @@ const Register = () => {
                   <input type="checkbox" required disabled={isLoading} />
                   <span>
                     I agree to the{" "}
-                    <Link to="/terms" className="form-link">Terms of Service</Link>
+                    <Link to="/terms" target="_blank" className="form-link">Terms of Service</Link>
                     {" "}and{" "}
-                    <Link to="/privacy" className="form-link">Privacy Policy</Link>, and I am 18 or older
+                    <Link to="/privacy" target="_blank" className="form-link">Privacy Policy</Link>, and I am 18 or older
                   </span>
                 </label>
               </div>

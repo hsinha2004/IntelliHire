@@ -46,6 +46,7 @@ const RecruiterDashboard = () => {
   // By resume id, so sending or saving one never clears what is typed for somebody else.
   const [drafts, setDrafts] = useState({}); // messages being written; "" shows the empty box
   const [notes, setNotes] = useState({}); // private notes being edited
+  const typed = useRef({}); // both, by job id, for the jobs not on screen
   const [savingNote, setSavingNote] = useState(null);
   const [groupMessage, setGroupMessage] = useState(null); // one message for everyone ticked; null while its box is shut
   const [selected, setSelected] = useState([]); // resume ids ticked for a bulk change
@@ -113,9 +114,11 @@ const RecruiterDashboard = () => {
     patchList(jobId, (list) => list.map((x) => (x.resume_id === resumeId ? { ...x, ...change } : x)));
 
   const openJob = (job) => {
-    if (job.job_id !== openJobId.current) { // nothing of the last job stays, and its CVs' consent is not this one's
+    if (job.job_id !== openJobId.current) { // nothing of the last job shows, and its CVs' consent is not this one's
       setStatusFilter("all"); setSkillFilter(""); setMinScore(""); setOnlyMust(false); setCvConsent(false);
-      setCandidates([]); setDrafts({}); setNotes({}); setOpenRow(null); setGroupMessage(null);
+      setCandidates([]); setOpenRow(null); setGroupMessage(null);
+      typed.current[openJobId.current] = { drafts, notes };
+      setDrafts(typed.current[job.job_id]?.drafts || {}); setNotes(typed.current[job.job_id]?.notes || {});
     }
     openJobId.current = job.job_id;
     setSelectedId(job.job_id);
@@ -279,13 +282,13 @@ const RecruiterDashboard = () => {
   // how a match score was made, so a ranking that the skills column alone can't explain still makes sense
   const scoreWhy = (p, score) => {
     // a job that names no technical skill we know is scored on the text alone
-    const bits = p.skills == null ? [`Resume fits the description ${p.fit} of 100 (the job names no skill we know)`]
+    const bits = p.skills == null ? [`Resume fits the description ${p.fit} of 100 (the job names no technical skill we know)`]
       : [`Skills ${p.skills} of ${points.skills}`, `Resume fits the description ${p.fit} of ${points.fit}`];
     if (p.title) bits.push(`Job title word in summary +${p.title}`);
     if (p.level) bits.push(`Same seniority +${p.level}`);
     if (p.years) bits.push(`Fewer years than asked −${Math.abs(p.years)}`);
     const sum = (p.skills || 0) + p.fit + p.title + p.level + (p.years || 0);
-    const note = sum <= score + 1 ? "" : p.skills === 0 ? " (cut to 30% because no skills match)" : " (capped: no 100 while skills are missing)";
+    const note = sum <= score + 1 ? "" : p.skills === 0 ? " (cut to 30% because no skills match)" : score < 100 ? " (capped: no 100 while skills are missing)" : "";
     return `Score ${score} = ${bits.join(" · ")}${note}`;
   };
   const STATUS_EMAIL = ["shortlisted", "accepted", "rejected"]; // the statuses the server emails about

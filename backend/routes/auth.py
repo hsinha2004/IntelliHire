@@ -24,9 +24,10 @@ router = APIRouter()
 def clean_email(email: str) -> str:
     return email.strip().lower()
 
-# The shape of one address; owning it is checked by the emailed links and Google. No , ; < > ( ) or quotes: mail servers
-# read "x1,victim@site.com" as two addresses, so changing the first part would send a victim one email after another.
-EMAIL = r"""^[^@\s,;<>()"']+@[^@\s,;<>()"']+\.[^@\s,;<>()"']+$"""
+# The shape of one address; owning it is checked by the emailed links and Google. Only characters that mean nothing to a
+# mail program: "x1,victim@site.com", "x1:victim@site.com" and "=?utf-8?q?victim?=@site.com" all reach the victim, so changing
+# one part would send them one email after another.
+EMAIL = r"^[A-Za-z0-9_.+%&/-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"
 MIN_PASSWORD = 8
 FRESH_SIGN_IN_SECONDS = 600
 SIGN_UP_TTL = timedelta(hours=24)
@@ -97,8 +98,8 @@ def register_user(user: UserCreate):
         return SIGN_UP_SENT
     try:
         send_email(email, subject, body)
-    except Exception as e:
-        print(f"Sign-up email failed: {e}")
+    except Exception:
+        print("Sign-up email failed")  # why is in the line before, without the address
         signups_collection.delete_one({"email": email})  # so "try again" really sends a new email
         raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
     return SIGN_UP_SENT
@@ -179,8 +180,8 @@ def send_reset_email(user: dict, token: str):
                    f"{greeting(user)}\n\nWe were asked to reset the password of your IntelliHire account. This link works for one hour.\n\n"
                    f"Choose a new password: {APP_URL}/reset-password?token={token}\n\n"
                    "If you didn't ask for this, ignore this email. Your password stays the same.")
-    except Exception as e:  # send_email counted the failure
-        print(f"Reset email failed: {e}")
+    except Exception:  # send_email counted and logged the failure
+        print("Reset email failed")
         # Clear the resend wait, so asking again really sends a new email.
         users_collection.update_one({"_id": user["_id"]}, {"$unset": {"reset_token_hash": "", "reset_expires": ""}})
 
@@ -316,21 +317,23 @@ def change_email(body: EmailChange, user: dict = Depends(current_user)):
     if not email_configured():
         raise HTTPException(status_code=503, detail="Email is not set up on this server yet")
     if users_collection.find_one({"email": email}, {"_id": 1}):
+        token = None
         text = ("Hi,\n\nSomeone wanted to use this address for their IntelliHire account, but it already belongs to an account. "
                 "Nothing has changed. If it was you, delete that account first, or keep using it.")
     else:
         token = secrets.token_urlsafe(32)
-        users_collection.update_one({"_id": oid(user["id"])}, {"$set": {
-            "new_email": email, "new_email_token_hash": _token_hash(token), "new_email_expires": datetime.utcnow() + EMAIL_CHANGE_TTL}})
         # Not the account's name: nobody has proved they own this address yet, as at sign-up.
         text = ("Hi,\n\nUse this address for your IntelliHire account? The link works for 24 hours.\n\n"
                 f"Yes, use this address: {APP_URL}/api/email-change?token={token}\n\n"
                 "If you didn't ask for this, ignore this email and nothing will change.")
     with daily_caps([(f"email-change:{user['id']}", EMAIL_CHANGES_PER_DAY, "You asked for this many times today. Try again tomorrow.")]):
+        if token:  # only now: a request over the limit must not break the link sent before
+            users_collection.update_one({"_id": oid(user["id"])}, {"$set": {
+                "new_email": email, "new_email_token_hash": _token_hash(token), "new_email_expires": datetime.utcnow() + EMAIL_CHANGE_TTL}})
         try:
             send_email(email, "Confirm your new IntelliHire email", text)
-        except Exception as e:
-            print(f"Email change failed: {e}")
+        except Exception:
+            print("Email change failed")
             raise HTTPException(status_code=502, detail="Could not send the email, please try again shortly")
     return {"message": f"Open the link we sent to {email}. Until then your account keeps {user['email']}."}
 
@@ -364,8 +367,8 @@ def tell_old_address(user: dict):
                    f"{greeting(user)}\n\nYour IntelliHire account now uses another email address, so this one no longer signs you in.\n\n"
                    "If this wasn't you, someone knows your password. Write to the contact on our privacy page straight away: "
                    f"{APP_URL}/privacy")
-    except Exception as e:  # send_email counted the failure
-        print(f"Notice to the old address failed: {e}")
+    except Exception:  # send_email counted and logged the failure
+        print("Notice to the old address failed")
 
 @router.post("/users/me/sign-out-everywhere")
 def sign_out_everywhere(user: dict = Depends(current_user)):

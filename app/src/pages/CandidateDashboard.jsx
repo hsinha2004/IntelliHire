@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Upload, CheckCircle2, AlertCircle, Briefcase, X, ChevronRight, RefreshCw, Globe, ExternalLink, Trash2, BookmarkPlus } from "lucide-react";
 import { resumeAPI, getLiveJobs, applicationsAPI, learningAPI, accountAPI, errorMessage, MAX_PDF_BYTES } from "../services/api";
-import ApplicationTracker, { closedText, confirmWithdraw } from "../components/ApplicationTracker";
+import ApplicationTracker, { EMPTY_FORM, closedText, confirmWithdraw } from "../components/ApplicationTracker";
 import LearningPlan from "../components/LearningPlan";
 import ResumeFeedback from "../components/ResumeFeedback";
 import { Notice } from "../components/Notice";
@@ -44,6 +44,7 @@ const CandidateDashboard = () => {
   const [resumesList, setResumesList] = useState([]);
   const [isDeleting, setIsDeleting] = useState(null);
   const [openRow, setOpenRow] = useState(null);
+  const [ownJob, setOwnJob] = useState(EMPTY_FORM); // typed for the tracker's "Add job": kept while looking at other tabs
   const [learnNext, setLearnNext] = useState(null); // same list as the Learn tab, so the button leads where the chips say
   const [apps, setApps] = useState(null); // tracker entries for the overview summary
   const [loadFailed, setLoadFailed] = useState(false); // so a failed load never reads as "no matches"
@@ -241,6 +242,7 @@ const CandidateDashboard = () => {
       setResumesList((list) => list.map(r => r.resume_id === analysis.resume_id ? {
         ...r, applied_jobs: [...(r.applied_jobs || []), jobId], application_status: { ...r.application_status, [jobId]: data.status },
       } : r));
+      reloadMatches(); // it now shows the score the recruiter sees, without skills only marked as learned
       setNotice({ type: "success", text: "Applied. It's in your tracker, and its status updates when the recruiter decides." });
     } catch (error) {
       console.error("Error applying to job:", error);
@@ -251,7 +253,10 @@ const CandidateDashboard = () => {
   };
 
   // The server withdraws it from whichever resume applied.
-  const forgetApplication = (jobId) => setResumesList((list) => list.map((r) => ({ ...r, applied_jobs: (r.applied_jobs || []).filter((id) => id !== jobId) })));
+  const forgetApplication = (jobId) => {
+    setResumesList((list) => list.map((r) => ({ ...r, applied_jobs: (r.applied_jobs || []).filter((id) => id !== jobId) })));
+    setRecommendations((list) => list && list.filter((j) => j.job_id !== jobId || !j.closed)); // a closed job is only listed for its applicants
+  };
 
   const handleWithdrawFromJob = async (jobId, status, closed) => {
     if (!analysis?.resume_id) return;
@@ -260,7 +265,6 @@ const CandidateDashboard = () => {
     try {
       await resumeAPI.withdrawFromJob(analysis.resume_id, jobId);
       forgetApplication(jobId);
-      if (closed) setRecommendations((list) => list.filter((j) => j.job_id !== jobId)); // it is only listed for its applicants
     } catch (error) {
       console.error("Error withdrawing from job:", error);
       setNotice({ type: "error", text: errorMessage(error, "Couldn't withdraw your application. Try again in a moment.") });
@@ -310,19 +314,25 @@ const CandidateDashboard = () => {
     }
   };
 
-  // Marking a skill learned changes the scores on Overview and Jobs too.
-  const onLearned = () => {
+  const reloadMatches = () => {
     const resume = analysis?.resume_id;
-    setHasSearchedLiveJobs(false);
     resumeAPI.getRecommendations(resume).then(
       (res) => { if (now.current.resume === resume) setRecommendations(res.data.recommendations || []); }, () => {});
+  };
+
+  // Marking a skill learned changes the scores on Overview and Jobs too.
+  const onLearned = () => {
+    setHasSearchedLiveJobs(false);
+    reloadMatches();
   };
 
   const linkGithub = async (username) => {
     setGithubBusy(true);
     try {
       await accountAPI.linkGithub(username);
-      setAnalysis((await resumeAPI.getById(analysis.resume_id)).data); // strengths now count the repos
+      const resume = now.current.resume;
+      const { data } = await resumeAPI.getById(resume); // strengths now count the repos
+      if (now.current.resume === resume) setAnalysis(data);
       setGithubName("");
       setNotice({ type: "success", text: username ? "GitHub linked. Your repos now count as evidence for your skills." : "GitHub unlinked." });
     } catch (error) {
@@ -435,7 +445,7 @@ const CandidateDashboard = () => {
         <table className="board">
           <caption>{caption}</caption>
           <thead><tr><th scope="col">Match</th><th scope="col">Role</th><th scope="col" className="opt">Gaps</th><th scope="col">Status</th></tr></thead>
-          <tbody>{jobs.length ? jobs.map((job, i) => matchRow(job, `${keyPrefix}${i}`, withDetail)) : (
+          <tbody>{jobs.length ? jobs.map((job) => matchRow(job, `${keyPrefix}${job.job_id}`, withDetail)) : (
             <tr className="empty"><td colSpan={4}>
               {loadFailed ? "Couldn't load your matches. Refresh to try again."
                 : recs === null ? "Loading your matches…"
@@ -495,7 +505,7 @@ const CandidateDashboard = () => {
                     {learnNext.source === "resume" && <p className="cc-note">A guess from your CV. Track jobs to see what they really ask for.</p>}
                     <button type="button" className="btn btn-secondary btn-sm cc-after" onClick={openPlan}>Open learning plan</button>
                   </>
-                ) : <p className="cc-muted cc-flush">{learnNext === "error" ? "Couldn't load this. Refresh to try again." : learnNext ? "No gaps found against your tracked jobs." : "Loading…"}</p>}
+                ) : <p className="cc-muted cc-flush">{learnNext === "error" ? "Couldn't load this. Refresh to try again." : learnNext ? (learnNext.source === "tracker" ? "No gaps found against your tracked jobs." : "Nothing to suggest yet. Save some jobs to your tracker to see what they ask for.") : "Loading…"}</p>}
               </section>
             </div>
           )}
@@ -756,6 +766,7 @@ const CandidateDashboard = () => {
                                 {job.salary && <p><b className="sal">{job.salary}</b></p>}
                                 {job.description && <p>{job.description.length > 420 ? `${job.description.slice(0, 420)}…` : job.description}</p>}
                                 {job.matched_skills?.length > 0 && <p>{job.matched_skills.map((s) => <span key={s} className="btag have">{skillName(s)}</span>)}</p>}
+                                {job.missing_skills?.length > 0 && <p>{job.missing_skills.map((s) => <span key={s} className="btag need">{skillName(s)}</span>)}</p>}
                               </td></tr>
                             )}
                           </React.Fragment>
@@ -770,7 +781,7 @@ const CandidateDashboard = () => {
         </>
       )}
 
-      {activeTab === "tracker" && <ApplicationTracker onNotice={setNotice} onWithdrawn={forgetApplication} />}
+      {activeTab === "tracker" && <ApplicationTracker form={ownJob} setForm={setOwnJob} onNotice={setNotice} onWithdrawn={forgetApplication} />}
 
       <Notice notice={notice} onClose={(n) => setNotice((now) => (now === n ? null : now))} />
     </DashShell>

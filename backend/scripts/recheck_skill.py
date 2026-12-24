@@ -6,13 +6,14 @@ Also bump SCORE_VERSION (routes/applications.py) and CACHE_VERSION (routes/live_
 import os
 
 from core import jobs_collection, parse_mongo_id, resumes_collection, users_collection
-from nlp import KEPT_TEXT_CHARS, nlp_pipeline
+from nlp import ALL_SKILLS, KEPT_TEXT_CHARS, nlp_pipeline
 from routes.applications import rescore_all
 
 
 def recheck() -> dict:
     """Returns how many of each were changed."""
     find = lambda text: set(nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text(text)))
+    known = lambda names: {k for n in names or [] for k in ([n] if n in ALL_SKILLS else find(n))}  # a skill merged into another one
     resumes = 0
     for r in list(resumes_collection.find({"extracted_text": {"$gt": ""}}, {"extracted_text": 1, "skills": 1, "skill_strength": 1, "file_path": 1})):
         text, old = r["extracted_text"], set(r.get("skills") or [])
@@ -21,7 +22,7 @@ def recheck() -> dict:
             if pdf["text"].strip() and not pdf["scans"]:  # a scan would need slow OCR, and its text stays the same
                 text = pdf["text"]
         # Only the start of a long CV is stored, so a skill missing from it may be on a later page: keep it.
-        skills = set(nlp_pipeline.resume_skills(text)) | (old if len(text) == KEPT_TEXT_CHARS else set())
+        skills = set(nlp_pipeline.resume_skills(text)) | (known(old) if len(text) == KEPT_TEXT_CHARS else set())
         if skills != old or text[:KEPT_TEXT_CHARS] != r["extracted_text"]:
             update = {"skills": sorted(skills), "extracted_text": text[:KEPT_TEXT_CHARS]}
             if "skill_strength" in r:  # not on CVs a recruiter uploaded
@@ -32,12 +33,17 @@ def recheck() -> dict:
             resumes_collection.update_one({"_id": r["_id"]}, {"$set": update, "$unset": {"job_scores": ""}})
             resumes += 1
     jobs = 0
-    for j in list(jobs_collection.find({}, {"title": 1, "description": 1, "required_skills": 1})):
+    for j in list(jobs_collection.find({}, {"title": 1, "description": 1, "required_skills": 1, "must_have_skills": 1})):
         skills = find(f"{j.get('title', '')} {j.get('description', '')}")
-        if skills != set(j.get("required_skills") or []):
-            jobs_collection.update_one({"_id": j["_id"]}, {"$set": {"required_skills": sorted(skills)}})
+        must = known(j.get("must_have_skills")) & skills
+        if skills != set(j.get("required_skills") or []) or must != set(j.get("must_have_skills") or []):
+            jobs_collection.update_one({"_id": j["_id"]}, {"$set": {"required_skills": sorted(skills), "must_have_skills": sorted(must)}})
             jobs += 1
     users = list(users_collection.find({"role": "candidate"}))
+    for u in users:
+        if (learned := known(u.get("learned_skills"))) != set(u.get("learned_skills") or []):
+            u["learned_skills"] = sorted(learned)
+            users_collection.update_one({"_id": u["_id"]}, {"$set": {"learned_skills": u["learned_skills"]}})
     return {"resumes": resumes, "jobs": jobs, "tracked_jobs_rescored": sum(len(rescore_all(parse_mongo_id(u))) for u in users)}
 
 

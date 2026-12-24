@@ -83,14 +83,16 @@ def score_against(resume: Optional[dict], title: str, description: str, must_hav
 
 def apply_score(app: dict, resume: Optional[dict]) -> dict:
     """$set/$push update that records a new score, or {} when it cannot be scored."""
-    s = score_against(resume, app["title"], app.get("description", ""))
-    if not s:
+    # a job applied to here and withdrawn from keeps its must-haves and years
+    job = (jobs_collection.find_one({"_id": ObjectId(app["job_id"])}, JOB_FIELDS) if app.get("job_id") else None) or {}
+    s = score_job(resume, {**job, "title": app["title"], "description": app.get("description", "")})
+    if "resume_id" not in s:
         return {}
     point = {"score": s["score"], "resume_id": s["resume_id"], "at": s["at"]}
     return {"$set": {"match": s}, "$push": {"score_history": {"$each": [point], "$slice": -MAX_SCORE_HISTORY}}}
 
 
-SCORE_VERSION = 7  # bump when scoring or skill rules change, so stored scores of sent applications are made again
+SCORE_VERSION = 8  # bump when scoring or skill rules change, so stored scores of sent applications are made again
 # What portal_fields and score_job read from a job
 JOB_FIELDS = {"title": 1, "company": 1, "description": 1, "location": 1, "experience_required": 1, "must_have_skills": 1, "closed_at": 1}
 
@@ -294,9 +296,8 @@ def update_application(app_id: str, body: ApplicationUpdate, user: dict = Depend
 
     if any(k in changes and changes[k] != app.get(k) for k in ("title", "description")):
         app = applications_collection.find_one({"_id": app["_id"]})
-        rescore = apply_score(app, scoring_resume(user))
-        if rescore:
-            applications_collection.update_one({"_id": app["_id"]}, rescore)
+        # with no text or resume to compare, the old score would be about the old text
+        applications_collection.update_one({"_id": app["_id"]}, apply_score(app, scoring_resume(user)) or {"$set": {"match": None}})
     return public(applications_collection.find_one({"_id": app["_id"]}))
 
 

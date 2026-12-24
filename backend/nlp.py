@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -51,9 +52,8 @@ DOMAIN_SKILLS = config.get("DOMAIN_SKILLS", {})
 SKILL_DEPENDENCIES = config.get("SKILL_DEPENDENCIES", {})
 SEMANTIC_SKILL_GROUPS = [set(g) for g in config.get("SEMANTIC_SKILL_GROUPS", [])]
 IMPLIED_LANGUAGES = config.get("IMPLIED_LANGUAGES", {})  # who writes Django writes Python
-# longest first, so "node.js" is read before "js"; "multi-node" and "node cluster" are about servers
-ALIASES = [(re.compile(rf'(?<![a-zA-Z0-9{"-" if alias == "node" else ""}])' + r"[\s-]+".join(map(re.escape, alias.split()))
-                       + (r'(?![a-zA-Z0-9-]| (?:cluster|pool|group))' if alias == "node" else r'(?![a-zA-Z0-9])'), re.IGNORECASE), target,
+# longest first, so "node.js" is read before "js"
+ALIASES = [(re.compile(r'(?<![a-zA-Z0-9])' + r"[\s-]+".join(map(re.escape, alias.split())) + r'(?![a-zA-Z0-9])', re.IGNORECASE), target,
             re.search(r"[a-z0-9]+", alias)[0])  # its first word: a text without it cannot use this spelling
            for alias, target in sorted(ALIAS_MAP.items(), key=lambda x: len(x[0]), reverse=True)]
 
@@ -70,26 +70,30 @@ def beside(skill: str, *words: str) -> List[str]:
 UNAMBIGUOUS_FORMS = {**config["SKILL_FORMS"],
                      "go": ["golang", "go lang", "go language", "go programming"]
                            + beside("go", "python", "java", "rust", "c++", "c#", "javascript", "typescript", "ruby", "kotlin", "scala",
-                                    "php", "nodejs", "sql", "grpc", "docker", "kubernetes", "postgresql"),
+                                    "php", "nodejs", "node", "sql", "grpc", "docker", "kubernetes", "postgresql"),
                      "r": ["r programming", "r language", "rstudio", "r studio"]
                           + beside("r", "python", "sql", "sas", "spss", "stata", "matlab", "julia", "tableau", "power bi", "pandas",
                                    "statistics", "scala"),
                      # also a first name ("Ruby Kumari"), an adjective ("swift response") and "the numbers tally"
                      "ruby": ["ruby on rails", "ruby programming", "ruby language", "ruby developer", "using ruby", "in ruby"]
                              + beside("ruby", "rails", "python", "java", "javascript", "typescript", "php", "perl", "go", "rust", "scala",
-                                      "elixir", "nodejs", "c++", "c#", "sql", "postgresql", "html"),
+                                      "elixir", "nodejs", "node", "c++", "c#", "sql", "postgresql", "html"),
                      "swift": ["swiftui", "swift ui", "swift programming", "swift language", "swift developer", "using swift", "in swift", "swift for"]
                               + beside("swift", "ios", "xcode", "objective c", "uikit", "kotlin", "java", "python", "javascript",
                                        "typescript", "flutter", "react native", "android", "c++", "c#", "go", "rust"),
                      "tally": ["tally erp", "tally prime", "tallyprime", "tally software", "in tally", "using tally", "on tally", "of tally"]
-                              + beside("tally", "gst", "tds", "excel", "ms excel", "ms office", "quickbooks", "sap", "zoho", "accounting",
+                              + beside("tally", "gst", "tds", "excel", "ms office", "quickbooks", "sap", "zoho", "accounting",
                                        "accounts", "bookkeeping", "payroll", "taxation", "busy"),
                      "less": ["less css", "lesscss"],  # 1 in 11 job posts said "less" as a word, never the tool
                      # "Spring 2024", "please express your interest", "Sem 5": counted only by full name or beside a related tool
                      "spring": ["spring boot", "springboot", "java spring", "spring java", "spring hibernate", "hibernate spring"]
                                + [f"spring {p}" for p in ("framework", "mvc", "cloud", "security", "data jpa", "batch", "webflux")],
-                     "express": ["expressjs", "nodejs express", "express nodejs", "react express", "express react",
+                     "express": ["expressjs", "nodejs express", "express nodejs", "node express", "express node", "react express", "express react",
                                  "mongodb express", "express mongodb", "express framework"],
+                     # a node is also a server, a point in a graph and a chip size
+                     "nodejs": ["nodejs", "node developer", "node backend", "node api", "node apis"]
+                               + beside("node", "express", "expressjs", "react", "angular", "vue", "nextjs", "javascript", "typescript", "mongodb",
+                                        "python", "java", "php", "flask", "django", "html", "css", "sql", "mysql", "postgresql", "npm"),
                      "sem": ["search engine marketing", "seo sem", "sem seo", "seo and sem", "sem and seo", "sem campaigns",
                              "sem ppc", "ppc sem"],
                      # "our recruitment process" is in ads for any job
@@ -169,14 +173,14 @@ UNAMBIGUOUS_FORMS = {**config["SKILL_FORMS"],
                      "ai agents": ["agentic workflows", "agentic systems", "multi agent systems", "ai agent development"]
                                   + [f"{w} ai agents" for w in ("build", "building", "built", "design", "designing", "develop", "developing", "deploying")]
                                   + beside("ai agents", "llm", "llms", "rag", "langchain", "mcp"),
-                     "iot": ["iot based", "iot project", "iot projects", "iot development", "iot engineer", "iot applications"]
+                     "iot": ["internet of things", "iot based", "iot project", "iot projects", "iot development", "iot engineer", "iot applications"]
                             + beside("iot", "arduino", "raspberry pi", "embedded systems", "mqtt", "esp32", "nodemcu", "sensors", "robotics", "python"),
                      "workday": [f"workday {w}" for w in ("hcm", "hris", "financials", "payroll", "recruiting", "reporting", "studio", "integrations")]
                                 + beside("workday", "sap", "netsuite", "successfactors", "peoplesoft", "oracle hcm", "adp", "hris"),
                      "plc": ["plc programming", "plc programmer", "plc logic", "plcs", "plc based", "plc panel", "plc control", "siemens plc",
-                             "allen bradley", "ladder logic"]
+                             "allen bradley", "ladder logic", "programmable logic controller", "programmable logic controllers"]
                             + beside("plc", "scada", "hmi", "vfd", "drives", "automation", "robotics", "dcs"),
-                     "cfd": ["cfd analysis", "cfd simulation", "cfd simulations", "cfd modeling", "cfd software", "cfd tools"]  # also a kind of trade
+                     "cfd": ["computational fluid dynamics", "cfd analysis", "cfd simulation", "cfd simulations", "cfd modeling", "cfd software", "cfd tools"]  # also a kind of trade
                             + beside("cfd", "ansys", "fluent", "openfoam", "fea", "finite element analysis", "simulation", "thermal", "aerodynamics", "solidworks"),
                      "mcp": ["mcp server", "mcp servers", "model context protocol"] + beside("mcp", "llm", "rag", "langchain", "langgraph", "ai agents"),
                      "prisma": ["prisma orm"] + beside("prisma", "postgresql", "mysql", "mongodb", "nodejs", "nextjs", "express", "expressjs", "typescript", "graphql", "sequelize"),
@@ -203,7 +207,8 @@ UNAMBIGUOUS_FORMS = {**config["SKILL_FORMS"],
                                     + ["strategic sourcing", "purchase executive", "purchase officer", "purchase manager"]
                                     + beside("procurement", "sourcing", "purchasing", "vendor management", "supplier management", "inventory management"),
                      "technical support": [f"technical support {w}" for w in ("engineer", "specialist", "representative", "executive", "experience",
-                                                                              "associate", "analyst")] + ["in technical support", "tech support"],
+                                                                              "associate", "analyst")]
+                                          + ["in technical support", "tech support", "it support", "desktop support", "help desk", "helpdesk"],
                      "quality control": [f"{a} {w}" for a in ("quality control", "qc") for w in ("inspector", "inspection", "inspections", "engineer",
                                          "officer", "analyst", "executive", "chemist", "technician", "manager", "checks", "tests", "testing", "procedures")]
                                         + beside("quality control", "quality assurance", "quality inspection", "six sigma", "gmp", "iso 9001",
@@ -249,6 +254,7 @@ NOT_BESIDE = {"leadership": ("our senior executive thought business sales revenu
               "script writing": (["shell", "bash", "python", "test", "sql", "automation"], []),
               # the team next door, not the skill
               "ux design": ([], ["designers", "team", "teams"]), "ui design": ([], ["designers", "team", "teams", "ux design designers", "ux design team"]),
+              "control systems": ("version source revision access document".split(), []),
               "design systems": ([], "that to which for and with using architecture architectures level integration".split()),
               "data engineering": (["with"], ["team", "teams"]), "data science": (["with"], ["team", "teams"]),
               "product management": ("with engineering marketing sales design and across between our".split(),
@@ -266,6 +272,7 @@ EMPLOYERS = {"salesforce", "tableau", "hubspot", "sap", "shopify", "splunk", "da
 EMPLOYER_NOT_BEFORE = r'(?<!(?<![a-z0-9])at )'
 EMPLOYER_NOT_AFTER = r'(?![\s,-]+(?:inc|ltd|labs?|india|corp|corporation|technologies|hackathon)(?![a-z0-9]))'
 
+SHORT_TITLES = {"hr", "qa", "ui", "ux", "ai", "ml", "bi"}  # other words of two letters are filler
 TITLE_FILLER = {"and", "for", "the", "with", "our", "you", "are", "job", "role", "team", "remote", "full", "time"}
 
 @lru_cache(maxsize=None)  # numpy cuts Python's own pattern cache to 50, so every search compiled all of them again
@@ -291,6 +298,8 @@ def skill_pattern(skill: str) -> re.Pattern:
 # The first word of each way to write a skill. A text without any of them cannot name the skill, so its slower pattern is not tried.
 FIRST_WORDS = {skill: {re.search(r"[a-z0-9]+", form)[0] for form in UNAMBIGUOUS_FORMS.get(skill, [skill])} for skill in ALL_SKILLS}
 
+LISTED = {" ".join(re.split(r"[\s/-]+", skill)): skill for skill in ALL_SKILLS}  # as an item of a list is compared
+
 # What a text says it does not have or need: "no experience in Java", "Kubernetes is not required"
 # It starts only at a word and lists at most 10: tried from every letter, one 20,000-letter word froze the server for 5 s.
 SKILL_WORDS = r"(?<!\S)[^\s.]\S*(?: (?:or|and|nor) [^\s.]\S*){0,9}"
@@ -306,7 +315,8 @@ FIELDS_OF_STUDY = re.compile(r"\b(?:(?:bachelor|master)(?: ?s)?(?:/| degree\b| i
 
 JUNIOR = r"\b(junior|jr|entry[\s-]level|freshers?|interns?|internship|trainee|associate)\b"
 LEVELS = {  # in a job title; the first that is found counts
-    "senior": re.compile(r"\b(senior|sr|lead|principal|manager|director|head)\b"),
+    # not "Product Manager Intern" or "Lead Generation Executive"
+    "senior": re.compile(r"^(?!.*\b(?:interns?|internship|freshers?|trainee)\b).*\b(senior|sr|lead(?! generation)|principal|manager|director|head)\b"),
     "mid": re.compile(r"\b(mid|intermediate)\b"),
     "junior": re.compile(JUNIOR),
 }
@@ -337,7 +347,8 @@ ABOUT_US = re.compile(r"\b(our|we have|we bring|company|founded|established)\b")
 STATED_YEARS = re.compile(r"(?<![\d.-])(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)(?: [\w-]+){0,4}? experience\b"
                           r"|\bexperience\W{1,3}(?:of )?(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\b")
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-_DATE = rf"(?:(?P<m{{0}}>{'|'.join(MONTHS)})[a-z]*\.?,? ?|(?P<n{{0}}>0?[1-9]|1[0-2])/)?(?P<y{{0}}>(?:19|20)\d\d)"
+# the rest of a month's name, not of any word: "Novartis 2018 - 2021" does not start in November
+_DATE = rf"(?:(?P<m{{0}}>{'|'.join(MONTHS)})(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\.?,? ?|(?P<n{{0}}>0?[1-9]|1[0-2])/)?(?P<y{{0}}>(?:19|20)\d\d)"
 DATE_RANGE = re.compile(rf"\b{_DATE.format(1)} ?(?:-|–|—|to|till|until) ?(?:(?P<now>present|current|now|today|till date|date)|{_DATE.format(2)})\b")
 MAX_YEARS_ASKED = 15  # more is the age of a company
 
@@ -372,6 +383,7 @@ SECTION_KEYWORDS = {  # the first that fits: "Academic Projects" are projects, "
     "skills": {"skills", "technologies", "technical", "competencies"},
     "summary": {"summary", "objective", "profile", "about"},
     "experience": {"experience", "work", "employment", "career", "professional"},
+    "other": {"hobbies", "interests"},
     "education": {"education", "educational", "academic", "academics", "degree", "university", "college", "qualification", "qualifications"},
 }
 # The other keywords are also in names and job titles ("HCL Technologies", "Technical Lead", "Pune University"), and the
@@ -381,7 +393,7 @@ HEADING_WORDS = set().union(*SECTION_KEYWORDS.values()) | set(
     "a and of in the my me i key core other additional relevant personal history background details record information "
     "statement overview tools tool languages frameworks platforms databases stack programming expertise "
     "proficiency proficiencies knowledge strengths areas area training trainings certification certifications courses "
-    "coursework achievements honors honours awards interests executive brief used known total years year".split())
+    "coursework achievements honors honours awards executive brief used known total years year".split())
 DEGREE = re.compile(r"\W*(?:.*\b(?:university|college|institute)\b.*)?\b(?:b\.? ?tech|m\.? ?tech|b\.e|m\.e|b\.? ?sc|m\.? ?sc|b\.? ?com|m\.? ?com|"
                     r"bca|mca|bba|mba|ph\.?d|bachelor|bachelors|masters?(?:'s)? (?:of|in)|diploma in)\b")
 
@@ -403,9 +415,11 @@ class NLPPipeline:
 
     @staticmethod
     def chunks(text: str) -> List[str]:
-        """Pieces of ~200 words: MiniLM silently drops everything past 256 tokens. training/ranking.py cuts texts the same way."""
+        """Pieces of at most 100 words, all about as long, so that a short last one does not count as much as a full one. MiniLM
+        silently drops everything past 256 tokens; at 200 words that was a fifth of a CV. training/ranking.py cuts texts the same way."""
         words = text.split()
-        return [" ".join(words[i:i + 200]) for i in range(0, len(words), 200)] or [""]
+        size = max(1, math.ceil(len(words) / max(1, math.ceil(len(words) / 100))))
+        return [" ".join(words[i:i + size]) for i in range(0, len(words), size)] or [""]
 
     @staticmethod
     @lru_cache(maxsize=1024)
@@ -564,7 +578,11 @@ class NLPPipeline:
     def resume_skills(self, text: str) -> List[str]:
         """Skills of a CV. Its first line is kept apart from the next, so "Karthik C" above "Python developer" is a name."""
         name, _, rest = text.strip().partition("\n")
-        return self.extract_skills(self.preprocess_text(f"{name} . {rest}"))
+        found = self.extract_skills(self.preprocess_text(f"{name} . {rest}"))
+        # an item of its own in the Skills section needs no word beside it: there "Oracle" or "Recruitment" is a skill
+        items = re.split(r"[,;|:•·()\n]", self.extract_sections(text)["skills"])
+        listed = {LISTED.get(" ".join(re.split(r"[\s/-]+", self.preprocess_text(self.normalize_aliases(i)).strip(" .-/")))) for i in items}
+        return found + sorted(listed - {None, *found})
 
     def calculate_skill_strength(self, text: str, skills: List[str]) -> Dict[str, float]:
         """Calculate skill strength based on frequency and context"""
@@ -646,7 +664,7 @@ class NLPPipeline:
         title_match_bonus = 0.0
         if job_title:
             # whole words, without filler: "and" or "intern" (inside "international") is not a title match
-            job_title_words = [w for w in re.findall(r'\b\w+\b', job_title.lower()) if len(w) > 2 and w not in TITLE_FILLER]
+            job_title_words = [w for w in re.findall(r'\b\w+\b', job_title.lower()) if w in SHORT_TITLES or len(w) > 2 and w not in TITLE_FILLER]
             if any(re.search(rf"\b{re.escape(word)}\b", header_summary) for word in job_title_words):
                 title_match_bonus = WEIGHTS["title"]
                 combined_score += title_match_bonus

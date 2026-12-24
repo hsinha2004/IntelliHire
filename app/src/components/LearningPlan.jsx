@@ -35,7 +35,7 @@ function SkillCard({ item, source, onChange, onLearned, onNotice }) {
       onNotice({
         type: "success",
         text: res.data.learned
-          ? `Counted ${name} in your match scores (${res.data.rescored} job${res.data.rescored === 1 ? "" : "s"} updated). Add it to your resume too.`
+          ? `Counted ${name} in your match scores (${res.data.rescored} job${res.data.rescored === 1 ? "" : "s"} updated). Add it to your resume too: the recruiter's score counts only what is on it.`
           : `${name} is no longer counted in your scores.`,
       });
     } catch (err) {

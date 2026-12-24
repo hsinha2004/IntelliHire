@@ -31,7 +31,7 @@ const STATUSES = [
   { id: "offer", label: "Offer" },
   { id: "rejected", label: "Rejected" },
 ];
-const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
+export const EMPTY_FORM = { title: "", company: "", url: "", location: "", description: "" };
 const fmtDate = (d) => asUtc(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const fmtWhen = (d) => asUtc(d).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 // datetime-local inputs take local time without a zone
@@ -184,7 +184,7 @@ function InterviewSection({ app, setApp, dirty, drafts, setDrafts, onNotice }) {
 }
 
 function DetailModal({ row, onClose, onChanged, onDeleted, onWithdrawn, onNotice }) {
-  const { id } = row; // the row also has the message counts, which the single job does not
+  const { id } = row; // the row also has the message counts and job_closed, which the single job does not
   const [app, setApp] = useState(null);
   const [draft, setDraft] = useState({ notes: "", description: "", interview: "" });
   const [answers, setAnswers] = useState({}); // practice answers typed but not sent for feedback yet
@@ -245,7 +245,7 @@ function DetailModal({ row, onClose, onChanged, onDeleted, onWithdrawn, onNotice
   };
 
   const withdraw = async () => {
-    if (!confirmWithdraw(app.decision, app.job_closed)) return;
+    if (!confirmWithdraw(app.decision, row.job_closed)) return;
     try {
       await resumeAPI.withdrawFromJob(app.match.resume_id, app.job_id);
       const left = { id, status: "saved", decision: "withdrawn" };
@@ -289,7 +289,7 @@ function DetailModal({ row, onClose, onChanged, onDeleted, onWithdrawn, onNotice
                   <span className="form-label">Status</span>
                   <p className="trk-fixed">
                     {app.decision === "closed" ? `${closedText(app)}.`
-                      : `${STATUSES.find((s) => s.id === app.status)?.label}. ${DECISION_LABEL[app.decision] || "The recruiter sets this."}${app.job_closed ? ". The job takes no new applications." : ""}`}
+                      : `${STATUSES.find((s) => s.id === app.status)?.label}. ${DECISION_LABEL[app.decision] || "The recruiter sets this."}${row.job_closed ? ". The job takes no new applications." : ""}`}
                   </p>
                 </div>
               ) : (
@@ -411,10 +411,9 @@ function DetailModal({ row, onClose, onChanged, onDeleted, onWithdrawn, onNotice
   );
 }
 
-export default function ApplicationTracker({ onNotice, onWithdrawn }) {
+export default function ApplicationTracker({ form, setForm, onNotice, onWithdrawn }) {
   const [apps, setApps] = useState(null);
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [showForm, setShowForm] = useState(() => hasText(form)); // typed before a look at another tab
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [stage, setStage] = useState("all");

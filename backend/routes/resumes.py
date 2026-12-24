@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 from pymongo.errors import DuplicateKeyError
 
-from core import (active_resume, ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, messages_collection,
+from core import (active_resume, add_resume, ai_feedback_cache, current_user, ai_json, daily_caps, jobs_collection, messages_collection,
                   note_failure, oid, own_resume, read_pdf_upload, remove_resumes, resumes_collection, ai_quota,
                   approved_recruiter_ids, users_collection, with_learned)
 from nlp import ALL_SKILLS, KEPT_TEXT_CHARS, nlp_pipeline, read_resume_pdf
@@ -129,14 +129,14 @@ def upload_resume(file: UploadFile = File(...), user: dict = Depends(current_use
         "applied_jobs": [],
         "created_at": datetime.utcnow()
     }
-    result = resumes_collection.insert_one(resume_doc)
+    resume_id = add_resume(resume_doc)
     # A new upload is the one scores use. No account: it was deleted while the PDF was being read, so nothing may stay.
     if not users_collection.update_one({"_id": oid(user["id"])}, {"$unset": {"active_resume_id": ""}}).matched_count:
-        remove_resumes({"_id": result.inserted_id})
+        remove_resumes({"_id": resume_id})
         raise HTTPException(status_code=404, detail="This account was deleted, so the resume was not kept.")
 
     return {
-        "resume_id": str(result.inserted_id),
+        "resume_id": str(resume_id),
         "filename": file.filename,
         "skills": skills,
         "skill_strength": with_github(skill_strength, user),
@@ -192,7 +192,7 @@ def use_resume(resume_id: str, user: dict = Depends(current_user)):
 
 def recruiter_record(resume: dict, job_id: str) -> dict:
     """What the recruiter decided and wrote about an application, by field."""
-    return {f: resume[f][job_id] for f in ("application_status", "recruiter_notes", "emailed_status") if job_id in resume.get(f, {})}
+    return {f: resume[f][job_id] for f in ("application_status", "status_at", "recruiter_notes", "emailed_status") if job_id in resume.get(f, {})}
 
 
 @router.post("/resumes/{resume_id}/apply/{job_id}")
@@ -215,13 +215,14 @@ def apply_to_job(resume_id: str, job_id: str, background: BackgroundTasks, user:
                                           sort=[(f"status_at.{job_id}", -1)])
         earlier = recruiter_record(old, job_id) if old else {}
     status, now = earlier.get("application_status", "pending"), datetime.utcnow()
+    when = {"status_at": now} if status == "pending" else {}  # a decision keeps the day it was made
     # Requests that passed the check above together: $ne stops the same resume, the unique index any other one.
     try:
         applied = resumes_collection.update_one(
             {"_id": oid(resume_id), "applied_jobs": {"$ne": job_id}},
             {"$push": {"applied_jobs": job_id},
              "$set": {f"{field}.{job_id}": value for field, value in
-                      {**earlier, "application_status": status, "status_at": now, "applied_at": now}.items()}}).matched_count
+                      {**earlier, **when, "application_status": status, "applied_at": now}.items()}}).matched_count
     except DuplicateKeyError:
         applied = 0
     if not applied:

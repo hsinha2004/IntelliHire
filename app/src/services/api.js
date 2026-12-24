@@ -23,7 +23,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !error.config.url.startsWith("/auth/")) {
       localStorage.removeItem("token");
       localStorage.removeItem("user");
-      window.location.href = "/login";
+      window.location.href = `/login${window.location.hash}`; // an email's link to the tracker still opens it after signing in
     }
     return Promise.reject(error);
   }

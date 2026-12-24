@@ -1,12 +1,14 @@
 """Measures the match score on labelled resume-job pairs. Nothing here runs on the site.
 
   python training/ranking.py measure   compares the score with simpler methods on the test jobs
-  python training/ranking.py weights   tries every split between skills and fit on the training jobs (this is how WEIGHTS was set)
+  python training/ranking.py weights   tries every split between skills and fit on the training jobs (WEIGHTS comes from here:
+                                       about the same from 0.2 to 0.5 for skills, and 0.4 was taken because people can act on skills)
   python training/ranking.py tune      fine-tunes MiniLM and tries it on unseen pairs (needs a graphics card, about 15 minutes)
 
 The fine-tuned model is NOT used (2026-12-24). On unseen pairs of the dataset it was trained on it was better (test AUC 0.70 instead
 of 0.63), but on a second dataset it was worse (0.60 instead of 0.69), and so was every blend with the published model: it had learned
-how one dataset was labelled. Try again when there are labels from this site.
+how one dataset was labelled. Those numbers are from when texts were cut into pieces of 200 words. Try again when there are labels
+from this site.
 
 Data in training/data/, not in this repository: train.csv and test.csv of huggingface.co/datasets/cnamuangtoun/resume-job-description-fit
 (names no licence); for "tune" also the .json files of huggingface.co/datasets/netsol/resume-score-details in second/ (some hold real
