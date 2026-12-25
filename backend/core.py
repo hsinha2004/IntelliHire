@@ -118,18 +118,29 @@ SECRET_KEY = (os.getenv("SECRET_KEY") or secrets.token_hex(32)).encode()
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 
 _scrypt_slots = threading.BoundedSemaphore(2)  # each check needs 16 MB, so 31 sign-ins at once would need half the server
+SCRYPT_P = 5  # OWASP's minimum with 16 MB. Can be raised: every hash ends with the value it was made with
 
-def _scrypt(password: str, salt: bytes) -> str:
+def _scrypt(password: str, salt: bytes, p: int) -> str:
     with _scrypt_slots:
-        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=p).hex()
 
 def hash_password(password: str) -> str:
     salt = os.urandom(16)
-    return salt.hex() + "$" + _scrypt(password, salt)
+    return f"{salt.hex()}${_scrypt(password, salt, SCRYPT_P)}${SCRYPT_P}"
+
+def _hash_parts(stored: str) -> tuple:
+    salt, digest, p = (stored + "$1").split("$")[:3]  # hashes from before 2026-12-25 do not name their value, which was 1
+    return bytes.fromhex(salt), digest, int(p)
 
 def verify_password(password: str, stored: str) -> bool:
-    salt_hex, _, digest = stored.partition("$")
-    return secrets.compare_digest(_scrypt(password, bytes.fromhex(salt_hex)), digest)
+    salt, digest, p = _hash_parts(stored)
+    right = secrets.compare_digest(_scrypt(password, salt, p), digest)
+    if p < SCRYPT_P:
+        _scrypt(password, salt, SCRYPT_P - p)  # as slow as a new hash, or a quick answer would show that the account exists
+    return right
+
+def weak_hash(stored: str) -> bool:
+    return _hash_parts(stored)[2] < SCRYPT_P
 
 def make_token(user_id: str) -> str:
     payload = f"{user_id}.{int(time.time()) + TOKEN_TTL_SECONDS}"

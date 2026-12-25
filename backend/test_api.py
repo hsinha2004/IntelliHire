@@ -459,6 +459,20 @@ def test_email_is_case_insensitive():
     assert "already has one" in sign_up("MIXED.case@test.dev")
 
 
+def test_an_old_password_hash_is_made_stronger_at_sign_in():
+    register("old.hash@test.dev")
+    login = lambda password: api.post("/api/auth/login", data={"username": "old.hash@test.dev", "password": password}).status_code
+    stored = lambda: core.users_collection.find_one({"email": "old.hash@test.dev"})["password_hash"]
+    salt = bytes(16)
+    old = salt.hex() + "$" + core._scrypt("secret123", salt, 1)  # as stored before 2026-12-25
+    core.users_collection.update_one({"email": "old.hash@test.dev"}, {"$set": {"password_hash": old}})
+    assert login("wrong1234") == 401 and stored() == old
+    assert login("secret123") == 200
+    new = stored()
+    assert new != old and not core.weak_hash(new)
+    assert login("secret123") == 200 and stored() == new and login("wrong1234") == 401
+
+
 def test_sign_up_does_not_reveal_who_has_an_account():
     register("taken@test.dev")
     taken, new = sign_up("taken@test.dev"), sign_up("fresh@test.dev")  # same answer, checked in sign_up()

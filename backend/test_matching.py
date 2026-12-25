@@ -199,7 +199,12 @@ def test_missing_skills_rule_out_a_perfect_score():
 def test_password_hash_round_trip():
     stored = core.hash_password("hunter22")
     assert core.verify_password("hunter22", stored)
-    assert not core.verify_password("hunter23", stored)
+    assert not core.verify_password("hunter23", stored) and not core.weak_hash(stored)
+    # "hunter22" as the version before 2026-12-25 stored it, without its setting
+    old = ("ce3f7d027bed5bc01e67daf4667b864f$"
+           "195127dc370c6923c64a44a116460fa3a857eae983c7f3ad959b3f1b5b8d6990"
+           "3e4cc0dcbb3c9a50b64bdcb12838b29c7f1e9108cec481b90c129986cf3fff76")
+    assert core.weak_hash(old) and core.verify_password("hunter22", old) and not core.verify_password("hunter23", old)
 
 
 def test_token_round_trip_and_tamper():

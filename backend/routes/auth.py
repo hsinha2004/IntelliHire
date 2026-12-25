@@ -15,7 +15,7 @@ from pymongo.errors import DuplicateKeyError
 
 from core import (APP_URL, ai_usage_collection, applications_collection, current_user, daily_caps, email_configured,
                   hash_password, jobs_collection, make_token, messages_collection, oid, parse_mongo_id, remove_resumes,
-                  send_email, signups_collection, users_collection, verify_password)
+                  send_email, signups_collection, users_collection, verify_password, weak_hash)
 from routes.digest import greeting, page
 from routes.jobs import remove_job
 
@@ -137,6 +137,8 @@ def login_user(username: str = Form(...), password: str = Form(...)):
     stored = (user or {}).get("password_hash")
     if not verify_password(password, stored or NO_ACCOUNT_HASH) or not stored:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if weak_hash(stored):  # only now is the password known; "password_hash" in the filter keeps one changed meanwhile
+        users_collection.update_one({"_id": user["_id"], "password_hash": stored}, {"$set": {"password_hash": hash_password(password)}})
     user = parse_mongo_id(user)
     return {"access_token": make_token(user["id"]), "user": user}
 
