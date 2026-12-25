@@ -5,7 +5,7 @@ import os
 os.environ.setdefault("MONGO_URI", "mongodb://localhost:1/?serverSelectionTimeoutMS=200")
 os.environ.setdefault("MONGO_DB", "intellihire_test")
 import core  # noqa: E402
-from nlp import nlp_pipeline  # noqa: E402
+from nlp import ALL_SKILLS, nlp_pipeline  # noqa: E402
 
 RESUME = "Jane Doe\nSenior Backend Engineer\nExperience\nBuilt Python and Docker services on AWS."
 JOB = "We are hiring a senior engineer with python, docker and aws experience."
@@ -16,12 +16,16 @@ def test_symbol_skills_are_found():
     assert {"c++", "c#", ".net", "nodejs"} <= set(found)
     found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Scikit-learn, sk-learn, CI/CD, TCP IP"))
     assert {"scikit-learn", "ci/cd", "tcp/ip"} <= set(found)
+    found = nlp_pipeline.extract_skills(nlp_pipeline.preprocess_text("Rust, Kotlin, Scala, Java, Perl, PHP, Ruby, Redis, MongoDB, MySQL"))
+    assert len(found) == 10 and found == sorted(found)  # the same order after every restart
 
 
 def test_prerequisite_gives_credit_but_skill_stays_missing():
     r = nlp_pipeline.calculate_semantic_skill_match({"python", "django"}, {"python"})
     assert r["matched_skills"] == ["python"] and r["missing_skills"] == ["django"]
     assert r["skill_match_ratio"] == round(min(1.0, 1.5 / (2 * 0.8)), 4)  # half credit kept
+    r = nlp_pipeline.calculate_semantic_skill_match(ALL_SKILLS, set())
+    assert r["missing_skills"] == sorted(ALL_SKILLS)  # the tracker shows the first 8: the same 8 after every restart
 
 
 def test_everyday_words_are_not_skills():

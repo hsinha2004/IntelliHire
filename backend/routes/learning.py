@@ -68,7 +68,7 @@ def get_learning_plan(user: dict = Depends(current_user)):
     counts, source = Counter(), "resume"
     for app in applications_collection.find({"user_id": user["id"], "status": {"$ne": "rejected"}, "match": {"$ne": None}},
                                             {"match.missing_skills": 1}):
-        counts.update(set(app["match"].get("missing_skills", [])))
+        counts.update(app["match"].get("missing_skills", []))
         source = "tracker"  # also when those jobs miss nothing: then there is nothing to learn, and nothing to guess
     if source == "resume":
         counts.update({s: 0 for s in (active_resume(user["id"]) or {}).get("skill_gaps", [])})

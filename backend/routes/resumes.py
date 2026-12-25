@@ -404,7 +404,7 @@ def link_github(body: GitHubLink, user: dict = Depends(current_user)):
     for repo in own:
         language = (repo.get("language") or "").lower()  # GitHub's own field, so a bare "C", "Go" or "Shell" is the language
         text = nlp_pipeline.preprocess_text(" ".join([language, *repo.get("topics", [])]))
-        counts.update(set(nlp_pipeline.extract_skills(text)) | ({language} & ALL_SKILLS))
+        counts.update(sorted(set(nlp_pipeline.extract_skills(text)) | ({language} & ALL_SKILLS)))
     github = {"username": name, "repos": len(own), "skills": dict(counts), "fetched_at": datetime.utcnow()}
     users_collection.update_one(me, {"$set": {"github": github}})
     return {"github": github}

@@ -441,7 +441,7 @@ class NLPPipeline:
         candidate_skills = candidate_skills | {IMPLIED_LANGUAGES[s] for s in candidate_skills if s in IMPLIED_LANGUAGES}
         weights = {s: 2.0 if s in must_have else 1.0 for s in required_skills}
 
-        for req_skill in required_skills:
+        for req_skill in sorted(required_skills):  # a set's own order changes at every start, and people see this list
             # --- Fast path: exact match ---
             if req_skill in candidate_skills:
                 total_score += weights[req_skill]
@@ -573,7 +573,7 @@ class NLPPipeline:
         """Extract skills from text using keyword matching"""
         text_lower = FIELDS_OF_STUDY.sub(" ", NEGATED.sub(" ", self.normalize_aliases(text).lower()))
         words = set(re.findall(r"[a-z0-9]+", text_lower))
-        return [skill for skill in ALL_SKILLS if FIRST_WORDS[skill] & words and skill_pattern(skill).search(text_lower)]
+        return sorted(skill for skill in ALL_SKILLS if FIRST_WORDS[skill] & words and skill_pattern(skill).search(text_lower))
 
     def resume_skills(self, text: str) -> List[str]:
         """Skills of a CV. Its first line is kept apart from the next, so "Karthik C" above "Python developer" is a name."""

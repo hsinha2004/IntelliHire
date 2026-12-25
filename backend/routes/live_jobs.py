@@ -154,7 +154,7 @@ def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au
             return {
                 "resume_id": resume_id,
                 "jobs": jobs[:limit],
-                "sources_used": list(set(j.get("source") for j in jobs)),
+                "sources_used": sorted({j["source"] for j in jobs}),
                 "cached": True
             }
 
@@ -170,7 +170,7 @@ def get_live_job_matches(resume_id: str, location: Literal["in", "us", "gb", "au
     return {
         "resume_id": resume_id,
         "jobs": ranked_jobs[:limit],
-        "sources_used": list(set(j.get("source") for j in ranked_jobs)),
+        "sources_used": sorted({j["source"] for j in ranked_jobs}),
         "cached": False
     }
 

@@ -588,6 +588,11 @@ def test_learning_plan_and_learned_skills_raise_score(monkeypatch):
     skills = {s["skill"]: s for s in api.get("/api/learning-plan", headers=me).json()["skills"]}
     assert skills["postgresql"]["learned"] and skills["postgresql"]["plan"]["why"] == "w"
 
+    many = "Java, Rust, Kotlin, Scala, Perl, PHP, Ruby, Redis, MongoDB, Kafka, Jenkins, Terraform, Ansible, Angular"
+    api.post("/api/applications", headers=me, json={"title": "Engineer", "company": "Big", "description": many})
+    shown = [s["skill"] for s in api.get("/api/learning-plan", headers=me).json()["skills"]]
+    assert shown == ["kubernetes", *sorted(many.lower().split(", "))[:11], "postgresql"]  # which 12 stays the same after a restart
+
     monkeypatch.setattr(learning, "MAX_LEARNED", 1)
     assert api.put("/api/learning-plan/learned", headers=me, json={"skill": "rust", "learned": True}).status_code == 400
     assert api.put("/api/learning-plan/learned", headers=me, json={"skill": "postgresql", "learned": True}).status_code == 200
